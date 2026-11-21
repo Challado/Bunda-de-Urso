@@ -134,6 +134,7 @@
 <script src="resources/voltar-consulta.js"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="resources/links-mapas.js"></script>
+<script src="resources/marcadores-radar.js"></script>
 <script>
 (function(){
   "use strict";
@@ -513,11 +514,10 @@
     var viaTxt = [via.codigo, via.nome].filter(Boolean).join(" · ");
 
     var h = "";
-    var fsOur = p.fontes || [], nosso = false;
-    for (var kO=0;kO<fsOur.length;kO++){ var nmO = fsOur[kO] && fsOur[kO].nome; if (nmO && nmO.indexOf("Bundita de Urso") === 0){ nosso = true; break; } }
+    var estilo = window.RadarMarcadores.estilo(p);
     h += "<div class='resumo'>";
     h += "<span class='pill'>" + esc(p.id) + "</span>";
-    if (nosso) h += "<span class='pill nosso'>Bundita de Urso</span>";
+    if (estilo.rotulo) h += "<span class='pill nosso'>" + esc(estilo.rotulo) + "</span>";
     if (p.situacao_operacional) h += "<span class='pill " + (p.situacao_operacional === "ativo" ? "ok" : "ruim") + "'>" + fmtEscalar(p.situacao_operacional) + "</span>";
     var lugar = [loc.municipio, loc.uf].filter(Boolean).join("/");
     if (lugar) h += "<span class='pill'>" + esc(lugar) + "</span>";
@@ -559,7 +559,7 @@
         var map = L.map("mapa").setView([lat, lon], 15);
         mapaAtivo=map;
         L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, attribution: "&copy; OpenStreetMap"}).addTo(map);
-        L.circleMarker([lat, lon], {radius:9, color:"#c0392b", weight:3, fillColor:"#ffe08a", fillOpacity:.95}).addTo(map)
+        L.circleMarker([lat, lon], {radius:9, color:estilo.cor, weight:3, fillColor:estilo.preenchimento, fillOpacity:.95}).addTo(map)
           .bindPopup("<b>" + esc(p.id) + "</b>" + (viaTxt ? "<br>" + esc(viaTxt) : "")).openPopup();
         setTimeout(function(){ map.invalidateSize(); }, 200);
       } else {

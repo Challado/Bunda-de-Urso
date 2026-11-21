@@ -155,7 +155,7 @@
 
 <div id="legenda" aria-label="legenda das cores">
   <span class="lg"><i style="background:#ffe08a;border-color:#c0392b"></i> fonte oficial</span>
-  <span class="lg"><i style="background:#c4b5fd;border-color:#6d28d9"></i> nossa base (Bundita de Urso)</span>
+  <span class="lg"><i style="background:#c4b5fd;border-color:#6d28d9"></i> Bundita de Urso (cadastros e contribuições)</span>
   <nav id="mapasConsulta" aria-label="Mapas do local consultado" hidden></nav>
 </div>
 
@@ -198,6 +198,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="resources/home-layout.js"></script>
 <script src="resources/links-mapas.js"></script>
+<script src="resources/marcadores-radar.js"></script>
 <script>
 (function(){
   "use strict";
@@ -255,17 +256,6 @@
   var FESTA_EMOJIS = ["🎈","🎈","🎈","🎈","🎉","🎊","🥳","🎈","🎈"];
   var FESTA_CORES  = ["#ff6b6b","#feca57","#48dbfb","#1dd1a1","#f368e0","#54a0ff","#ff9ff3"];
 
-  // ---- a NOSSA base (Bundita de Urso) tem cor propria ----
-  var NOSSA_FONTE = "Bundita de Urso - A base do Bunda de urso";
-  function ehNosso(p){
-    var fs = (p && p.fontes) || [];
-    for (var i=0;i<fs.length;i++){
-      var n = fs[i] && fs[i].nome;
-      if (n === NOSSA_FONTE) return true;
-      if (n && n.indexOf("Bundita de Urso") === 0) return true;
-    }
-    return false;
-  }
   function festa(raio, cobertura){
     var el = document.getElementById("festa");
     if (!el) return;
@@ -416,7 +406,7 @@
     return escapeHtml(url);
   }
 
-  function popupHtml(p){
+  function popupHtml(p, estilo){
     var loc = p.localizacao || {};
     var via = loc.via || {};
     var viaTxt = [via.codigo, via.nome].filter(Boolean).join(" · ") || "(via não informada)";
@@ -424,7 +414,7 @@
     var vel = velDoPonto(p);
     var s = sentidoDoPonto(p);
     var h = "<b>" + escapeHtml(p.id) + "</b>";
-    if (ehNosso(p)) h += " <span class='selo-nosso'>Bundita de Urso</span>";
+    if (estilo.rotulo) h += " <span class='selo-nosso'>" + escapeHtml(estilo.rotulo) + "</span>";
     h += "<br>";
     h += escapeHtml(viaTxt) + (km ? " — " + escapeHtml(km) : "") + "<br>";
     if (vel != null) h += "Velocidade: <span class='vel'>" + escapeHtml(vel) + " km/h</span><br>";
@@ -446,12 +436,11 @@
     pontos.forEach(function(p){
       var loc = p.localizacao || {};
       var lat = loc.latitude, lon = loc.longitude;
-      var nosso = ehNosso(p);
-      var cor = nosso ? "#6d28d9" : "#c0392b";
-      var miolo = nosso ? "#c4b5fd" : "#ffe08a";
+      var estilo = window.RadarMarcadores.estilo(p);
       if (lat != null && lon != null){
-        var m = L.circleMarker([lat, lon], {radius: nosso ? 9 : 7, color:cor, weight:2, fillColor:miolo, fillOpacity:0.95});
-        m.bindPopup(popupHtml(p));
+        var m = L.circleMarker([lat, lon], {radius:estilo.rotulo ? 9 : 7, color:estilo.cor,
+          weight:2, fillColor:estilo.preenchimento, fillOpacity:0.95});
+        m.bindPopup(popupHtml(p, estilo));
         m.addTo(camadaPts);
       }
       var via = (loc.via || {});

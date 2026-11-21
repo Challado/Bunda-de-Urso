@@ -1,9 +1,13 @@
 const {test,expect}=require('./fixtures.cjs');
 
-test('home abre no prefixo do site e usa resources apenas para arquivos de apoio',async({page})=>{
+async function carregarLeafletLocal(page){
   await page.route('https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',r=>r.fulfill({path:require.resolve('leaflet/dist/leaflet.js'),contentType:'application/javascript'}));
   await page.route('https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',r=>r.fulfill({path:require.resolve('leaflet/dist/leaflet.css'),contentType:'text/css'}));
   await page.route('https://*.tile.openstreetmap.org/**',r=>r.fulfill({status:204}));
+}
+
+test('home abre no prefixo do site e usa resources apenas para arquivos de apoio',async({page})=>{
+  await carregarLeafletLocal(page);
   const respostas=[];
   page.on('response',r=>{if(r.url().includes('/openclaw/radar/'))respostas.push(r);});
   const resposta=await page.goto('./');
@@ -17,4 +21,32 @@ test('home abre no prefixo do site e usa resources apenas para arquivos de apoio
   await expect(page).toHaveURL(/\/openclaw\/radar\/cadastro.html$/);
   await expect(page.locator('#bt')).toBeVisible();
   expect(respostas.filter(r=>r.status()>=400).map(r=>r.url())).toEqual([]);
+});
+
+test('contribuição pública do Bundita aparece em roxo na home e no detalhe',async({page,request})=>{
+  const cadastro=await request.post('api.pse?rota=/api/v1/radares/submeter',{
+    data:{latitude:-24.9574,longitude:-53.4552,velocidade_geral:60,situacao:'ativo'},
+  });
+  expect(cadastro.status()).toBe(201);
+  const {id}=(await cadastro.json()).resultado.cadastros[0];
+
+  await carregarLeafletLocal(page);
+  await page.goto('./?lat=-24.9556&lon=-53.4552&raio=500');
+  await expect(page.locator('#resultado tbody tr')).toHaveCount(2);
+  const aviso=page.locator('#problema');
+  await expect(aviso).toBeVisible();
+  await aviso.click({position:{x:5,y:5}});
+
+  const oficial=page.locator('#mapa path[stroke="#c0392b"]');
+  const bundita=page.locator('#mapa path[stroke="#6d28d9"]');
+  await expect(oficial).toHaveAttribute('fill','#ffe08a');
+  await expect(bundita).toHaveAttribute('fill','#c4b5fd');
+  await bundita.click();
+  const popup=page.locator('.leaflet-popup-content');
+  await expect(popup.locator('b')).toHaveText(id);
+  await expect(popup.locator('.selo-nosso')).toHaveText('Bundita de Urso · contribuição pública');
+
+  await page.goto('detalhe.html?id='+encodeURIComponent(id));
+  await expect(page.locator('.pill.nosso')).toHaveText('Bundita de Urso · contribuição pública');
+  await expect(page.locator('#mapa path[stroke="#6d28d9"]')).toHaveAttribute('fill','#c4b5fd');
 });
