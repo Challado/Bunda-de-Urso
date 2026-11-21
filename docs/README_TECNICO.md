@@ -2,15 +2,16 @@
 
 Coletor + API de consulta de **radares de velocidade** (fiscalização) no Brasil.
 
-Implementação da especificação `ESPECIFICACAO_v1.1.txt` (Radar Brasil — especificação
-funcional, relacional e de integração, v1.1 10/10/2026).
+A especificação v1.1 de 10/10/2026 registra o desenho original. Os guias
+descrevem as rotas e os recursos atuais.
+[Especificação original](../ESPECIFICACAO_v1.1.txt) · [API e exportação](API_E_EXPORTACAO.md)
 
-O projeto é dividido em **duas partes independentes**:
+O coletor e a aplicação web têm responsabilidades distintas.
 
 1. **COLETOR/SINCRONIZADOR** — descobre as fontes, baixa o arquivo bruto, valida,
    persiste imutavelmente, normaliza, deduplica e publica um *snapshot*.
-2. **APLICAÇÃO WEB/API DE CONSULTA** — serve os dados consolidados em GET/POST,
-   em seis formatos.
+2. **Aplicação web e API** — serve consultas em seis formatos, recebe cadastros
+   e dá acesso aos painéis de gestão e ao intercâmbio entre instâncias.
 
 ## Stack
 
@@ -47,12 +48,12 @@ core/                    pesquisa/comum aos dois lados
   serializers/           json, ndjson, xml, txt (32 colunas) + edifact/dif
 coletor/                 sincronizador (processo independente da web)
   base.py                cache imutável (sha256), staging, snapshot atômico
-  fontes/antt.py         conector ANTT (F02/F03) — JSON/CSV
+  fontes/antt.py         cadastro rodoviário da ANTT
   fontes/recife.py       conector Recife (F12) — CSV
   fontes/normalizacao.py normalização compartilhada → modelo canônico
   sync.py                CLI: python3 -m coletor.sync
 web/                     entry point CGI (.pse) + roteamento/response
-sql/                     DDL canônica T01..T80 (SQLite e Postgres)
+sql/                     esquemas e migrações (SQLite e PostgreSQL)
 tools/build_schema.py    gerador das duas DDLs a partir de 1 definição
 tests/                   unittest (stdlib)
 ```
@@ -129,7 +130,7 @@ QUERY_STRING='rota=/api/v1/radares&lat=-24.9555&lon=-53.4552&raio=5000&formato=t
 python3 web/api.pse
 ```
 
-Endpoint → parâmetros (spec §10): `lat`, `lon` (obrigatórios em `/radares`),
+Parâmetros da consulta por raio incluem `lat`, `lon` (obrigatórios em `/radares`),
 `raio` (1..1000000, até 1000 km; padrão 1000), `formato` (`json|ndjson|xml|txt|edi|edifact|dif`),
 `delimitador` (só `txt`), `limite` (0 para todos, positivos até o teto da
 instância, padrão 100), `cursor`, `uf`,
@@ -153,9 +154,11 @@ longitude e velocidade. O modo **expert** acrescenta identificação, tipo,
 município, via, km, sentido, observações e contato; permite município + via
 quando as coordenadas não são conhecidas. Campos ocultos não são enviados.
 
-O formulário envia `POST /api/v1/radares/submeter`. A resposta de sucesso é
-HTTP 201, com os contadores e IDs dentro de `resultado`. Reenvios idênticos
-retornam o cadastro existente em `cadastros` e `ja_cadastrados`, sem duplicá-lo.
+O formulário envia `POST /api/v1/radares/submeter` com
+`Prefer: respond-async` e recebe HTTP 202 com um protocolo. Clientes que
+usam o modo síncrono recebem HTTP 201 depois de processar o cadastro.
+Reenvios idênticos reaproveitam o protocolo enquanto ele estiver retido.
+[Fila de cadastros](FILA_CADASTROS.md)
 
 Após salvar, a base procura candidatos oficiais no raio configurado em
 `RAIO_CORRESPONDENCIA_M` (150 m por padrão). Com um único candidato e sem
@@ -165,36 +168,27 @@ não são copiadas. A origem do complemento fica na auditoria e na proveniência
 do detalhe; o novo ponto continua não verificado. Vários candidatos geram
 sugestões de correspondência, sem complementação automática.
 
-O cadastro próprio Bundita e as contribuições públicas são fontes distintas
-na mesma base do Radar. O motor e os caminhos vêm do `radar.conf` instalado.
+O Bundita de Urso usa a ingestão autenticada do cadastro próprio.
+Contribuições públicas e registros recebidos do Traseiro de Urso têm fontes
+e fluxos de revisão próprios no mesmo banco. O motor e os caminhos vêm
+do `radar.conf` instalado. [Bundita de Urso](BUNDITA_DE_URSO.md) · [Traseiro de Urso](TRASEIRO_DE_URSO.md)
 
 ### 5. Serialização
 
-`json`, `ndjson`, `xml`, `txt` (+ esqueletos `edifact`/`dif`). O **TXT tem
-ordem canônica de 32 colunas fixa** (publicada em `/ajuda`), uma linha por
-ponto, delimitador trocável, `NULL=\N` e JSON compacto dentro da célula.
-A mesma consulta serializada em `json/ndjson/xml/txt` decodifica nos mesmos
-valores (testado).
+A consulta de radares oferece JSON, NDJSON, XML, TXT, EDIFACT e DIF. O TXT usa
+32 colunas de ordem fixa, uma linha por ponto, delimitador configurável, valor
+ausente representado por `\N` e JSON compacto dentro das células compostas.
+A ajuda da API publica a ordem das colunas. O EDIFACT segue o perfil do projeto.
+[Formatos de exportação](API_E_EXPORTACAO.md) · [Perfil EDIFACT](EDIFACT_PERFIL.md)
 
-## Status
+## Cobertura e dados incompletos
 
-- [x] Schema canônico T01–T80 + EXECUCAO_ARTEFATO (SQLite + Postgres), PK/FK/UQ/CHECK; dependências revisadas em NORMALIZACAO_RELACIONAL.md
-- [x] Coletor: cache imutável sha256, staging, snapshot atômico, conectores ANTT/Recife
-- [x] API: `/radares`, `/radares/{id}`, `/ajuda`, `/status`, `/fontes` (GET/POST)
-- [x] TXT 32 colunas + paridade json/ndjson/xml/txt; esqueletos edifact/dif
-- [x] Testes (stdlib unittest) — schema, geo, TXT, paridade, CGI
-- [ ] Dedup rastreável (T68–T70 tabelas prontas; algoritmo de matching a evoluir)
-- [ ] Conectores das demais fontes (§2: F01, F04–F11, F13–F16)
-- [ ] `/trechos`, `/operacoes`, `/equipamentos/{id}`, `/atualizacoes`
+O painel mostra a cobertura da instalação e as últimas leituras das fontes.
+Um cadastro aceito sem coordenadas pode aparecer na busca cadastral e nos
+totais de cobertura. A busca por raio exige uma posição válida.
 
-## Limitações conhecidas (nada é inventado)
-
-- Sem `codigo_ibge` na fonte, o município não é criado (PK é o código IBGE) e,
-  por conseguinte, **UF/município não são persistidos** — a spec §3.6 proíbe
-  duplicar a UF fora do município. Coordenada ausente ⇒ registro preservado em
-  `REGISTRO_FONTE` e **não posicionado** (sem radar fictício).
-- `REGISTRO_FONTE` guarda o payload original íntegro; campos oficiais ainda não
-  mapeados ficam lá (catálogo de mapeamento T71 para evolução).
-- Os esqueletos EDIFACT/DIF são funcionais (envelope válido, uma linha por
-  ponto, 32 colunas), documentados no próprio módulo; não afirmam conformidade
-  com um tipo de mensagem UN/EDIFACT padronizado.
+O coletor tenta resolver o município pelo código do IBGE, pelo nome na UF
+ou, se houver posição, pela malha municipal. Campos que continuam sem
+correspondência ficam ausentes. Os atributos da origem permanecem no
+registro-fonte para consulta e auditoria.
+[Painel de status](STATUS.md) · [Resolvedor geográfico](../core/georesolver.py)

@@ -4,11 +4,12 @@ O protocolo é genérico: transporta identidade, capacidades, disponibilidade e
 lotes de documentos. Não exige Radar Brasil, Python, SQLite ou arquivos `.pse`.
 O **TRASEIRO DE URSO** é o adaptador de radares deste protocolo.
 
-A implementação reutilizável está em [`core/intercambio.py`](../core/intercambio.py),
-sem dependências do projeto: pode ser copiada para outro programa Python. Outros
-programas podem implementar o contrato em qualquer linguagem usando HTTPS e JSON.
-O [JSON Schema](../web/resources/intercambio-v1.schema.json) descreve os envelopes;
-em uma instalação, também fica público em `resources/intercambio-v1.schema.json`.
+Outros programas podem implementar o contrato em qualquer linguagem usando
+HTTPS e JSON e trocar dados com um par autorizado. A implementação do Bunda
+de Urso serve de referência e segue a licença do repositório. O JSON Schema
+descreve os envelopes e também fica disponível em
+`resources/intercambio-v1.schema.json` na instalação.
+[Implementação](../core/intercambio.py) · [JSON Schema](../web/resources/intercambio-v1.schema.json) · [Licença do código](../LICENSE)
 
 ```mermaid
 flowchart LR
@@ -19,7 +20,7 @@ flowchart LR
   P --> D[Documentos aceitos pelos adaptadores]
 ```
 
-## Uma operação, endpoint livre
+## Uma operação, URL definida pelo par
 
 Cada instância anuncia `api_url`, a URL **completa da operação de troca**. Exemplos:
 
@@ -36,7 +37,7 @@ Cabeçalhos:
 ```text
 Content-Type: application/json
 X-Interchange-Info: <JSON da identidade em UTF-8, codificado em base64url com padding>
-Authorization: Bearer <token, somente quando a rede exigir>
+Authorization: Bearer <token da rede>
 ```
 
 O cabeçalho público tem limite de 8192 caracteres. Nunca inclua configuração

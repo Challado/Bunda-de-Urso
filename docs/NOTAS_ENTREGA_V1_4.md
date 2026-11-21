@@ -1,5 +1,9 @@
 # RadarBrasil v1.4 — Entrega do resolvedor de coordenadas
 
+> Registro histórico da entrega v1.4. Para comandos e caminhos da instalação
+> atual, consulte os guias.
+> [Referência técnica](README_TECNICO.md) · [Configuração](CONFIGURACAO.md)
+
 Data: 2026-10-10. Arquivo baseado no projeto v1.3 que já continha coletor e API `.pse`.
 
 ## Código efetivamente entregue

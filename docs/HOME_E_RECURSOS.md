@@ -26,15 +26,19 @@ navegador abrem a home pelo prefixo do site e navegam até o cadastro.
 
 ## Altura adaptável do mapa
 
-A home mede o espaço útil da tela, descontando cabeçalho, controles, legenda,
-barra de status e rodapé. Usa a altura restante para mapa e resultados:
+No desktop, a home mede o espaço útil da tela, descontando cabeçalho,
+controles, legenda, barra de status e rodapé. Usa a altura restante para mapa
+e resultados.
 
 - Se a tabela couber, reduz o mapa e exibe os radares diretamente, sem rolagem
   da página.
 - Se a tabela exigisse um mapa menor que o mínimo, mostra uma seção recolhível
   aberta por padrão, com rolagem dentro da lista. Recolher a lista amplia o mapa.
-- Em telas muito baixas, permite a rolagem da página para manter controles e mapa
-  legíveis. Redimensionamento, orientação e teclado virtual recalculam o layout.
+- Em telas muito baixas, a página pode rolar para manter controles e mapa legíveis.
+
+Em telas de até 1.023 pixels CSS de largura ou com toque como ponteiro
+principal, os resultados seguem abaixo do mapa e a página rola normalmente.
+Redimensionamento, orientação e teclado virtual recalculam o layout.
 
 Os limites ficam somente no `radar.conf`, também editáveis pela API do painel:
 
@@ -44,19 +48,20 @@ mapa_min_percentual = 50
 mapa_min_altura_px = 180
 ```
 
-O percentual usa o espaço útil, não a altura total incluindo controles. O mínimo
-em pixels evita um mapa ilegível. O painel aceita 10–90% e 120–600 pixels; o
-instalador completa as opções ausentes sem sobrescrever as existentes.
-`api.pse?rota=/api/v1/interface` publica somente esses dois números, sem abrir o
-banco ou expor o restante da configuração. Se essa consulta falhar, a home usa
-50% e 180 pixels. Imagens, CSS e JavaScript continuam em `resources/`.
+No desktop, o percentual incide sobre o espaço útil. Em telas estreitas ou
+de toque, incide sobre a altura visível e o mapa usa até 480 pixels, respeitando
+o mínimo em pixels. O painel aceita 10–90% e 120–600 pixels. O instalador
+completa as opções ausentes sem sobrescrever as existentes.
+`api.pse?rota=/api/v1/interface` publica esses dois números, os limites
+públicos de consulta e os endereços da política de uso e do arquivo diário.
+A rota consulta a configuração sem abrir o banco. Se falhar, a home usa
+50% e 180 pixels. Imagens, CSS e JavaScript ficam em `resources/`.
 
 ## Configuração manual do servidor web
 
 O nginx é administrado exclusivamente pelo operador. O instalador não muda
 arquivos nem inicia/recarrega o serviço. A regra abaixo é uma referência para
-aplicação manual nos dois `server` existentes. Substitui somente o bloco
-`location /openclaw/radar/` que atualmente retorna 404 para tudo:
+uma configuração manual do prefixo público.
 
 ```nginx
 location /openclaw/radar/ {
@@ -75,9 +80,9 @@ handler genérico, inclusive novos scripts. Páginas HTML da raiz são servidas;
 configuração, banco, fila e código permanecem bloqueados, assim como a listagem
 dos diretórios internos. Não troque esse bloco por uma liberação geral do site.
 
-A regra foi exercitada com nginx temporário em `tests/test_home_nginx.py`, sem
-alterar o nginx da produção. Aplique a regra manual primeiro, confira a sintaxe
-e recarregue o serviço por sua conta. Depois atualize a aplicação como root:
+A regra foi exercitada com nginx temporário em `tests/test_home_nginx.py`.
+Para atualizar uma instalação já preparada, execute o instalador do Radar
+como root.
 
 ```sh
 cd /repositorios/git/Bunda-de-Urso-Dados &&

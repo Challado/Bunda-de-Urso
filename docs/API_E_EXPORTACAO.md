@@ -1,7 +1,11 @@
 # API de consulta e exportação
 
-A consulta individual está disponível na instância pública, conforme a [política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html). A base atual é consultada localmente; uma requisição
-de leitura não dispara downloads de portais externos.
+A instância pública atende consultas individuais e disponibiliza a cópia diária
+da compilação. Operadores de aplicativos de navegação, serviços e outras
+integrações devem usar uma instância própria, inclusive em projetos sem
+fins lucrativos. A reutilização dos dados segue a licença da compilação.
+Uma consulta lê a base local sem disparar coletas em portais externos.
+[Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html) · [Licença dos dados](../LICENSE-DATA.md)
 
 **Endereço da API:** <https://servidor3.lucas.inf.br/openclaw/radar/api.pse>
 
@@ -41,14 +45,14 @@ credencial de moderador.
 
 ```sh
 curl --fail --request GET \
-  'https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/gestao/cruzamentos' \
+  'https://radar.example.org/api.pse?rota=/api/v1/gestao/cruzamentos' \
   -H 'X-Radar-Metodo: POST' -H 'Content-Type: application/json' \
   -H "X-Api-Token: $RADAR_TOKEN" --data-binary '{"limite":1}'
 ```
 
 ```sh
 curl --fail --request POST \
-  'https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/gestao/radar/P-604' \
+  'https://radar.example.org/api.pse?rota=/api/v1/gestao/radar/P-604' \
   -H 'X-Radar-Metodo: GET' -H "X-Api-Token: $RADAR_TOKEN"
 ```
 
@@ -128,11 +132,11 @@ e a lista completa das opções de cada endpoint.
 
 ### Busca sem coordenadas
 
-Use `/api/v1/radares/busca` para consultar cadastros de um estado ou município,
-incluindo registros cuja fonte não publicou GPS:
+Em sua própria instalação, use `/api/v1/radares/busca` para consultar
+cadastros de um estado ou município, incluindo registros sem GPS.
 
 ```sh
-curl --fail --get 'https://servidor3.lucas.inf.br/openclaw/radar/api.pse' \
+curl --fail --get 'https://radar.example.org/api.pse' \
   --data-urlencode 'rota=/api/v1/radares/busca' \
   --data-urlencode 'uf=GO' \
   --data-urlencode 'limite=200' \
@@ -343,10 +347,14 @@ radares. Por exemplo, `rota=/api/v1/radares/busca&uf=GO&limite=0` consulta
 todo o resultado cadastral para Goiás. A rota `/api/v1/radares` continua
 exigindo coordenadas e aplicando o raio.
 
-Leia `resultado.proximo_cursor` para avançar mantendo os filtros. O teto público padrão é de 2.000 registros de deslocamento. Acima dele, a resposta é `401` com o link do arquivo diário. Solicite ao mantenedor uma chave específica de leitura para paginação profunda. Envie-a no cabeçalho `X-Radar-Leitura`.
+Leia `resultado.proximo_cursor` para avançar mantendo os filtros. O teto
+padrão é de 2.000 registros de deslocamento. Acima dele, a resposta é
+`401` com o link do arquivo diário. Na sua instalação, o operador pode
+emitir uma chave específica de leitura para paginação profunda. Envie-a
+no cabeçalho `X-Radar-Leitura`.
 
-Exemplo de integração autorizada: exportar o cadastro de Goiás como um ponto JSON
-por linha, percorrendo a busca cadastral em JSON e produzindo NDJSON no cliente:
+O exemplo abaixo exporta o cadastro de Goiás de uma instância própria.
+Preencha `RADAR_API` com o endereço completo da sua API.
 
 ```python
 import json
@@ -354,7 +362,7 @@ import os
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-api = "https://servidor3.lucas.inf.br/openclaw/radar/api.pse"
+api = os.environ["RADAR_API"]
 parametros = {"rota": "/api/v1/radares/busca", "uf": "GO", "limite": 200, "formato": "json"}
 
 with open("goias.ndjson", "w", encoding="utf-8") as destino:
@@ -398,16 +406,15 @@ de páginas grandes retorna 429 com `Retry-After`. Ponto inexistente retorna
 `Content-Type` antes de ler o arquivo. Em caso de erro, a API retorna JSON
 com `sucesso=false` e um objeto `erro`.
 
-## Escrita e rede são operações diferentes
+## Cadastro, gestão e intercâmbio
 
 - `/api/v1/radares/submeter`: contribuição pública. Com `Prefer: respond-async`,
   retorna 202/protocolo; veja [fila de cadastros](FILA_CADASTROS.md).
 - `/api/v1/gestao/*`: sessão ou token de gestão e escopo apropriado.
-- POST de ingestão autenticada: veja a ajuda e o contrato de escrita; não é
-  necessário para baixar a base pública.
+- `POST /api/v1/radares` com a chave de escrita alimenta o cadastro próprio
+  da instalação. [Bundita de Urso](BUNDITA_DE_URSO.md)
 - Troca entre sistemas: [Intercâmbio de Instâncias](INTERCAMBIO_INSTANCIAS.md).
-- Rede de radares: [TRASEIRO DE URSO](TRASEIRO_DE_URSO.md).
-
+- Rede de radares: [Traseiro de Urso](TRASEIRO_DE_URSO.md).
 
 A página de status usa `GET /api/v1/status/leituras` para mostrar as leituras de
 fontes oficiais sem login. A opção “Diagnóstico da equipe” consulta erros

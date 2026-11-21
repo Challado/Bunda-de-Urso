@@ -1,4 +1,8 @@
-# Requisitos vigentes — complemento obrigatório ao contrato histórico
+# Requisitos de 10/10/2026
+
+Este adendo registra as decisões da revisão de 10/10/2026. Consulte os
+guias atuais para operação, cobertura, contribuições e integração.
+[Configuração](CONFIGURACAO.md) · [Status das fontes](STATUS.md) · [API](API_E_EXPORTACAO.md) · [Bundita de Urso](BUNDITA_DE_URSO.md) · [Traseiro de Urso](TRASEIRO_DE_URSO.md)
 
 1. FONTES: somente dados públicos oficiais, sem fornecedor privado ou crowdsourcing. As referências a OSM, Waze, MapaRadar e fontes similares no contrato antigo são apenas contexto histórico: não implementar essas coletas nem usar como evidência.
 2. INVENTÁRIO: `config/fontes_nacionais_27ufs.json` contém pelo menos uma referência por UF, mas NÃO demonstra cobertura estadual; as fontes municipais não podem ser extrapoladas para todos os municípios. `config/fontes_oficiais_prioritarias_2026-10-10.json` traz links oficiais com formatos e ressalvas específicos.
@@ -10,5 +14,3 @@
 8. API: manter GET/POST com TXT delimitado configurável, JSON, NDJSON, XML, DIF e UN/EDIFACT; `/api/v1/ajuda`; indicações de cobertura e cache; preservar velocidade de fiscalização separada da velocidade nominal metrológica e de passagens de veículos.
 9. RELATÓRIOS: por UF e por autoridade, registrar última coleta validada, idade de publicação, total de registros, instrumentos físicos consolidados, itens sem GPS, inconsistências, e se existem municípios ainda sem fonte conhecida.
 10. BLOQUEIO: nenhuma consulta vazia em local sem dados suficientes deve afirmar inexistência de radar; status `sem_cobertura` ou equivalente.
-
-Este adendo tem precedência sobre qualquer sugestão incompatível nos documentos v1.0/v1.1.

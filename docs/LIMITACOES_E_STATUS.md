@@ -1,5 +1,9 @@
 # Limitações e status reais do Radar Brasil (10/10/2026)
 
+Registro da revisão de 10/10/2026. Para consultar o sistema atual, use a
+referência técnica, o painel de fontes e o guia da API.
+[Referência técnica](README_TECNICO.md) · [Status das fontes](STATUS.md) · [API](API_E_EXPORTACAO.md)
+
 Estado verificado **no nosso código** (`README.md`, `sql/schema.sqlite.sql`,
 `tools/build_schema.py`, `coletor/`, `core/`, `web/`, `tests/`). Nada aqui é
 copiado de outra entrega: cada item abaixo foi checado neste repositório. O

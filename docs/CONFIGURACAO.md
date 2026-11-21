@@ -298,15 +298,19 @@ Laboratórios usam somente os destinos temporários e não consultam produção.
 
 ## Política de acesso da instância pública
 
+A instância pública atende consultas individuais. Integrações automatizadas
+usam uma instalação própria. [Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html)
+
 O servidor limita pedidos com `limite` positivo a `api.limite_consulta` (padrão
 e máximo de 200). O valor `limite=0` retorna todos os resultados, respeitando
 os filtros, o cursor e a cota das buscas de radares.
 Acima de `api.cursor_publico_max` (2.000 por padrão), as consultas paginadas
 exigem `X-Radar-Leitura`. O arquivo `api.chaves_leitura_arquivo` fica dentro
 de `dados.dir` e contém um SHA-256 hexadecimal por linha. Emissão e revogação
-são manuais. Gere um token aleatório para cada integração, entregue o token
-diretamente ao responsável e grave somente seu SHA-256 no arquivo. A chave
-de leitura serve à paginação e é independente dos tokens de gestão e da rede.
+são manuais. Na sua instalação, gere um token aleatório para cada integração
+autorizada, entregue-o diretamente ao responsável e grave somente seu SHA-256
+no arquivo. A chave de leitura serve à paginação e é independente dos tokens
+de gestão e da rede.
 
 As listas em `[abuso]` aceitam JSON de uma linha ou formatado em várias linhas.
 Indente todas as linhas após `= [`, incluindo o `]` final. Os endereços abaixo

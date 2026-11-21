@@ -10,9 +10,10 @@ cd /var/www/html/openclaw/radar
 ./api.pse ajuda           # lista os comandos
 ```
 
-A lógica de console mora no app (`web/terminal.py`, em `/home/openclaw/bin/radar`),
-não no webroot — o webroot só tem a porta de entrada. Usa a mesma camada do app
-(`core.governanca`), então não é um caminho paralelo para o banco.
+A lógica do console fica em `core/console_api.py` e usa a mesma camada de
+governança da API. No servidor3, execute os comandos operacionais com o
+usuário da aplicação. Por exemplo, como root use
+`runuser -u www-data -- ./api.pse pendentes`.
 
 ## Comandos
 
@@ -57,16 +58,16 @@ Opcao:
    senha temporária). Exige a atual + uma nova de **mínimo 8 caracteres**.
 2. **Console (este):** `./api.pse senha <login>` — define a nova senha (não exige a
    atual, pois quem está no servidor já tem acesso ao banco; use com cuidado).
-3. **Emergência / não sei a atual:** `radar-admin reset-senha <login>` — gera uma
-   temporária e obriga a troca. O `radar-admin` é o CLI fora do painel e também da
-   API (usa `core.governanca` direto), para o caso de a única senha admin se perder.
+3. **Senha temporária:** `./api.pse resetar-senha <login>` gera uma senha
+   temporária e exige a troca no próximo acesso. A mesma operação está
+   disponível em `./api.pse ferramenta radar_admin reset-senha <login>`.
 
 Regras: login web é genérico (`401`, sem revelar se o login existe); nova senha com
 menos de 8 caracteres → `senha_fraca`.
 
-## Web continua igual
+## Consultas HTTP
 
-Nada mudou para quem chama pela web:
+Exemplos de consultas individuais.
 
 ```bash
 curl -s 'https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/ajuda'

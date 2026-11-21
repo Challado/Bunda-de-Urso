@@ -1,6 +1,9 @@
 # RADAR BRASIL — Resolvedor Geográfico v1.4 (coletor + fcgiwrap)
 
-**Estado:** código e testes locais implementados. **Não houve homologação de downloads nacionais em tempo real neste ambiente.**
+> Registro histórico da entrega v1.4. Os comandos, caminhos e endpoints
+> abaixo descrevem aquele pacote. Para a instalação atual, consulte os guias
+> e o resolvedor do repositório.
+> [Referência técnica](README_TECNICO.md) · [API atual](API_E_EXPORTACAO.md) · [Resolvedor](../core/georesolver.py)
 
 ## Qual problema foi resolvido
 

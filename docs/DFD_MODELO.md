@@ -6,12 +6,17 @@ distância Haversine na aplicação (`core/geo.py`).
 
 ```mermaid
 flowchart LR
- F[Fontes oficiais / OSM opcional] --> D[Downloader e Cache de arquivos sha256]
+ F[Fontes oficiais] --> D[Coleta e cache SHA-256]
  D --> V[Validação: HTTP, esquema, campo, faixa]
  V --> R[Registro original + hash e provenance]
  R --> N[Normalização e vínculos PK/FK]
  N --> U[Consolidação de ponto/equipamento/limite]
- U --> DB[(Banco SQL com 81 tabelas base)]
+ B[Bundita de Urso] --> N
+ P[Formulário público] --> FP[Fila de contribuições]
+ FP --> N
+ T[Traseiro de Urso] --> FT[Fila da rede e aprovação local]
+ FT --> N
+ U --> DB[(SQLite ou PostgreSQL)]
  DB --> Q[Consulta: bounding box SQL + Haversine]
  Q --> W[API Python .pse / fcgiwrap]
  W --> OUT[TXT / JSON / NDJSON / XML / EDIFACT / DIF]
@@ -21,16 +26,17 @@ flowchart LR
 
 Etapas no código: `coletor/base.py` (cache imutável sha256, staging,
 snapshot atômico, `SAVEPOINT` por registro), `coletor/fontes/normalizacao.py`
-(inserção no modelo canônico), `core/db.py` (conexão SQLite com FK=ON, init
-do schema), `core/consultas.py` (leitura), `web/nucleo.py` + `web/api.pse`
+(inserção no modelo canônico), `core/db.py` (acesso ao motor ativo e
+inicialização do esquema), `core/consultas.py` (leitura), `web/nucleo.py` + `web/api.pse`
 (CGI), `core/serializers/` (formatos de saída).
+[Cadastro próprio e formulário público](BUNDITA_DE_URSO.md) · [Rede de intercâmbio](TRASEIRO_DE_URSO.md)
 
 ## Agregados relacionais principais
 
-O schema canônico tem **81 tabelas (T01..T80 + EXECUCAO_ARTEFATO)**, definidas em
-`tools/build_schema.py` e materializadas em `sql/schema.sqlite.sql` (SQLite)
-e `sql/schema.postgres.sql` (Postgres). As tabelas efetivamente existentes,
-por agregado:
+O esquema base é gerado a partir de `core/manutencao/build_schema.py`. As
+definições SQL para SQLite e PostgreSQL ficam em `sql/`, junto com as
+migrações. A lista abaixo cobre as entidades do modelo original.
+[Esquema e normalização atuais](NORMALIZACAO_RELACIONAL.md)
 
 - **Cadastro:** `UF` (T01), `MUNICIPIO` (T02), `TIPO_VIA` (T03), `VIA` (T04),
   `VIA_UF` (T05), `TIPO_ORGANIZACAO` (T07), `ORGANIZACAO` (T06),

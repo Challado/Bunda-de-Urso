@@ -1,16 +1,24 @@
 # TRASEIRO DE URSO
 
-O TRASEIRO DE URSO é a rede de intercâmbio do Radar Brasil, integrada à API,
-ao painel e ao cron. Usa o [protocolo genérico de Intercâmbio de Instâncias](INTERCAMBIO_INSTANCIAS.md),
-que outros programas também podem implementar. Não usa IA e não muda o nginx.
+O Traseiro de Urso é uma rede opcional entre instalações do Radar Brasil.
+Cada rodada com um par envia registros locais e recebe os registros remotos
+que a outra ponta disponibiliza. A troca é autenticada e respeita os intervalos
+e as paradas anunciados por cada servidor.
+
+Uma instalação que recebe um ponto o coloca na fila da rede para conferência.
+Por exemplo, a equipe pode conferir a posição enviada por outra prefeitura
+no documento de origem e então publicá-la com a procedência preservada.
+Dados inseridos diretamente pelo operador na própria instalação seguem o
+cadastro Bundita de Urso. Outros sistemas podem participar implementando
+o protocolo. [Bundita de Urso](BUNDITA_DE_URSO.md) · [Intercâmbio de Instâncias](INTERCAMBIO_INSTANCIAS.md)
 
 ## Ativação e atualização
 
 Atualize pelo `instalar-servidor3.sh` habitual do repositório privado. O instalador
-atualiza os fontes, aplica a migração aditiva 0008, completa parâmetros ausentes
-e prepara **três tarefas independentes** no usuário da instalação: coleta,
-fila de cadastros e `api.pse cron traseiro`, cada uma uma vez por minuto.
-As tarefas do Radar são removidas do root, preservando rotinas externas.
+atualiza os fontes, aplica as migrações do banco e completa parâmetros
+ausentes. A tarefa `api.pse cron traseiro` roda uma vez por minuto no
+crontab do usuário da aplicação. A coleta, a fila de cadastros e a geração
+do arquivo diário têm agendamentos próprios.
 
 A rede vem desativada. Não baixa dados nem contata pares enquanto
 `traseiro.habilitado=0`. Edite o `radar.conf` selecionado pela API ou use a aba
@@ -59,7 +67,9 @@ A primeira operação preserva o banco existente, gera identidade persistente e
 cria o arquivo de tokens sem sobrescrever arquivo existente. O token aparece
 uma vez nessa saída: não é incluído nos relatórios de sincronização.
 
-No modo `tokens`, o arquivo JSON dentro de `dados.dir` contém:
+As rotas HTTP da rede exigem um token, enviado em
+`Authorization: Bearer`. Configure `acesso = tokens` e use o arquivo
+JSON dentro de `dados.dir`.
 
 ```json
 {
@@ -73,8 +83,9 @@ Instâncias com o mesmo `token_rede` formam um grupo autorizado e podem descobri
 pares sem cadastrar uma chave por URL. Não copie o banco/UUID para criar outro
 servidor. Para tokens específicos, `entrada` lista tokens aceitos e `saida`
 mapeia a URL completa de cada destino para seu token; esse mapeamento prevalece
-sobre o token comum. O modo `acesso=livre` dispensa token da rede. Nenhum token de
-rede concede privilégios administrativos ou aprovação de radar.
+sobre o token comum. Instalações antigas com `acesso=livre` precisam
+configurar tokens de entrada e de saída para trocar dados. A aprovação de
+radares exige uma credencial de gestão local.
 
 O arquivo de tokens, travas, diário e dados ficam dentro de `dados.dir`. Não se
 aceitam caminhos que escapem dessa pasta, inclusive por link simbólico. Dados

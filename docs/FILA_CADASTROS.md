@@ -1,13 +1,15 @@
 # Cadastro com recebimento rápido
 
-O formulário salva primeiro um JSON durável pela `api.pse` e recebe um protocolo.
-Não espera o SQLite, a busca de proximidade ou o coletor. A tela distingue **envio
+O formulário público do Bundita de Urso grava o envio em JSON pela
+`api.pse` e recebe um protocolo antes do processamento no banco. A tela distingue **envio
 recebido** de **radar processado** e só mostra o link do radar depois da conclusão.
 Consulta automaticamente por alguns instantes e permite consultar novamente pelo
-botão ou pelo link do protocolo. Pode fechar o navegador depois da confirmação.
+botão ou pelo link do protocolo, quando a política da instância permite a
+consulta. Pode fechar o navegador depois da confirmação.
+[Cadastro próprio e contribuições públicas](BUNDITA_DE_URSO.md)
 
-O navegador guarda somente protocolo e horário, sem coordenadas ou contato.
-Se o armazenamento estiver bloqueado, o link do protocolo continua funcionando.
+Para retomar a consulta, o navegador guarda apenas protocolo e horário.
+O link do protocolo dispensa o armazenamento local.
 Sem confirmação de gravação, os campos permanecem preenchidos para tentar novamente.
 
 ## Arquivos e garantias
@@ -23,8 +25,9 @@ cuidado de acesso e backup do banco, e não deve ser publicado no repositório.
 O recebimento grava um temporário, sincroniza arquivo, faz a troca atômica e
 sincroniza o diretório. Só confirma depois de persistir também o índice de reenvio.
 Sem espaço, permissão ou capacidade na fila, devolve erro em vez de confirmar.
-O protocolo aleatório permite consultar o andamento, mas a consulta pública não
-devolve o JSON original, IP, contato ou user-agent.
+A consulta exige sessão ou token de moderador ou administrador, ou liberação
+na política de acesso da instância. A resposta traz o andamento do protocolo
+sem incluir o JSON original, IP, contato ou User-Agent.
 
 As pastas são `pendentes`, `processando`, `concluidos`, `rejeitados`, `indices`,
 `limites` e `quarentena`. Uma trava curta protege o recebimento; outra garante
@@ -38,8 +41,8 @@ não torna uma colaboração verificada automaticamente. Não usa IA ou serviço
 Pedidos interrompidos voltam à fila. Se o banco já tiver confirmado a gravação
 antes de uma queda, a ingestão idempotente encontra o mesmo radar na retomada.
 Falhas temporárias têm espera progressiva; após o limite ficam como `falhou`,
-preservadas para revisão. Banco ausente ou não inicializado adia o processamento;
-não cria uma base vazia. A recepção e a consulta de protocolo não abrem SQLite.
+preservadas para revisão. Banco ausente ou não inicializado adia o processamento.
+O processador grava os cadastros no motor ativo selecionado no `radar.conf`.
 
 JSON inválido ou com conteúdo divergente fica preservado em `quarentena`, e o
 protocolo informa falha. Concluídos e rejeitados pelas regras expiram após o prazo
@@ -49,7 +52,7 @@ apagados automaticamente. Inclua a fila nos backups operacionais.
 ## Configuração e operação
 
 O instalador cria pastas, ajusta permissões, completa chaves ausentes e instala
-uma chamada independente por minuto: `radar-api.pse cron fila`. Assim, uma coleta
+uma chamada independente por minuto, `api.pse cron fila`. Assim, uma coleta
 lenta não impede a ingestão. O cron continua entrando pela API e grava `fila.log`
 no diretório de logs configurado, coberto pela regra de rotação existente.
 Não exige Node, broker, sudo ou outro serviço. Cron de sincronização privada é preservado.
@@ -82,7 +85,7 @@ Reprocessar exige revisar a causa e mantém as mesmas regras da ingestão; não
 reabre pedidos já concluídos nem aceita automaticamente arquivos em quarentena.
 `verificar` prova gravação durável sem criar pedido ou abrir banco. O instalador
 executa essa checagem como o usuário real do CGI. Atualizações e recuperação do
-código preservam a fila fora do checkout.
+código preservam a fila em `dados.dir`.
 
 ## Contrato HTTP
 
@@ -95,7 +98,8 @@ Retorna 202, `Preference-Applied: respond-async` e `Location` com a consulta.
 ```
 
 `GET api.pse?rota=/api/v1/radares/envios/PROTOCOLO` retorna 200 com o mesmo
-envelope. Estados: `recebido`, `processando`, `aguardando_nova_tentativa`,
+envelope quando a consulta é autorizada. Os estados são `recebido`,
+`processando`, `aguardando_nova_tentativa`,
 `processado`, `rejeitado` e `falhou`. `processado` inclui `resultado` da ingestão;
 `rejeitado`/`falhou` incluem erro. Protocolo inválido, desconhecido ou expirado
 retorna 404. Respostas de andamento e recebimento usam `Cache-Control: no-store`.

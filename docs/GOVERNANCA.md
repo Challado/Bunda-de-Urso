@@ -1,26 +1,30 @@
 # Governança da ingestão — contrato e operação
 
-Camada de confiança do **Bunda de Urso**: leitura aberta, criação aberta (com selo),
-verificação/edição/remoção só com chave de gestão. **Regra dura: nada escreve direto no
-banco — tudo passa pela API** (inclusive o painel).
+A API recebe contribuições públicas e aplica as permissões do painel de
+gestão para verificar, editar ou remover cadastros. O cadastro próprio da
+instalação usa a chave de escrita do Bundita de Urso.
+[Bundita de Urso](BUNDITA_DE_URSO.md)
 
-- Configuração operacional: `[governanca]` em `radar.conf` (fora do checkout)
+- A seção `[governanca]` fica no `radar.conf` da instalação.
 - Esquema aditivo (migração 0001): `sql/migracoes/0001_governanca.sqlite.sql` (+ `.postgres.sql`)
 - Lógica/escrita: `core/governanca.py`; rotas: `web/nucleo.py`; CLI: `tools/radar_admin.py`
 - Testes: `tests/test_governanca.py`
 
-No servidor, a rota vai no parâmetro `rota` do `.pse`. Exemplos abaixo já nesse formato.
+Em uma instalação CGI, informe a operação no parâmetro `rota` da URL.
+Os exemplos usam um endereço fictício. Substitua-o pela sua instância.
 
 ## 1. Submissão pública (sem token)
 
-Publica na hora como `colaborativo`/`nao_verificado`. Se houver ponto oficial no raio de
-correspondência (default 150 m), cria uma sugestão para revisão, sem verificar o
-cadastro nem ocultar o oficial. Rate limit por IP → `429`. IDs anônimos não
-autorizam atualizar pontos existentes; a origem pública é separada da base autenticada.
-Coordenada dentro de bloqueio ativo → `409` com motivo.
+O formulário pede processamento em fila e recebe HTTP 202 com protocolo.
+O exemplo abaixo usa o modo síncrono, que retorna HTTP 201 após a
+ingestão. Um cadastro novo aceito entra como `colaborativo` e
+`nao_verificado`. Um ponto oficial no raio de correspondência, por padrão
+150 m, pode gerar uma sugestão para revisão. O envio mantém sua fonte
+própria. A API retorna HTTP 429 ao atingir a cota por IP e HTTP 409 quando
+a coordenada cai em área bloqueada. [Fila de cadastros](FILA_CADASTROS.md)
 
 ```bash
-curl -s -X POST 'https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/radares/submeter' \
+curl -s -X POST 'https://radar.example.org/api.pse?rota=/api/v1/radares/submeter' \
   -H 'Content-Type: application/json' \
   -d '{"latitude":-23.5501,"longitude":-46.6301,"municipio":"Sao Paulo","uf":"SP","via":"BR-116","tipo_radar":"fixo","velocidade_geral":60}'
 # → 201 {"resultado":{"ok":true,"aceitos":1,"corroborados":0,"rejeitados":0,"erros":[]}}
@@ -32,20 +36,21 @@ Aceita objeto único **ou** array; erro por índice/campo em `erro.detalhes`.
 
 ```bash
 # login (devolve token e define o cookie HttpOnly radar_sessao)
-curl -s -c jar.txt -X POST 'https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/login' \
+curl -s -c jar.txt -X POST 'https://radar.example.org/api.pse?rota=/api/v1/login' \
   -H 'Content-Type: application/json' -d '{"login":"admin","senha":"..."}'
 # → 200 {"token":"s_...","usuario":{"papel":"admin","deve_trocar_senha":true}}
 
 # logout
-curl -s -b jar.txt -X POST 'https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/logout'
+curl -s -b jar.txt -X POST 'https://radar.example.org/api.pse?rota=/api/v1/logout'
 
 # troca a propria senha (exige a atual)
-curl -s -b jar.txt -X POST 'https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/minha-senha' \
+curl -s -b jar.txt -X POST 'https://radar.example.org/api.pse?rota=/api/v1/minha-senha' \
   -H 'Content-Type: application/json' -d '{"senha_atual":"...","senha_nova":"..."}'
 ```
 
-Falha de login é **genérica** (`401 credenciais_invalidas`) e o tempo de resposta é
-constante (não revela se o login existe). Tokens de API **não** trocam senha.
+Uma tentativa de login com credenciais inválidas retorna a mesma mensagem
+(`401 credenciais_invalidas`) para usuário inexistente ou senha incorreta.
+A troca de senha exige uma sessão.
 
 ## 3. Gestão
 
@@ -55,7 +60,7 @@ Autenticação: cookie de sessão **ou** cabeçalho `X-Api-Token`. Escopos:
 
 ```bash
 TOKEN=rb_xxxxxxxx
-B='https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota='
+B='https://radar.example.org/api.pse?rota='
 
 # fila de colaborativos não verificados
 curl -s -H "X-Api-Token: $TOKEN" "${B}/api/v1/gestao/pendentes"
@@ -145,7 +150,7 @@ curl -s -X POST -H "X-Api-Token: ***" -H 'Content-Type: application/json' \
 ## 4. Histórico público (transparência)
 
 ```bash
-curl -s 'https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/radares/123/historico'
+curl -s 'https://radar.example.org/api.pse?rota=/api/v1/radares/123/historico'
 # → 200 {"historico":[{"tipo":"criado",...},{"tipo":"removido","motivo":"..."}]}
 ```
 

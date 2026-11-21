@@ -1,8 +1,8 @@
 # Proposta: updater.psp executado como www-data
 
-Estado: a preparação da raiz web já foi implementada; o acionamento HTTP de
-`updater.psp` continua proposto e ainda não foi implementado.
-Esta revisão substitui a proposta anterior de serviço root e agendamento.
+> Proposta de arquitetura. O acionamento HTTP de `updater.psp` permanece
+> proposto. Para atualizar uma instalação hoje, siga o guia do instalador.
+> [Migração e atualização da instalação](MIGRACAO_RAIZ_WEB.md)
 
 ## Objetivo e fluxo principal
 
@@ -71,20 +71,21 @@ por `radar.conf` e `core.caminhos`.
   updater.psp                 # próxima etapa
   core/, coletor/, web/, sql/, config/, deploy/, tools/
   dados/
-    radar.sqlite3
     raw/, fila-cadastros/, segredos/
     atualizacoes/
-  logs/
+    logs/
 ```
 
 O `radar.conf` fica junto aos scripts. `home = .`, `web.raiz = .`,
-`dados.dir = dados`, `sqlite.banco = radar.sqlite3` e `logs.dir = logs` (dentro de `dados.dir`).
-Todo caminho relativo se resolve contra a pasta do arquivo, independentemente
-do diretório atual do processo. A instalação não substitui essa raiz inteira.
-A preparação root está em [MIGRACAO_RAIZ_WEB.md](MIGRACAO_RAIZ_WEB.md):
+`dados.dir = dados` e `logs.dir = logs`. Caminhos de instalação partem da pasta
+do `radar.conf`. Caminhos operacionais como logs, fila e segredos partem de
+`dados.dir`. As opções do banco ficam na seção do motor escolhido.
+[Configuração](CONFIGURACAO.md)
+
+O operador prepara a instalação como root. O comando
 `instalar-servidor3.sh --migrar-raiz-web --aplicar` lê o webroot existente,
-protege pastas privadas no nginx antes de copiar, preserva dados e prepara
-posse/permissões para www-data. Não há caminho de implantação fixo no código.
+verifica o bloqueio HTTP de arquivos privados, preserva dados e prepara
+posse e permissões para `www-data`. A configuração do nginx é do operador.
 
 A preparação inicial também assegura que rotinas automatizadas do radar
 executem esses fontes mutáveis como www-data, antes de carregar o código do
