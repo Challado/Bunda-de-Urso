@@ -230,7 +230,9 @@ CREATE TABLE IF NOT EXISTS ARTEFATO_COLETA (
 -- T79 PAYLOAD_FONTE
 CREATE TABLE IF NOT EXISTS PAYLOAD_FONTE (
     hash_registro CHAR(64) PRIMARY KEY NOT NULL,
-    payload_original TEXT NOT NULL
+    payload_original TEXT NOT NULL,
+    uf_publicada_sigla CHAR(2) REFERENCES UF(sigla) ON DELETE RESTRICT,
+    serie_cadastral TEXT
 );
 
 -- T59 REGISTRO_FONTE

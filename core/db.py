@@ -5,6 +5,7 @@ helpers de consulta parametrizada (spec 3.2, 15).
 Nenhum SQL e montado por concatenacao de valores do usuario: sempre
 parametrizado.
 """
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -294,14 +295,41 @@ def backup_manutencao(origem, tarefa):
     return backup_operacional(pasta, f"{tarefa}-{agora}", origem)
 
 
+_SIGLAS_UF = frozenset(sigla for sigla, _ in _domains.UFS)
+
+
+def _metadados_payload(texto):
+    try:
+        dados = json.loads(texto)
+    except (TypeError, ValueError, RecursionError):
+        return None, None
+    if not isinstance(dados, dict):
+        return None, None
+    siglas = {}
+    for chave, valor in dados.items():
+        sigla = valor.strip().upper() if isinstance(valor, str) else None
+        if sigla in _SIGLAS_UF:
+            siglas[chave.strip().lower()] = sigla
+    uf = next((siglas[chave] for chave in ("uf", "sigla uf", "siglauf", "estado uf", "uf_sigla")
+               if chave in siglas), None)
+    serie = dados.get("NumeroSerie")
+    if type(serie) not in (str, int, float) or not serie:
+        serie = dados.get("EQUIPAMENTO")
+    return uf, (str(serie).strip().upper() or None) if type(serie) in (str, int, float) else None
+
+
 def inserir_registro_fonte(conn, dados):
     """Guarda o documento pelo hash e liga o registro ao documento original."""
     dados = dict(dados)
     texto = dados.pop("payload_original")
     hash_registro = dados["hash_registro"]
-    gravado = scalar(conn, "INSERT INTO PAYLOAD_FONTE (hash_registro, payload_original) VALUES (?,?) "
-                     "ON CONFLICT (hash_registro) DO NOTHING RETURNING hash_registro", (hash_registro, texto))
-    if gravado is None and scalar(conn, "SELECT payload_original FROM PAYLOAD_FONTE WHERE hash_registro=?", (hash_registro,)) != texto:
+    uf, serie = _metadados_payload(texto)
+    gravado = scalar(conn, "INSERT INTO PAYLOAD_FONTE "
+                     "(hash_registro, payload_original, uf_publicada_sigla, serie_cadastral) "
+                     "VALUES (?,?,?,?) ON CONFLICT (hash_registro) DO NOTHING RETURNING hash_registro",
+                     (hash_registro, texto, uf, serie))
+    if gravado is None and scalar(conn, "SELECT payload_original FROM PAYLOAD_FONTE WHERE hash_registro=?",
+                                  (hash_registro,)) != texto:
         raise ErroIntegridade("Um hash de registro aponta para dois documentos diferentes.")
     return insert(conn, "REGISTRO_FONTE", dados)
 

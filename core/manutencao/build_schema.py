@@ -538,6 +538,8 @@ add(T(78, "EXECUCAO_ARTEFATO", [
 add(T(79, "PAYLOAD_FONTE", [
     C("hash_registro", "CHAR64", nn=True, pk=True),
     C("payload_original", "TEXT", nn=True),
+    C("uf_publicada_sigla", "CHAR2", fk=("UF", "sigla")),
+    C("serie_cadastral", "TEXT"),
 ]))
 
 add(T(59, "REGISTRO_FONTE", [

@@ -1025,6 +1025,18 @@ Parâmetros principais: latitude, longitude, raio_metros.
     geometria/traçado confiável; não substituir a polilinha por reta entre
     marcos nem estimar distância ao longo da rodovia a partir dos kms.
 
+9.7 Filtros cadastrais e paginação:
+    Aplicar no SQL parametrizado os filtros que dependem de dados relacionais
+    já conhecidos, antes de carregar os complementos da página. Calcular
+    totais e paginação no banco quando dependem somente dessas relações.
+    Não ler nem interpretar o JSON bruto para decidir o resultado de uma
+    consulta. Extrair campos de filtro na ingestão e na migração dos dados
+    existentes, preservando o documento original e a procedência.
+    Para a UF, usar primeiro o município cadastrado. Na ausência dele,
+    aceitar a sigla válida publicada pela fonte, mantendo o município nulo.
+    Usar LEFT JOIN para relações opcionais e preservar a consolidação de
+    aliases antes da paginação. O cálculo geográfico exato segue 9.1–9.6.
+
 ======================================================================
 10. CONTRATO HTTP — MÉTODOS, ENDPOINTS E PARÂMETROS
 ======================================================================

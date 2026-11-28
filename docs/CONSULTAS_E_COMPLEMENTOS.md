@@ -15,7 +15,32 @@ metrológicos validam a procedência/contexto da associação, e não filtram o 
 principal: sem correspondência, ele permanece com sua metrologia própria.
 Filtros por um ID conhecido usam a FK do registro principal ou do vínculo
 (`p.municipio_id`, `o.municipio_id`, `rf.fonte_id`), sem exigir que o nome esteja
-disponível no catálogo complementar. A sigla da UF vem do município cadastrado.
+disponível no catálogo complementar.
+
+## Contrato dos filtros cadastrais
+
+As condições sobre campos relacionais ficam no SQL parametrizado. O banco
+aplica o recorte antes de montar os complementos. Para filtros e paginação
+que dependem apenas dessas relações, o banco também calcula o total e corta
+a página, incluindo `limite=0`.
+
+Na busca por UF, o município normalizado prevalece. Se faltar, o SQL usa a
+primeira sigla válida publicada entre os registros de origem diretamente
+vinculados ao ponto, por ID do registro. A ingestão guarda a sigla junto ao
+documento identificado pelo hash. A migração `0017_metadados_payload` extrai o mesmo
+campo dos documentos já guardados. O JSON original fica disponível para
+auditoria e detalhe. A busca não precisa reinterpretá-lo. No cruzamento
+metrológico, a comparação da série documental também usa o valor extraído
+na ingestão. Os dados brutos entram na explicação de uma divergência
+encontrada.
+
+A consulta espacial usa a caixa delimitadora no SQL e calcula a distância
+exata depois, antes da paginação. A consolidação canônica também ocorre
+antes de paginar quando há aliases. O painel de cobertura reconcilia os
+grupos e suas fontes antes de totalizar as UFs. No painel, o município
+confirmado de um membro precede a UF publicada, e a publicação mais recente
+prevalece quando falta o vínculo municipal.
+[Especificação](../ESPECIFICACAO_v1.1.txt)
 
 ## Ligações recuperadas na revisão
 

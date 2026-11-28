@@ -1081,42 +1081,42 @@ def submeter(conn, dados, procedencia=None, *, checar_limite=True):
 # ---------------------------------------------------------------------------
 # Gestao — leitura
 # ---------------------------------------------------------------------------
-def _resumo_ponto(conn, ponto_id):
-    row = conn.execute(
-        "SELECT p.id, p.procedencia, p.verificacao_status, p.removido_em, "
-        "p.motivo_remocao, p.km, p.tipo_pista, p.observacoes, pos.latitude, "
-        "pos.longitude, m.nome AS municipio, u.sigla AS uf, v.codigo AS via "
-        "FROM PONTO_FISCALIZACAO p "
-        "LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id "
-        "LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id "
-        "LEFT JOIN UF u ON u.sigla=m.uf_sigla "
-        "LEFT JOIN VIA v ON v.id=p.via_id WHERE p.id=?", (ponto_id,)).fetchone()
-    if row is None:
-        return None
+_RESUMO_PONTO_SQL = """
+    SELECT p.id, p.procedencia, p.verificacao_status, p.removido_em,
+           p.motivo_remocao, p.km, p.tipo_pista, p.observacoes, pos.latitude,
+           pos.longitude, m.nome AS municipio, m.uf_sigla AS uf, v.codigo AS via
+    FROM PONTO_FISCALIZACAO p
+    LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
+    LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
+    LEFT JOIN VIA v ON v.id=p.via_id
+"""
+
+
+def _formatar_resumo_ponto(row):
     d = dict(row)
     d["id"] = "P-%d" % d["id"]
     return d
 
 
+def _resumo_ponto(conn, ponto_id):
+    row = dbmod.query_one(conn, _RESUMO_PONTO_SQL + " WHERE p.id=?", (ponto_id,))
+    return _formatar_resumo_ponto(row) if row is not None else None
+
+
 def listar_pendentes(conn, limite=100, cursor=None, status=None):
     """Fila de colaborativos (nao removidos). status filtra verificacao."""
+    from . import consultas
+
     garantir_esquema(conn)
-    where = ["procedencia='colaborativo'", "removido_em IS NULL"]
+    where = ["p.procedencia='colaborativo'", "p.removido_em IS NULL"]
     params = []
     if status:
-        where.append("verificacao_status=?")
+        where.append("p.verificacao_status=?")
         params.append(status)
-    sql = ("SELECT p.id FROM PONTO_FISCALIZACAO p WHERE " + " AND ".join(where)
-           + " ORDER BY p.id")
-    ids = [r[0] for r in conn.execute(sql, params)]
-    total = len(ids)
-    try:
-        offset = int(cursor) if cursor else 0
-    except (TypeError, ValueError):
-        offset = 0
-    recorte = ids[offset:offset + limite if limite else None]
-    pontos = [_resumo_ponto(conn, pid) for pid in recorte]
-    proximo = str(offset + limite) if limite and offset + limite < total else None
+    rows, total, proximo = consultas._pagina_sql(
+        conn, _RESUMO_PONTO_SQL + " WHERE " + " AND ".join(where),
+        params, "id", "id", limite, cursor)
+    pontos = [_formatar_resumo_ponto(row) for row in rows]
     return pontos, {"total": total, "retornados": len(pontos),
                     "proximo_cursor": proximo}
 

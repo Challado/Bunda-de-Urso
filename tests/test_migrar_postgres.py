@@ -106,6 +106,25 @@ class MigrarPostgresTest(unittest.TestCase):
         finally:
             self.pg.execute("RESET search_path")
 
+    def test_migracao_de_payload_recupera_uf_de_documentos_legados(self):
+        with closing(db.connect_readonly(self.copia)) as origem:
+            importar(origem, self.pg, self.esquema)
+        self.pg.execute(self.sql.SQL("SET search_path TO {}").format(self.sql.Identifier(self.esquema)))
+        try:
+            self.pg.execute("ALTER TABLE PAYLOAD_FONTE DROP COLUMN uf_publicada_sigla, DROP COLUMN serie_cadastral")
+            exemplos = ('{" UF ": " go ", "NumeroSerie": " s123 "}',
+                        '{"UF": "XX", "Sigla UF": "PR", "NumeroSerie": "", "EQUIPAMENTO": "x321"}',
+                        'texto que não é JSON', '[{"UF": "SP"}]')
+            for ordem, exemplo in enumerate(exemplos):
+                self.pg.execute("INSERT INTO PAYLOAD_FONTE (hash_registro, payload_original) VALUES (%s, %s)",
+                                (str(ordem) * 64, exemplo))
+            caminho = Path(__file__).parents[1] / "sql/migracoes/0017_metadados_payload.postgres.sql"
+            self.pg.execute(caminho.read_text())
+            self.assertEqual(self.pg.execute("SELECT uf_publicada_sigla, serie_cadastral FROM PAYLOAD_FONTE ORDER BY hash_registro").fetchall(),
+                             [("GO", "S123"), ("PR", "X321"), (None, None), (None, None)])
+        finally:
+            self.pg.execute("RESET search_path")
+
     def test_falha_de_dados_desfaz_esquema_inteiro_sem_expor_valor(self):
         with closing(db.connect(self.copia)) as c:
             c.execute("UPDATE snapshot_publicado SET publicado_em='valor que não é uma data'")
@@ -214,7 +233,7 @@ class MigrarPostgresTest(unittest.TestCase):
     def test_api_coletor_e_fila_usam_postgres_sem_sqlite(self):
         from psycopg.conninfo import conninfo_to_dict
         from coletor.fontes.dnit import ColetorDNITEquipamentos
-        from core import caminhos, config, fila_cadastros
+        from core import caminhos, config, consultas, fila_cadastros
         from tests.test_dnit_http import API
         from web import nucleo
 
@@ -238,10 +257,18 @@ class MigrarPostgresTest(unittest.TestCase):
                 db.connect_existing(inexistente)
             with closing(db.connect_existing()) as conn:
                 item = json.loads(API.read_bytes())["features"][0]
+                conn.execute("INSERT INTO MUNICIPIO (codigo_ibge, uf_sigla, nome) "
+                             "VALUES ('1100205', 'RO', 'Porto Velho')")
                 coletor = ColetorDNITEquipamentos(conn=conn)
                 self.assertEqual(coletor.ingerir_registros([item])["status"], "ok")
                 self.assertEqual(coletor.ingerir_registros([item])["status"], "sem_mudanca")
                 governanca.criar_usuario(conn, "operador", "uma-senha-local-de-teste", "admin")
+            with closing(db.connect_readonly()) as conn:
+                pontos, pagina = consultas.buscar_cadastral(conn, {"uf": "RO"}, limite=1)
+                self.assertEqual(pagina["total_pontos"], 1)
+                self.assertEqual(pontos[0]["localizacao"]["uf"], "RO")
+                self.assertEqual(consultas.buscar_operacoes(conn, limite=0)[1]["total_operacoes"], 0)
+                self.assertGreaterEqual(consultas.listar_atualizacoes(conn, limite=1)[1]["total_atualizacoes"], 1)
             envio = fila_cadastros.receber({"latitude": -24.9555, "longitude": -53.4552,
                                             "velocidade_geral": 60})
             self.assertEqual(fila_cadastros.processar()["processados"], 1)

@@ -15,7 +15,17 @@ from . import geo
 from . import georesolver
 from .identidade import VisaoCanonica
 
-_PONTO_SQL = """
+_UF_PUBLICADA_PONTO = """
+    SELECT pf.uf_publicada_sigla
+    FROM VINCULO_REGISTRO_PONTO vp
+    JOIN REGISTRO_FONTE rf ON rf.id=vp.registro_id
+    JOIN PAYLOAD_FONTE pf ON pf.hash_registro=rf.hash_registro
+    WHERE vp.ponto_id=p.id AND vp.decisao_id IS NULL AND pf.uf_publicada_sigla IS NOT NULL
+    ORDER BY rf.id LIMIT 1
+"""
+_UF_PONTO = "COALESCE(m.uf_sigla, (" + _UF_PUBLICADA_PONTO + "))"
+
+_PONTO_SQL = f"""
 SELECT p.id AS ponto_id, p.km AS km, p.tipo_pista AS tipo_pista,
        p.observacoes AS observacoes, p.inicio_operacao AS inicio_operacao,
        p.data_inativacao AS data_inativacao,
@@ -23,7 +33,8 @@ SELECT p.id AS ponto_id, p.km AS km, p.tipo_pista AS tipo_pista,
        pos.longitude AS longitude, pos.precisao_metros AS precisao_metros,
        pos.metodo_obtencao AS metodo_obtencao,
        qp.codigo AS qualidade,
-       p.municipio_id AS codigo_ibge, m.nome AS municipio, m.uf_sigla AS uf,
+       p.municipio_id AS codigo_ibge, m.nome AS municipio,
+       {_UF_PONTO} AS uf,
        v.codigo AS via_codigo, v.nome AS via_nome, tv.codigo AS via_tipo,
        so.codigo AS situacao_operacional,
        en.id AS endereco_id, en.logradouro, en.numero AS endereco_numero,
@@ -57,47 +68,6 @@ def _bbox_clause(lat_min, lat_max, lon_min, lon_max, cruza):
             [lat_min, lat_max, lon_min, lon_max])
 
 
-##-- BUNDITA DE URSO #{17} -- A UF de um alias nao pode alterar a localizacao original escolhida para o canonico. ##
-def _ufs_originais(conn, ids):
-    """UF derivada do payload original quando NAO ha municipio cadastrado.
-
-    Nao inventa nada: le o campo 'uf'/sigla ja publicado pela propria fonte
-    (spec: texto administrativo sem IBGE nao vira codigo, mas a sigla de UF
-    publicada e um dado real da origem).
-    """
-    ufs = {}
-    for r in dbmod.consultar_ids(
-            conn, "SELECT vp.ponto_id, r.payload_original AS p "
-            "FROM VINCULO_REGISTRO_PONTO vp "
-            "JOIN REGISTRO_FONTE_DETALHE r ON r.id=vp.registro_id "
-            "WHERE vp.ponto_id IN ({ids}) AND vp.decisao_id IS NULL ORDER BY r.id", ids):
-        pid = r["ponto_id"]
-        if pid in ufs:
-            continue
-        try:
-            d = json.loads(r["p"])
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(d, dict):
-            continue
-        baixo = {str(k).strip().lower(): v for k, v in d.items()}
-        for chave in ("uf", "sigla uf", "siglauf", "estado uf", "uf_sigla"):
-            v = baixo.get(chave)
-            if not v:
-                continue
-            s = str(v).strip().upper()
-            if len(s) == 2 and s.isalpha():
-                ufs[pid] = s
-                break
-    return ufs
-
-
-def _uf_do_ponto(row, ufs):
-    """UF do ponto: municipio cadastrado; senao a UF publicada na origem."""
-    uf = row["uf"] if "uf" in row.keys() else None
-    return (uf or ufs.get(row["ponto_id"]) or "").upper() or None
-
-
 def _governanca_dos_pontos(conn, ids):
     """Campos de governanca do ponto (ou {} se a base ainda nao os tem)."""
     try:
@@ -111,10 +81,9 @@ def _governanca_dos_pontos(conn, ids):
 def _filtros_extra(filtros, conn=None):
     clauses = []
     params = []
-    # O filtro de UF NAO entra em SQL: a UF pode vir do municipio OU do
-    # payload original (ponto sem municipio cadastrado). Filtra-se em
-    # Python com _uf_do_ponto (spec: nao inventar IBGE, mas nao descartar
-    # a UF real publicada pela fonte).
+    if filtros.get("uf"):
+        clauses.append(_UF_PONTO + " = ?")
+        params.append(filtros["uf"].upper())
     if filtros.get("municipio_ibge"):
         clauses.append("p.municipio_id = ?")
         params.append(filtros["municipio_ibge"])
@@ -171,6 +140,7 @@ def _pontos_inferidos_dentro(conn, lat, lon, raio, extra, params):
     sql = ("SELECT p.id AS ponto_id, v.codigo AS via_codigo, p.km AS km "
            "FROM PONTO_FISCALIZACAO p JOIN VIA v ON v.id=p.via_id "
            "LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id "
+           "LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id "
            "WHERE p.posicao_id IS NULL AND p.km IS NOT NULL")
     if extra:
         sql += " AND " + " AND ".join(extra)
@@ -227,11 +197,9 @@ def buscar_pontos(conn, lat, lon, raio, filtros=None, limite=100, cursor=None):
     rows = dbmod.query_all(conn, sql, bbox_params + extra_params)
 
     visao = VisaoCanonica(conn)
-    uf_filtro = (filtros.get("uf") or "").upper() or None
     inferidos = _pontos_inferidos_dentro(conn, lat, lon, raio, extra, extra_params)
     candidatos = rows + [r for _, r in inferidos]
-    contexto = _contexto_canonico(conn, candidatos, visao, bool(uf_filtro))
-    _, _, ufs = contexto
+    contexto = _contexto_canonico(conn, candidatos, visao)
     dentro = []
     encontrados = set()
     for r in candidatos:
@@ -240,8 +208,6 @@ def buscar_pontos(conn, lat, lon, raio, filtros=None, limite=100, cursor=None):
             continue
         if r["latitude"] is None or r["longitude"] is None:
             continue
-        if uf_filtro and _uf_do_ponto(r, ufs) != uf_filtro:
-            continue
         dist = geo.haversine_m(lat, lon, r["latitude"], r["longitude"])
         if dist <= raio:
             dentro.append((dist, r))
@@ -249,20 +215,22 @@ def buscar_pontos(conn, lat, lon, raio, filtros=None, limite=100, cursor=None):
     dentro.sort(key=lambda t: (t[0], t[1]["ponto_id"]))
 
     pontual = filtros.get("fiscalizacao_pontual")
-    regimes = None
     if pontual is not None:
-        # O filtro depende apenas das modalidades do grupo canônico.
-        pontos = {pid for _, r in dentro for pid in visao.membros("ponto", r["ponto_id"])}
-        regimes = _agrupar_ids(conn, _REGIMES_SQL, pontos, "ponto_id")
+        # A modalidade de qualquer membro vale para seu grupo canônico.
+        membros = {pid for _, r in dentro for pid in visao.membros("ponto", r["ponto_id"])}
+        operador = "=" if pontual else "<>"
+        elegiveis = {visao.canonico("ponto", row[0]) for row in dbmod.consultar_ids(
+            conn, "SELECT DISTINCT r.ponto_id FROM REGIME_FISCALIZACAO r "
+            "JOIN MODALIDADE_FISCALIZACAO m ON m.id=r.modalidade_id "
+            "WHERE r.ponto_id IN ({ids}) AND m.codigo <> 'desconhecida' "
+            f"AND m.codigo {operador} 'pontual'", membros)}
         dentro = [(dist, r) for dist, r in dentro
-                  if any(rg["modalidade"] not in (None, "", "desconhecida")
-                         and (rg["modalidade"] == "pontual") == bool(pontual)
-                         for pid in visao.membros("ponto", r["ponto_id"]) for rg in regimes.get(pid, ()))]
+                  if visao.canonico("ponto", r["ponto_id"]) in elegiveis]
     total = len(dentro)
     offset = max(0, _offset_cursor(cursor))
     recorte = dentro[offset:offset + limite if limite else None]
     records = _montar_pontos(conn, [(r, round(dist, 3)) for dist, r in recorte],
-                            filtros.get("incluir_operacoes", True), visao, ufs, regimes)
+                            filtros.get("incluir_operacoes", True), visao)
     # Contagem de instrumentos de todo o resultado, inclusive aliases.
     pontos = {pid for _, r in dentro for pid in visao.membros("ponto", r["ponto_id"])}
     equipamentos = {visao.canonico("equipamento", row[0]) for row in dbmod.consultar_ids(
@@ -472,17 +440,14 @@ _ORGANIZACOES_SQL = """
 """
 
 
-def _dados_dos_pontos(conn, linhas, incluir_operacoes, ufs=None, regimes=None):
+def _dados_dos_pontos(conn, linhas, incluir_operacoes):
     # Cada relação 1:N é lida em lote para evitar multiplicar faixas, limites
     # e fontes entre si. A montagem do JSON só usa as linhas já carregadas.
     ids = linhas.keys()
-    ufs = {} if ufs is None else ufs.copy()
-    ufs.update(_ufs_originais(conn, [pid for pid, r in linhas.items() if r["uf"] is None and pid not in ufs]))
     return {
-        "uf": ufs,
         "faixas": _agrupar_ids(conn, _FAIXAS_SQL, ids, "ponto_id"),
         "limites": _agrupar_ids(conn, _LIMITES_SQL, ids, "ponto_id"),
-        "regimes": (_agrupar_ids(conn, _REGIMES_SQL, ids, "ponto_id") if regimes is None else regimes),
+        "regimes": _agrupar_ids(conn, _REGIMES_SQL, ids, "ponto_id"),
         "equipamentos": _agrupar_ids(conn, _INSTALACOES_SQL, ids, "ponto_id"),
         "organizacoes": _agrupar_ids(conn, _ORGANIZACOES_SQL, ids, "ponto_id"),
         "documentos": _documentos_de(conn, "ponto", ids),
@@ -496,8 +461,6 @@ def _dados_dos_pontos(conn, linhas, incluir_operacoes, ufs=None, regimes=None):
 def _montar_registro_original(r, dados, distancia_metros=None):
     pid = r["ponto_id"]
     reg = _row_to_base(r, distancia_metros)
-    if reg["localizacao"].get("uf") is None:
-        reg["localizacao"]["uf"] = dados["uf"].get(pid)
 
     faixas = []
     for f in dados["faixas"].get(pid, ()):
@@ -610,8 +573,8 @@ def _unicos(itens):
 
 
 ##-- BUNDITA DE URSO #{1} -- Aliases precisam resolver o ponto vencedor sem ressuscitar entidades removidas. ##
-def _contexto_canonico(conn, rows, visao, filtrar_uf=False):
-    """Carrega vencedores dos aliases e UFs em lote para a consulta atual."""
+def _contexto_canonico(conn, rows, visao):
+    """Carrega os vencedores dos aliases em lote para a consulta atual."""
     aliases = [r for r in rows if visao.canonico("ponto", r["ponto_id"]) != r["ponto_id"]]
     ids = {visao.canonico("ponto", r["ponto_id"]) for r in aliases}
     canonicos = {r["ponto_id"]: r for r in dbmod.consultar_ids(
@@ -625,18 +588,14 @@ def _contexto_canonico(conn, rows, visao, filtrar_uf=False):
                 conn, "SELECT p.id FROM PONTO_FISCALIZACAO p WHERE p.id IN ({ids}) AND "
                 + " AND ".join(clausulas), canonicos, params)}
             ocultos = canonicos.keys() - visiveis
-    candidatos_uf = {r["ponto_id"] for r in (rows if filtrar_uf else aliases) if r["uf"] is None}
-    candidatos_uf.update(pid for pid, r in canonicos.items() if r["uf"] is None)
-    ufs = dict.fromkeys(candidatos_uf)
-    ufs.update(_ufs_originais(conn, candidatos_uf))
-    return canonicos, ocultos, ufs
+    return canonicos, ocultos
 
 
 def _linha_canonica(conn, row, visao, contexto=None):
     pid = visao.canonico("ponto", row["ponto_id"])
     if pid == row["ponto_id"]:
         return row
-    canonicos, ocultos, ufs = _contexto_canonico(conn, [row], visao) if contexto is None else contexto
+    canonicos, ocultos = _contexto_canonico(conn, [row], visao) if contexto is None else contexto
     canonico = canonicos.get(pid)
     if canonico is None:
         return row
@@ -649,7 +608,7 @@ def _linha_canonica(conn, row, visao, contexto=None):
     if any(row[k] != canonico[k] for k in
            ("codigo_ibge", "via_codigo", "km", "situacao_operacional")):
         return row
-    if _uf_do_ponto(row, ufs) != _uf_do_ponto(canonico, ufs):
+    if row["uf"] != canonico["uf"]:
         return row
     # Remover o canônico só oculta aliases equivalentes.
     return None if pid in ocultos else canonico
@@ -663,7 +622,7 @@ def montar_registro(conn, r, distancia_metros=None, incluir_operacoes=True, visa
     return _montar_pontos(conn, [(r, distancia_metros)], incluir_operacoes, visao)[0]
 
 
-def _montar_pontos(conn, recorte, incluir_operacoes, visao, ufs=None, regimes=None):
+def _montar_pontos(conn, recorte, incluir_operacoes, visao):
     if not recorte:
         return []
     principais = {r["ponto_id"]: r for r, _ in recorte}
@@ -671,7 +630,7 @@ def _montar_pontos(conn, recorte, incluir_operacoes, visao, ufs=None, regimes=No
     outros = {membro for pid, membros in grupos.items() for membro in membros if membro != pid}
     originais = {r["ponto_id"]: r for r in dbmod.consultar_ids(
         conn, _PONTO_SQL + " WHERE p.id IN ({ids})", outros)}
-    dados = _dados_dos_pontos(conn, {**originais, **principais}, incluir_operacoes, ufs, regimes)
+    dados = _dados_dos_pontos(conn, {**originais, **principais}, incluir_operacoes)
     instrumentos = {}
     return [_consolidar_ponto(conn, r, distancia, grupos[r["ponto_id"]], originais, dados, visao, instrumentos)
             for r, distancia in recorte]
@@ -1352,6 +1311,23 @@ def _clausula_bbox_posicao(bb):
     return cond, params
 
 
+def _pagina_sql(conn, sql, params, id_coluna, ordem, limite, cursor):
+    offset = _offset_cursor(cursor)
+    resultado = dbmod.query_all(conn, f"""
+        WITH filtrados AS NOT MATERIALIZED ({sql}),
+             pagina AS (SELECT * FROM filtrados ORDER BY {ordem} LIMIT ? OFFSET ?)
+        SELECT total.quantidade, pagina.*
+        FROM (SELECT COUNT(*) AS quantidade FROM filtrados) total
+        LEFT JOIN pagina ON 1=1
+        ORDER BY {ordem}
+    """, [*params, dbmod.limite_sql(conn, limite), offset])
+    total = resultado[0]["quantidade"]
+    rows = [{k: row[k] for k in row.keys() if k != "quantidade"}
+            for row in resultado if row[id_coluna] is not None]
+    proximo = str(offset + limite) if limite and offset + limite < total else None
+    return rows, total, proximo
+
+
 def buscar_operacoes(conn, lat=None, lon=None, raio=None, filtros=None,
                      limite=100, cursor=None):
     """Operacoes de fiscalizacao publicadas. Com lat/lon/raio, considera
@@ -1359,18 +1335,21 @@ def buscar_operacoes(conn, lat=None, lon=None, raio=None, filtros=None,
     filtros = filtros or {}
     clauses, params = _filtros_operacao(filtros)
     usar_loc = lat is not None and lon is not None and raio is not None
-    bbox_params = []
-    if usar_loc:
-        bb = geo.bounding_box(lat, lon, raio)
-        cond, bbox_params = _clausula_bbox_posicao(bb)
-        clauses.append("pos.id IS NOT NULL")
-        clauses.append(cond)
-    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    rows = dbmod.query_all(conn, _OPERACAO_SQL + where, params + bbox_params)
+    if not usar_loc:
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        rows, total, proximo = _pagina_sql(
+            conn, _OPERACAO_SQL + where, params, "operacao_id", "CAST(operacao_id AS TEXT)", limite, cursor)
+        recorte = _montar_operacoes(conn, rows)
+        return recorte, {"total_operacoes": total, "retornados": len(recorte),
+                         "proximo_cursor": proximo}
 
-    if usar_loc:
-        rows = [r for r in rows if r["latitude"] is not None and r["longitude"] is not None
-                and geo.haversine_m(lat, lon, r["latitude"], r["longitude"]) <= raio]
+    bb = geo.bounding_box(lat, lon, raio)
+    cond, bbox_params = _clausula_bbox_posicao(bb)
+    clauses.extend(["pos.id IS NOT NULL", cond])
+    where = " WHERE " + " AND ".join(clauses)
+    rows = dbmod.query_all(conn, _OPERACAO_SQL + where, params + bbox_params)
+    rows = [r for r in rows if r["latitude"] is not None and r["longitude"] is not None
+            and geo.haversine_m(lat, lon, r["latitude"], r["longitude"]) <= raio]
 
     # A ordenação pública é pelo ID formatado. Só carregar complementos da página.
     rows.sort(key=lambda r: "O-%d" % r["operacao_id"])
@@ -1660,16 +1639,9 @@ def listar_atualizacoes(conn, filtros=None, limite=100, cursor=None):
         clauses.append("ac.status = ?")
         params.append(filtros["status"])
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    rows = dbmod.query_all(
-        conn, _EXEC_SQL + where +
-        " ORDER BY ac.iniciada_em DESC, ac.id DESC", params)
-    total = len(rows)
-    offset = _offset_cursor(cursor)
-    recorte = rows[offset:offset + limite if limite else None]
-    proximo = None
-    if limite and offset + limite < total:
-        proximo = str(offset + limite)
-    records = [montar_execucao(conn, r) for r in recorte]
+    rows, total, proximo = _pagina_sql(
+        conn, _EXEC_SQL + where, params, "execucao_id", "iniciada_em DESC, execucao_id DESC", limite, cursor)
+    records = [montar_execucao(conn, r) for r in rows]
     return records, {"total_atualizacoes": total, "retornados": len(records),
                      "proximo_cursor": proximo}
 
@@ -1738,15 +1710,9 @@ def buscar_trafego(conn, limite=100, ponto_id=None, cursor=None):
         clauses.append("o.ponto_id = ?")
         params.append(int(ponto_id))
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    rows = dbmod.query_all(
-        conn, _TRAFEGO_SQL + where + " ORDER BY o.id DESC", params)
-    total = len(rows)
-    offset = _offset_cursor(cursor)
-    recorte = rows[offset:offset + limite if limite else None]
-    proximo = None
-    if limite and offset + limite < total:
-        proximo = str(offset + limite)
-    recs = [montar_observacao_trafego(conn, r) for r in recorte]
+    rows, total, proximo = _pagina_sql(
+        conn, _TRAFEGO_SQL + where, params, "observacao_id", "observacao_id DESC", limite, cursor)
+    recs = [montar_observacao_trafego(conn, r) for r in rows]
     return recs, {"total_observacoes": total, "retornados": len(recs),
                   "proximo_cursor": proximo}
 
@@ -1762,16 +1728,15 @@ def buscar_cadastral(conn, filtros=None, limite=100, cursor=None):
     clauses, params = _filtros_extra(filtros, conn)
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     visao = VisaoCanonica(conn)
-    uf_filtro = (filtros.get("uf") or "").upper() or None
     offset = max(0, _offset_cursor(cursor))
     sql = _PONTO_SQL + where + " ORDER BY p.id"
-    ufs = None
-    if not uf_filtro and not visao.aliases("ponto"):
+    if not visao.aliases("ponto"):
         # Total e página saem do mesmo conjunto, com os complementos apenas
         # para os IDs da página. O LEFT JOIN conserva o total na página vazia.
         pagina = dbmod.query_all(conn, """
             WITH candidatos AS (
                 SELECT p.id FROM PONTO_FISCALIZACAO p
+                LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
                 LEFT JOIN VIA v ON v.id=p.via_id
                 LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id
         """ + where + """
@@ -1788,16 +1753,15 @@ def buscar_cadastral(conn, filtros=None, limite=100, cursor=None):
         rows = [r for r in pagina if r["ponto_id"] is not None]
     else:
         rows = dbmod.query_all(conn, sql, params)
-        contexto = _contexto_canonico(conn, rows, visao, bool(uf_filtro))
-        _, _, ufs = contexto
+        contexto = _contexto_canonico(conn, rows, visao)
         canonicos = {}
         for row in rows:
             row = _linha_canonica(conn, row, visao, contexto)
-            if row is not None and (not uf_filtro or _uf_do_ponto(row, ufs) == uf_filtro):
+            if row is not None:
                 canonicos[row["ponto_id"]] = row
         total = len(canonicos)
         rows = [canonicos[pid] for pid in sorted(canonicos)[offset:offset + limite if limite else None]]
-    recs = _montar_pontos(conn, [(r, None) for r in rows], filtros.get("incluir_operacoes", True), visao, ufs)
+    recs = _montar_pontos(conn, [(r, None) for r in rows], filtros.get("incluir_operacoes", True), visao)
     return recs, {"total_pontos": total, "retornados": len(recs),
                   "proximo_cursor": str(offset + limite) if limite and offset + limite < total else None}
 
@@ -1817,4 +1781,4 @@ def exportar_cadastral(conn, lote=200):
     ids = sorted(pontos)
     for inicio in range(0, len(ids), lote):
         recorte = [(pontos[pid], None) for pid in ids[inicio:inicio + lote]]
-        yield from _montar_pontos(conn, recorte, True, visao, contexto[2])
+        yield from _montar_pontos(conn, recorte, True, visao)

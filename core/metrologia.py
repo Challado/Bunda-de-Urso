@@ -181,21 +181,23 @@ def correspondencias_por_local(conn, pid, visao):
     # contradizer o estado operacional; nao substituir a fonte do ponto.
     c = next(iter(candidatos.values()))
     estado = db.scalar(conn,'SELECT codigo FROM SITUACAO_OPERACIONAL WHERE id=?',(origem['situacao_operacional_id'],))
-    sql = """SELECT DISTINCT p.id AS ponto_id,p.situacao_operacional_id,r.id,r.payload_original,f.nome
+    sql = """SELECT DISTINCT p.id AS ponto_id,p.situacao_operacional_id,r.id,pf.payload_original,f.nome
         FROM PONTO_FISCALIZACAO p JOIN VINCULO_REGISTRO_PONTO vp ON vp.ponto_id=p.id AND vp.decisao_id IS NULL
-        JOIN REGISTRO_FONTE_DETALHE r ON r.id=vp.registro_id JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+        JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
+        JOIN PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
+        JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
         JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id JOIN FONTE f ON f.id=rf.fonte_id
         JOIN NATUREZA_FONTE n ON n.id=f.natureza_id AND n.codigo='oficial'
-        WHERE p.municipio_id=? AND p.via_id=? AND p.km=? AND p.id<>?
+        WHERE p.municipio_id=? AND p.via_id=? AND p.km=? AND p.id<>? AND pf.serie_cadastral=?
         """ + (' AND '+' AND '.join(clausulas) if clausulas else '')
-    for row in db.query_all(conn,sql,[origem['municipio_id'],origem['via_id'],origem['km'],pid]+params):
-        bruto = objeto(row['payload_original'])
-        serie = bruto.get('NumeroSerie') or bruto.get('EQUIPAMENTO')
-        if str(serie or '').strip().upper()!=c['numero_serie'].strip().upper() or _sentidos(conn,row['ponto_id'])!=sentidos:
+    serie = c['numero_serie'].strip().upper()
+    for row in db.query_all(conn,sql,[origem['municipio_id'],origem['via_id'],origem['km'],pid,serie]+params):
+        if _sentidos(conn,row['ponto_id'])!=sentidos:
             continue
         res['registros_relacionados'].append(row['id'])
         outro_estado = db.scalar(conn,'SELECT codigo FROM SITUACAO_OPERACIONAL WHERE id=?',(row['situacao_operacional_id'],))
         if estado not in (None,'desconhecido') and outro_estado not in (None,'desconhecido',estado):
+            bruto = objeto(row['payload_original'])
             res['divergencias'].append({'campo':'situacao_operacional','valor_principal':estado,
                 'valor_correspondente':outro_estado,'valor_publicado':bruto.get('ESTADO') or bruto.get('situacao'),
                 'ponto_origem_id':'P-%d'%row['ponto_id'],'registro_id':row['id'],'fonte':row['nome']})

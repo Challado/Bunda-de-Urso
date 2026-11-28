@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import atualizacoes, caminhos, consultas, db, governanca
+from . import atualizacoes, caminhos, db, governanca
 from .domains import UFS
 from .identidade import VisaoCanonica
 
@@ -27,26 +27,21 @@ def _esfera(valor):
     return "estadual" if valor == "distrital" else valor if valor in ESFERAS[:3] else None
 
 
-def _uf_payload(texto):
-    try:
-        dados = json.loads(texto or "{}")
-    except (TypeError, ValueError):
-        return None
-    if isinstance(dados, dict):
-        for k, v in dados.items():
-            if str(k).lower() in ("uf", "sigla uf", "siglauf", "estado uf", "uf_sigla"):
-                uf = str(v).strip().upper()
-                if uf in NOMES:
-                    return uf
-    return None
-
-
 def _pontos(conn):
     """Reune todas as origens do grupo canonico sem exigir GPS ou metrologia."""
     from coletor.fontes.inmetro import ColetorINMETRO
     visao = VisaoCanonica(conn)
     clausulas, params = governanca.clausulas_consulta(conn)
-    sql = consultas._PONTO_SQL
+    sql = """
+        SELECT p.id AS ponto_id, p.km, m.uf_sigla AS uf_municipio, m.nome AS municipio,
+               v.codigo AS via_codigo, v.nome AS via_nome, so.codigo AS situacao_operacional,
+               pos.latitude, pos.longitude
+        FROM PONTO_FISCALIZACAO p
+        LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
+        LEFT JOIN VIA v ON v.id=p.via_id
+        LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id
+        LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
+    """
     if clausulas:
         sql += " WHERE " + " AND ".join(clausulas)
     aliases = set(visao.aliases("ponto"))
@@ -54,29 +49,31 @@ def _pontos(conn):
     rows = {r["ponto_id"]: dict(r) for r in registros if r["ponto_id"] not in aliases}
     for r in registros:
         canonico = rows.get(visao.canonico("ponto", r["ponto_id"]))
-        if canonico and not canonico["uf"] and r["uf"]:
-            canonico.update(uf=r["uf"], municipio=r["municipio"])
+        if canonico and not canonico["uf_municipio"] and r["uf_municipio"]:
+            canonico.update(uf_municipio=r["uf_municipio"], municipio=r["municipio"])
     origens = defaultdict(dict)
     ufs = {}
     for r in conn.execute("""
-        SELECT vp.ponto_id, r.payload_original, f.id, f.nome, f.esfera,
+        SELECT vp.ponto_id, pf.uf_publicada_sigla, f.id, f.nome, f.esfera,
                f.url_institucional, n.codigo AS natureza, o.nome AS organizacao
         FROM VINCULO_REGISTRO_PONTO vp
-        LEFT JOIN REGISTRO_FONTE_DETALHE r ON r.id=vp.registro_id
+        LEFT JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
+        LEFT JOIN PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
         LEFT JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
         LEFT JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
         LEFT JOIN FONTE f ON f.id=rf.fonte_id
         LEFT JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
         LEFT JOIN ORGANIZACAO o ON o.id=f.organizacao_id
-        WHERE vp.decisao_id IS NULL ORDER BY r.id DESC
+        WHERE vp.decisao_id IS NULL
+        GROUP BY vp.ponto_id, pf.uf_publicada_sigla, f.id, f.nome, f.esfera,
+                 f.url_institucional, n.codigo, o.nome
+        ORDER BY MAX(r.id) DESC
     """):
         pid = visao.canonico("ponto", r["ponto_id"])
         if pid not in rows:
             continue
-        if not rows[pid]["uf"] and pid not in ufs:
-            uf = _uf_payload(r["payload_original"])
-            if uf:
-                ufs[pid] = uf
+        if not rows[pid]["uf_municipio"] and r["uf_publicada_sigla"]:
+            ufs.setdefault(pid, r["uf_publicada_sigla"])
         if r["id"] is not None:
             origens[pid][r["id"]] = {k: r[k] for k in
                 ("id", "nome", "esfera", "url_institucional", "natureza", "organizacao")}
@@ -106,7 +103,7 @@ def _pontos(conn):
                                 if f["natureza"] == "oficial" and not (f["nome"].upper().startswith("INMETRO") or
                                     f["organizacao"] == ColetorINMETRO.FONTE["organizacao"])]
         esferas = {o["esfera"] for o in evidencias if o["esfera"]}
-        pontos.append({"id": "P-%d" % pid, "uf": r["uf"] or ufs.get(pid),
+        pontos.append({"id": "P-%d" % pid, "uf": r["uf_municipio"] or ufs.get(pid),
                        "municipio": r["municipio"], "via": r["via_codigo"] or r["via_nome"],
                        "km": r["km"], "latitude": r["latitude"], "longitude": r["longitude"],
                        "situacao": r["situacao_operacional"],
@@ -128,15 +125,18 @@ def cobertura(conn, uf=None, limite=100, depois=0):
     if uf is not None and uf not in NOMES:
         raise ValueError("UF desconhecida")
     pontos = _pontos(conn)
+    por_uf = defaultdict(list)
+    for ponto in pontos:
+        por_uf[ponto["uf"]].append(ponto)
     estados = [{"numero": i, "uf": sigla, "nome": NOMES[sigla],
-                **_contagem([p for p in pontos if p["uf"] == sigla])}
+                **_contagem(por_uf[sigla])}
                for i, (sigla, _) in enumerate(UFS, 1)]
     resultado = {"gerado_em": atualizacoes.agora(), "criterio": REGRA,
                  "totais": _contagem(pontos),
-                 "sem_uf": _contagem([p for p in pontos if p["uf"] not in NOMES])}
+                 "sem_uf": _contagem(por_uf[None])}
     if uf is None:
         return dict(resultado, estados=estados)
-    pontos = [p for p in pontos if p["uf"] == uf]
+    pontos = por_uf[uf]
     fontes, municipios, orgaos = {}, Counter(), Counter()
     for p in pontos:
         municipios[p["municipio"] or "Município não informado"] += 1

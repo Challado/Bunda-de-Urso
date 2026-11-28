@@ -13,7 +13,7 @@ corrige, separadamente, a resolução de identidade na escrita.
 | Execução | Quando havia artefato, seu recurso era repetido junto ao recurso da tentativa | `EXECUCAO_COLETA` registra a tentativa e o recurso solicitado; `EXECUCAO_ARTEFATO(execucao_id PK/FK, artefato_id FK)` registra o resultado opcional |
 | Identificador externo | A representação original e a chave normalizada ficavam na mesma linha | `IDENTIFICADOR_EXTERNO` usa a chave canônica, `IDENTIFICADOR_GRAFIA` guarda a grafia original quando diferente |
 | Rede mesh | Origem e chave da revisão eram repetidas no cadastro de radar e no cadastro de fonte | O cadastro referencia o evento vigente, de onde se obtêm origem e chave |
-| Documento bruto | `hash_registro → payload_original` | `PAYLOAD_FONTE` guarda um documento por hash. O registro guarda a proveniência e referencia o documento |
+| Documento bruto | `hash_registro → payload_original, uf_publicada_sigla, serie_cadastral` | `PAYLOAD_FONTE` guarda um documento por hash. A UF e a série publicadas são atributos do documento, com identidade e procedência próprias. O registro referencia o documento e guarda a proveniência |
 | Arquivo bruto | `hash_sha256 → bytes_arquivo` | `CONTEUDO_ARTEFATO` guarda o tamanho uma vez. O artefato vincula a coleta ao conteúdo e conserva os metadados da resposta |
 | Alerta | `execucao_id → recurso_id` quando a execução existe | O alerta sem execução pode referenciar o recurso diretamente. Com execução, a view deriva o recurso |
 | Cobertura municipal | `municipio_id → uf_sigla`; a cobertura armazenava os dois | Guarda o município; obtém a UF por JOIN. Cobertura estadual continua guardando sua UF |

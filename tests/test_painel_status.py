@@ -1,11 +1,12 @@
 """Cobertura nacional, identidade, fiscalizacao e observabilidade dos leitores."""
 import json
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from core import db, dedup, governanca, painel_status as status
+from core import consultas, db, dedup, governanca, painel_status as status
 from coletor.fontes.antt import ColetorANTT
 from coletor.fontes.inmetro import ColetorINMETRO
 from tests.test_dedup import BaseDedup
@@ -75,6 +76,39 @@ class TestCoberturaStatus(BaseDedup):
         self.assertEqual(d['totais']['total'],2)
         self.assertEqual(d['sem_uf']['total'],1)
         self.assertEqual(self.estado()['pontos'][0]['latitude'],None)
+
+    def test_uf_relacional_na_busca_e_no_painel_sem_ler_json_bruto(self):
+        fonte = self.fonte('Fonte de UF', esfera='estadual')
+        posicao = self.posicao(-16.68, -49.25)
+        publicado, _ = self.cadastro(fonte, ponto=self.ponto(posicao),
+                                     payload={" UF ": " go "})
+        municipal, _ = self.cadastro(fonte, uf='PR', ponto=self.ponto(posicao))
+        self.con.execute("INSERT INTO MUNICIPIO (codigo_ibge, uf_sigla, nome) "
+                         "VALUES ('5208707', 'GO', 'Goiânia')")
+        self.con.execute("UPDATE PONTO_FISCALIZACAO SET municipio_id='5208707' WHERE id=?",
+                         (municipal,))
+        self.cadastro(fonte, ponto=self.ponto(posicao), payload={"UF": "XX"})
+
+        def autorizar(acao, tabela, coluna, *_):
+            if acao == sqlite3.SQLITE_READ and tabela.lower() == 'payload_fonte' and coluna == 'payload_original':
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        self.con.set_authorizer(autorizar)
+        try:
+            registros, meta = consultas.buscar_cadastral(self.con, {'uf': 'go'}, limite=1)
+            self.assertEqual(meta['total_pontos'], 2)
+            self.assertEqual(registros[0]['id'], f'P-{publicado}')
+            self.assertIsNone(registros[0]['localizacao']['municipio'])
+            self.assertEqual(registros[0]['localizacao']['uf'], 'GO')
+            ultima, _ = consultas.buscar_cadastral(self.con, {'uf': 'GO'}, limite=0, cursor=1)
+            self.assertEqual([p['id'] for p in ultima], [f'P-{municipal}'])
+            self.assertEqual(consultas.buscar_cadastral(self.con, {'uf': 'PR'})[0], [])
+            mapa, _ = consultas.buscar_pontos(self.con, -16.68, -49.25, 100, {'uf': 'GO'})
+            self.assertEqual([p['id'] for p in mapa], [f'P-{publicado}', f'P-{municipal}'])
+            self.assertEqual(self.estado()['estado']['total'], 2)
+        finally:
+            self.con.set_authorizer(None)
 
     def test_removidos_e_desabilitados_nao_reaparecem_na_contagem(self):
         governanca.garantir_esquema(self.con)
