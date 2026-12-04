@@ -366,12 +366,17 @@ pagina_grande_min = 150
 Os coletores `mogi_sp`, `eptc_poa`, `cet_rio` e `artesp` consultam
 as publicações dos respectivos órgãos e seguem a agenda normal.
 
-O leitor `teresina_pi` acompanha o mapa que a STRANS publica na página
-municipal. Descobre o identificador do mapa a cada coleta e baixa o KML.
-O PDF na mesma página serve de referência complementar. A coleta preserva
-os códigos, os endereços, as coordenadas e os sentidos publicados. Velocidade
-e situação operacional ficam em branco quando a fonte não as informa.
-[Localização de radares da STRANS](https://www.teresina.pi.gov.br/strans/localizacao-de-radares/)
+O leitor municipal `teresina_pi` baixa semanalmente o controle de equipamentos
+da STRANS. A tabela é lida localmente com Poppler (`pdftoppm`) e Tesseract
+(`tesseract`, idioma `eng`). O instalador inclui essas dependências ao aplicar
+com instalação de pacotes habilitada. A leitura agrupa as faixas pelo código
+do equipamento e mantém o PDF e os dados extraídos como evidência.
+
+O PDF publica latitude, endereço, tipo, sentido e faixa. Sem longitude publicada,
+um ponto novo fica sem coordenadas no mapa. O código em comum reaproveita o ponto
+já cadastrado e conserva a posição que veio do KML. O leitor antigo fica desativado
+e seu histórico permanece disponível.
+[PDF oficial da STRANS](https://www.teresina.pi.gov.br/strans/wp-content/uploads/sites/23/2026/06/CONTROLE-DE-EQUIPAMENTOS-RADAR-STRANS.pdf)
 
 O leitor `detran_df` usa a lista vigente da página de equipamentos. A revisão
 da URL reaproveita o mesmo recurso e preserva o histórico das leituras.

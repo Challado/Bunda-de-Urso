@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Testes offline do mapa da STRANS e da publicação histórica de 2019.
+"""Testes offline do PDF da STRANS e da publicação histórica de 2019.
 
 Nenhum teste acessa a rede: usam a fixture HTML local e, quando verificam a
 camada HTTP, substituem ``coletor.http.baixar`` por um duble.
@@ -10,6 +10,7 @@ from unittest import mock
 
 from coletor import http
 from coletor.fontes.teresina_pi import ColetorTeresinaHistorico, ColetorTeresinaPI
+from coletor.fontes.teresina_pdf import _grade
 from core import config
 from core import db as dbmod
 from core import governanca
@@ -84,53 +85,102 @@ class TestTeresinaHistorico(unittest.TestCase):
             c.conn.close()
 
 
+_LINHAS = [
+    (1, 1, ("CONTRATO", "", "", "MUNICIPIO", "ENDERECO", "SENTIDO", "")),
+    (1, 2, ("STRANS-PI", "T1001", "RADAR FIXO", "TERESINA", "AV. IPES", "SUL - NORTE", "-5.093872")),
+    (1, 3, ("STRANS-PI", "T1001", "RADAR FIXO", "TERESINA", "AV. IPES", "NORTE - SUL", "-5.093872")),
+    (2, 1, ("STRANS-PI", "71111", "RADAR FIXO", "TERESINA", "ALAMEDA PARNAIBA", "OESTE - LESTE FAIXA 1", "-5,071200")),
+]
+_PDF = b"%PDF-1.7\n"
+
+
 class TestTeresinaPI(unittest.TestCase):
-    def test_descobre_mapa_na_publicacao_municipal(self):
+    def test_baixa_pdf_municipal_e_agrupa_faixas_pelo_codigo(self):
         c = ColetorTeresinaPI()
-        pagina = '<iframe src="https://www.google.com/maps/d/embed?mid=Teste-STRANS-2026&amp;ehbc=2E312F"></iframe>'
-        url = "https://www.google.com/maps/d/kml?mid=Teste-STRANS-2026&forcekml=1"
-        with open(fx("mapa_fixture.kml"), "rb") as arquivo:
-            conteudo = arquivo.read()
-        with mock.patch.object(http, "baixar", side_effect=[
-                _resp(pagina, c.PAGINA), _resp(conteudo, url)]) as baixar:
-            _, ext, mime, registros = c.carregar(None)
-        self.assertEqual(baixar.call_args_list, [mock.call(c.PAGINA), mock.call(url)])
-        self.assertEqual(ext, ".kml")
-        self.assertIn("kml", mime)
-        self.assertEqual(len(registros), 3)
-        t1001, furtado, ocr = [c.normalizar(i, r) for i, r in enumerate(registros)]
-        self.assertEqual((t1001["latitude"], t1001["longitude"]), (-5.093872, -42.765953))
+        url = c.resolver_url()
+        self.assertTrue(url.endswith("/CONTROLE-DE-EQUIPAMENTOS-RADAR-STRANS.pdf"))
+        with (mock.patch.object(http, "baixar", return_value=_resp(_PDF, url)) as baixar,
+              mock.patch("coletor.fontes.teresina_pi.linhas_pdf", return_value=_LINHAS) as extrair):
+            conteudo, ext, mime, registros = c.carregar(None)
+        baixar.assert_called_once_with(url, timeout=60)
+        extrair.assert_called_once_with(_PDF)
+        self.assertEqual((conteudo, ext, mime), (_PDF, ".pdf", "application/pdf"))
+        self.assertEqual([r["codigo"] for r in registros], ["T1001", "T1111"])
+        self.assertEqual(registros[1]["latitude_publicada"], -5.0712)
+        self.assertEqual(len(registros[0]["linhas"]), 2)
+        t1001 = c.normalizar(0, registros[0])
+        self.assertIn("SUL - NORTE / NORTE - SUL", t1001["sentido_original"])
+        self.assertIn("RADAR FIXO", t1001["observacoes"])
         self.assertEqual(t1001["municipio_ibge"], "2211001")
-        self.assertIn("OESTE - LESTE", t1001["sentido_original"])
-        self.assertEqual(furtado["situacao"], "inativo")
-        self.assertIn("EQUIPAMENTO FURTADO", furtado["observacoes"])
-        self.assertIsNone(t1001.get("velocidade_geral"))
-        self.assertIsNone(ocr.get("tipo_medicao"))
+        for campo in ("latitude", "longitude", "velocidade_geral", "situacao"):
+            self.assertIsNone(t1001.get(campo))
 
-    def test_recusa_mapa_de_outro_dominio_e_kml_sem_marcacoes(self):
-        with self.assertRaisesRegex(http.ErroFonte, "não publicou o mapa"):
-            ColetorTeresinaPI._url_kml(
-                b'<iframe src="https://example.org/maps/d/embed?mid=Teste-STRANS-2026"></iframe>')
-        with self.assertRaisesRegex(http.ErroFonte, "não trouxe marcações"):
-            ColetorTeresinaPI._registros(
-                b'<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>STRANS</name></Document></kml>')
+    def test_detecta_bordas_da_tabela_em_imagem_cinza(self):
+        largura, altura = 90, 50
+        pixels = bytes(
+            0 if (5 <= x <= 75 and 5 <= y <= 45
+                  and (x % 10 == 5 or y in (5, 25, 45))) else 255
+            for y in range(altura) for x in range(largura)
+        )
+        _, _, linhas, colunas = _grade(b"P5\n90 50\n255\n" + pixels)
+        self.assertEqual(linhas, [(5, 6), (25, 26), (45, 46)])
+        self.assertEqual([x for x, _ in colunas], list(range(5, 76, 10)))
 
-    def test_migra_leitor_sem_perder_historico_e_publica_mapa(self):
+    def test_arquivo_invalido_e_linha_incompleta_apontam_erro(self):
+        c = ColetorTeresinaPI()
+        with mock.patch.object(http, "baixar", return_value=_resp(b"<html>Erro</html>")):
+            with self.assertRaisesRegex(http.ErroFonte, "não retornou um arquivo PDF"):
+                c.carregar(None)
+        _, _, celulas = _LINHAS[1]
+        with self.assertRaisesRegex(http.ErroFonte, "página 2, linha 4"):
+            c._registros(_LINHAS + [(2, 4, (*celulas[:-1], ""))])
+        with self.assertRaisesRegex(http.ErroFonte, "Dados conflitantes para T1001"):
+            c._registros(_LINHAS + [(3, 4, (*celulas[:-1], "-5.12345"))])
+
+    def test_migra_recurso_sem_perder_historico_posicao_ou_id(self):
         common.ambiente_temporario()
-        antigo = ColetorTeresinaHistorico(db_path=config.DB_PATH)
-        conn = antigo.conn
+        novo = ColetorTeresinaPI(db_path=config.DB_PATH)
+        conn = novo.conn
         try:
-            historico = antigo.sincronizar(fx("pagina_fixture.html"))
+            versoes_anteriores = [v for v in governanca.migracoes_disponiveis() if v[0] < "0018"]
+            with mock.patch.object(governanca, "migracoes_disponiveis", return_value=versoes_anteriores):
+                governanca.garantir_esquema(conn)
+                mapa = ColetorTeresinaPI(conn=conn)
+                mapa.RECURSO = {
+                    **mapa.RECURSO,
+                    "nome": "Mapa de fiscalizacao eletronica (KML)",
+                    "url_recurso": mapa.PAGINA,
+                    "formato_origem": "kml",
+                }
+                t1001 = mapa._registros(_LINHAS)[0]
+                normalizado = {**mapa.normalizar(0, t1001), "latitude": -5.093872, "longitude": -42.765953}
+                with (mock.patch.object(mapa, "carregar", return_value=(b"mapa", ".kml", "application/xml", [t1001])),
+                      mock.patch.object(mapa, "normalizar", return_value=normalizado)):
+                    antigo = mapa.sincronizar(mapa.PAGINA)
+            id_antigo = dbmod.scalar(conn, "SELECT id FROM PONTO_FISCALIZACAO")
             governanca.garantir_esquema(conn)
-            novo = ColetorTeresinaPI(conn=conn)
-            resultado = novo.sincronizar(fx("mapa_fixture.kml"))
-            self.assertEqual(resultado["recurso_id"], historico["recurso_id"])
+            with (mock.patch.object(http, "baixar", return_value=_resp(_PDF)),
+                  mock.patch("coletor.fontes.teresina_pi.linhas_pdf", return_value=_LINHAS)):
+                resultado = novo.sincronizar(None)
+                self.assertTrue(novo.sincronizar(None)["sem_mudanca"])
+            self.assertNotEqual(resultado["recurso_id"], antigo["recurso_id"])
             self.assertEqual(resultado["status"], "ok")
-            self.assertEqual((resultado["criados"], resultado["rejeitados"]), (3, 0))
+            self.assertEqual((resultado["criados"], resultado["atualizados"], resultado["rejeitados"]), (1, 1, 0))
             self.assertEqual(dbmod.scalar(conn, "SELECT COUNT(*) FROM FONTE"), 1)
-            self.assertEqual(dbmod.scalar(conn, "SELECT COUNT(*) FROM EXECUCAO_COLETA"), 2)
-            self.assertTrue(novo.sincronizar(fx("mapa_fixture.kml"))["sem_mudanca"])
-            self.assertEqual(dbmod.scalar(conn, "SELECT COUNT(*) FROM PONTO_FISCALIZACAO"), 3)
+            self.assertEqual(dbmod.scalar(conn, "SELECT COUNT(*) FROM EXECUCAO_COLETA"), 3)
+            self.assertEqual(
+                dbmod.scalar(conn, "SELECT ativo FROM RECURSO_FONTE WHERE id=?", (antigo["recurso_id"],)), 0
+            )
+            posicoes = conn.execute("""
+                SELECT p.id, g.latitude, g.longitude
+                FROM PONTO_FISCALIZACAO p
+                LEFT JOIN POSICAO_GEOGRAFICA g ON g.id = p.posicao_id
+                ORDER BY p.id
+            """).fetchall()
+            self.assertEqual(len(posicoes), 2)
+            self.assertEqual(tuple(posicoes[0]), (id_antigo, -5.093872, -42.765953))
+            self.assertEqual(tuple(posicoes[1])[1:], (None, None))
+            self.assertEqual(dbmod.scalar(conn, "SELECT COUNT(*) FROM EQUIPAMENTO"), 2)
         finally:
             conn.close()
 

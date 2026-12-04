@@ -510,7 +510,7 @@
       "tipo_esperado": "cadastro_equipamento",
       "estado_integracao": "implementado",
       "nosso_modulo": "teresina_pi",
-      "observacao": "O mapa oficial da STRANS tem coordenadas completas, códigos, endereços e sentidos. A lista em PDF da mesma página é referência complementar. O mapa não informa velocidade ou situação operacional para todos os pontos.",
+      "observacao": "O PDF oficial da STRANS informa códigos, tipos, endereços, sentidos, faixas e latitude. O documento não publica longitude, velocidades nem situação operacional.",
       "cobertura_estadual_confirmada": false,
       "nome_uf": "Piauí",
       "fontes_estaduais": [],
@@ -518,7 +518,7 @@
         {
           "modulo": "teresina_pi",
           "nome": "STRANS Teresina - Localizacao de radares",
-          "url": "https://www.teresina.pi.gov.br/strans/localizacao-de-radares/",
+          "url": "https://www.teresina.pi.gov.br/strans/wp-content/uploads/sites/23/2026/06/CONTROLE-DE-EQUIPAMENTOS-RADAR-STRANS.pdf",
           "esfera": "municipal",
           "municipio_ibge": "2211001"
         }

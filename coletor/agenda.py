@@ -319,7 +319,7 @@ AGENDA_PADRAO = {
         "ativo": True,
     },
     "teresina_pi": {
-        "rotulo": "STRANS Teresina - Mapa de fiscalizacao eletronica",
+        "rotulo": "STRANS Teresina - Controle de equipamentos de radar (PDF)",
         "conector": ColetorTeresinaPI,
         "intervalo_s": SEMANA,
         "url_direta": None,

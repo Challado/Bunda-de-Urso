@@ -1,21 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Mapa oficial da STRANS Teresina e leitura dos artefatos históricos.
-
-O leitor atual descobre o KML do mapa na página da Prefeitura. O leitor
-histórico preserva a interpretação da notícia de 2019 que anunciava a lista.
-"""
-from html import unescape
+"""Controle oficial da STRANS Teresina e notícia histórica de 2019."""
 from pathlib import Path
 import os
 import re
 import urllib.parse
-import xml.etree.ElementTree as ET
 
 from coletor import http
 from coletor.base import ColetorBase
 from coletor.fontes import normalizacao as nz
-from coletor.fontes.cariacica_es import ColetorCariacica, MIME_KML, _parse_coords
 from coletor.fontes.documental import ColetorDocumental
+from coletor.fontes.teresina_pdf import linhas_pdf
 
 MIME_HTML = "text/html; charset=utf-8"
 
@@ -199,9 +193,11 @@ def _tipo_recurso(url):
 
 
 class ColetorTeresinaPI(ColetorBase):
-    """Lê os pontos do mapa publicado pela STRANS na página da Prefeitura."""
+    """Lê o controle de equipamentos publicado pela STRANS."""
 
     PAGINA = "https://www.teresina.pi.gov.br/strans/localizacao-de-radares/"
+    PDF = ("https://www.teresina.pi.gov.br/strans/wp-content/uploads/sites/23/"
+           "2026/06/CONTROLE-DE-EQUIPAMENTOS-RADAR-STRANS.pdf")
     FONTE = {
         "nome": "STRANS Teresina - Localizacao de radares",
         "organizacao": "STRANS Teresina",
@@ -215,109 +211,77 @@ class ColetorTeresinaPI(ColetorBase):
         "situacao": "ativa",
     }
     RECURSO = {
-        "nome": "Mapa de fiscalizacao eletronica (KML)",
-        "url_recurso": PAGINA,
-        "formato_origem": "kml",
+        "nome": "Controle de equipamentos de radar (PDF)",
+        "url_recurso": PDF,
+        "formato_origem": "pdf",
         "periodicidade_segundos": 604800,
         "status_integracao": "ok",
     }
 
-    _KML = {"k": "http://www.opengis.net/kml/2.2"}
-    _IFRAME = re.compile(r"""<iframe\b[^>]*\ssrc\s*=\s*(['"])(.*?)\1""", re.I | re.S)
-
     @classmethod
     def resolver_url(cls):
-        return cls.PAGINA
+        return cls.PDF
 
-    @classmethod
-    def _url_kml(cls, pagina):
-        for _, url in cls._IFRAME.findall(pagina.decode("utf-8", "replace")):
-            partes = urllib.parse.urlsplit(unescape(url))
-            if partes.scheme != "https" or partes.netloc != "www.google.com":
+    @staticmethod
+    def _registros(linhas):
+        registros = {}
+        for pagina, linha, celulas in linhas:
+            contrato, codigo, tipo, municipio, endereco, sentido, latitude = celulas
+            if (pagina, linha) == (1, 1) and municipio == "MUNICIPIO" and endereco == "ENDERECO":
                 continue
-            if not re.fullmatch(r"/maps/d/(?:u/\d+/)?embed", partes.path):
-                continue
-            mid = urllib.parse.parse_qs(partes.query).get("mid", [""])[0]
-            if re.fullmatch(r"[A-Za-z0-9_-]{15,100}", mid):
-                return ColetorCariacica.URL_KML % mid
-        raise http.ErroFonte("A página da STRANS não publicou o mapa de radares em Google My Maps.")
-
-    @classmethod
-    def _registros(cls, conteudo):
-        if b"<!DOCTYPE" in conteudo.upper():
-            raise http.ErroFonte("KML da STRANS com DOCTYPE não permitido.")
-        try:
-            raiz = ET.fromstring(conteudo)
-        except ET.ParseError as exc:
-            raise http.ErroFonte("KML inválido da STRANS.") from exc
-        nome_mapa = raiz.findtext("k:Document/k:name", "", cls._KML)
-        if "strans" not in nome_mapa.casefold():
-            raise http.ErroFonte("O KML publicado não foi identificado como o mapa da STRANS.")
-        registros = []
-        for ponto in raiz.findall(".//k:Placemark", cls._KML):
-            titulo = ponto.findtext("k:name", "", cls._KML)
-            linhas = [linha.strip().removeprefix("-").strip()
-                      for linha in titulo.splitlines() if linha.strip()]
-            lat, lon = _parse_coords(ponto.findtext("k:Point/k:coordinates", namespaces=cls._KML))
-            registros.append({
-                "codigo": linhas[0] if linhas else None,
-                "endereco": linhas[1] if len(linhas) >= 2 else None,
-                "latitude": lat,
-                "longitude": lon,
-                "detalhes": linhas[2:],
-                "descricao": ponto.findtext("k:description", "", cls._KML).strip(),
+            # Nas células estreitas o OCR pode ler a inicial T como 7.
+            if re.fullmatch(r"7\d{4}", codigo):
+                codigo = "T" + codigo[1:]
+            latitude = latitude.replace(",", ".")
+            if (contrato != "STRANS-PI" or municipio != "TERESINA"
+                    or not re.fullmatch(r"T\d{4}|THE\d{3}[RM]", codigo)
+                    or not tipo or not endereco or not sentido
+                    or not re.fullmatch(r"-\d{1,2}\.\d{3,8}", latitude)
+                    or not -6 < float(latitude) < -4):
+                raise http.ErroFonte(
+                    f"Linha da STRANS não reconhecida (página {pagina}, linha {linha})."
+                )
+            registro = registros.setdefault(codigo, {
+                "codigo": codigo, "contrato": contrato, "municipio": municipio,
+                "tipo": tipo, "latitude_publicada": float(latitude), "linhas": [],
             })
+            if tipo != registro["tipo"] or float(latitude) != registro["latitude_publicada"]:
+                raise http.ErroFonte(
+                    f"Dados conflitantes para {codigo} (página {pagina}, linha {linha})."
+                )
+            registro["linhas"].append({"endereco": endereco, "sentido": sentido})
         if not registros:
-            raise http.ErroFonte("O mapa da STRANS não trouxe marcações de equipamentos.")
-        return registros
+            raise http.ErroFonte("O PDF da STRANS não trouxe equipamentos.")
+        return list(registros.values())
 
     def carregar(self, origem):
         if origem and Path(origem).is_file():
             conteudo = Path(origem).read_bytes()
         else:
-            url = origem or self.PAGINA
-            partes = urllib.parse.urlsplit(url)
-            if partes.netloc != "www.google.com" or partes.path != "/maps/d/kml":
-                url = self._url_kml(http.baixar(url)[0])
-            conteudo = http.baixar(url)[0]
-        return conteudo, ".kml", MIME_KML, self._registros(conteudo)
+            conteudo = http.baixar(origem or self.PDF, timeout=60)[0]
+        return conteudo, ".pdf", "application/pdf", self._registros(linhas_pdf(conteudo))
 
     def identificador(self, raw):
         return raw["codigo"]
 
     def normalizar(self, idx, raw):
-        codigo = raw["codigo"]
-        if (not re.fullmatch(r"T[A-Z0-9]*\d[A-Z0-9]*", codigo or "", re.I)
-                or not raw["endereco"] or raw["latitude"] is None or raw["longitude"] is None):
-            raise ValueError("Marcação da STRANS sem código, endereço ou coordenada de ponto.")
-        detalhes = [linha for linha in raw["detalhes"] if linha]
-        sentidos = set()
-        for linha in detalhes:
-            sentido = re.fullmatch(
-                r"(NORTE|SUL|LESTE|OESTE)\s*[-/]\s*(NORTE|SUL|LESTE|OESTE)"
-                r"(?:\s+(?:FAIXA\s*)?\d*\s*)?", linha, re.I)
-            if sentido:
-                sentidos.add(" - ".join(sentido.groups()).upper())
-        sentido_original = " / ".join(sorted(sentidos)) or None
-        descricao = raw["descricao"]
+        detalhes = raw["linhas"]
+        sentidos = " / ".join(dict.fromkeys(linha["sentido"] for linha in detalhes))
+        # O PDF publica apenas a latitude. Ela fica na evidência, sem substituir
+        # a posição completa que possa existir para este código de equipamento.
         return {
             "procedencia": "oficial",
             "natureza_fonte": "oficial",
             "confiabilidade": "oficial",
             "tipo_registro": "ponto_fiscalizacao",
-            "identificador": codigo.upper(),
+            "identificador": raw["codigo"],
             "tipo_identificador": "codigo_equipamento",
-            "latitude": raw["latitude"],
-            "longitude": raw["longitude"],
-            "qualidade": "oficial",
-            "metodo_obtencao": "Mapa oficial da STRANS Teresina (KML)",
             "uf": "PI",
             "municipio_nome": "Teresina",
             "municipio_ibge": "2211001",
-            "via_codigo": raw["endereco"],
+            "via_codigo": detalhes[0]["endereco"],
             "via_tipo": "municipal",
-            "sentido": nz.normalizar_sentido(sentido_original),
-            "sentido_original": sentido_original,
-            "situacao": "inativo" if "furtado" in descricao.casefold() else None,
-            "observacoes": " · ".join(filter(None, (descricao, *detalhes))) or None,
+            "sentido": nz.normalizar_sentido(sentidos),
+            "sentido_original": sentidos,
+            "observacoes": f"Tipo publicado pela STRANS: {raw['tipo']}",
         }

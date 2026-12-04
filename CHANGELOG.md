@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## Controle de equipamentos da STRANS Teresina
+
+- A coleta semanal passou do KML para o PDF oficial da STRANS. Os códigos em comum reaproveitam os pontos e coordenadas cadastrados. O PDF traz apenas latitude, então os equipamentos novos ficam sem marcador até terem localização completa.
+
 ## Métodos GET e POST na API
 
 - Todas as consultas aceitam os dois métodos. Operações de escrita podem usar GET ou POST como transporte com o cabeçalho `X-Radar-Metodo` e o corpo JSON da operação.
