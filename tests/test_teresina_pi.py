@@ -11,7 +11,7 @@ from unittest import mock
 from coletor import http
 from coletor.fontes.teresina_pi import ColetorTeresinaHistorico, ColetorTeresinaPI
 from coletor.fontes.teresina_pdf import _grade
-from coletor.fontes.teresina_osm import URL_OSM, _estimar
+from coletor.fontes.teresina_osm import URL_OSM, _estimar, _estimar_faixas
 from core import config, consultas
 from core import db as dbmod
 from core import governanca
@@ -233,6 +233,19 @@ class TestTeresinaPI(unittest.TestCase):
                "3": (-5.07, -42.78), "4": (-5.08, -42.78)}
         vias = {nome: [(("1", "2"), "yes"), (("3", "4"), "yes")]}
         self.assertIsNone(_estimar(-5.075, (nome,), {(0, -1)}, nos, vias))
+
+    def test_interrompe_consultas_osm_ao_esgotar_retentativas_por_limite(self):
+        def baixar(url, **kwargs):
+            raise http.ErroFonte("HTTP falhou") from http.ErroRetentavel("HTTP 429 em " + url)
+
+        faixas = {-426: [(1, -5.101, ("AVENIDA A",), {(0, -1)})],
+                  -423: [(2, -5.075, ("AVENIDA B",), {(0, 1)})]}
+        resultado = {"erros_osm": []}
+        with mock.patch.object(http, "baixar", side_effect=baixar) as chamadas:
+            _, encontrados = _estimar_faixas(faixas, resultado)
+        self.assertFalse(encontrados)
+        self.assertTrue(resultado["limitado_osm"])
+        self.assertEqual(chamadas.call_count, 1)
 
     def test_migra_recurso_sem_perder_historico_posicao_ou_id(self):
         common.ambiente_temporario()

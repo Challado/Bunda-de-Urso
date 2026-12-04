@@ -231,6 +231,11 @@ def _estimar_faixas(faixas, resultado):
                 partes, nos, vias = _malha_faixa(sul, norte, nomes)
             except http.ErroFonte as exc:
                 resultado["erros_osm"].append({"latitudes": [sul, norte], "erro": str(exc), "pontos": len(pontos)})
+                if str(exc.__cause__ or exc).startswith("HTTP 429 em "):
+                    # O downloader já tentou novamente. Adia as demais
+                    # faixas para respeitar o limite da fonte cartográfica.
+                    resultado["limitado_osm"] = True
+                    break
                 continue
             encontrados = [(ponto, posicao) for ponto, lat, ruas, sentidos in pontos
                            if (posicao := _estimar(lat, ruas, sentidos, nos, vias)) is not None]
