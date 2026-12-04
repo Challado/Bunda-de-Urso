@@ -96,7 +96,9 @@ def _aplicar_pontos(conn, planos, qualidade, registro, metodo):
         if resultado.rowcount == 0:
             conn.execute("DELETE FROM POSICAO_GEOGRAFICA WHERE id=?", (posicao,))
             continue
-        db.insert(conn, "VINCULO_REGISTRO_PONTO", {"registro_id": registro, "ponto_id": alvo})
+        conn.execute("INSERT INTO VINCULO_REGISTRO_PONTO (registro_id, ponto_id) "
+                     "VALUES (?, ?) ON CONFLICT (registro_id, ponto_id) DO NOTHING",
+                     (registro, alvo))
         aplicados += 1
     return aplicados
 

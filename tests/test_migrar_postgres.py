@@ -274,3 +274,52 @@ class MigrarPostgresTest(unittest.TestCase):
             self.assertEqual(fila_cadastros.processar()["processados"], 1)
             self.assertEqual(fila_cadastros.consultar(envio["protocolo"])["estado"], "processado")
             self.assertFalse(Path(inexistente).exists())
+
+    def test_coleta_teresina_vincula_posicao_estimada_ao_ponto_no_postgres(self):
+        from psycopg.conninfo import conninfo_to_dict
+        from coletor import http
+        from coletor.fontes.teresina_pi import ColetorTeresinaPI
+        from core import caminhos, config, consultas, postgres_runtime
+        from tests.test_teresina_pi import _MALHA_OSM, _PDF, _PONTOS_OSM
+
+        with closing(db.connect_sqlite_readonly(self.copia)) as origem:
+            importar(origem, self.pg, self.esquema)
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        pasta = str(self.origem.parent)
+
+        def baixar(url, **kwargs):
+            if url == ColetorTeresinaPI.PDF:
+                return _PDF, {}, url
+            if not osm_disponivel:
+                raise http.ErroFonte("OpenStreetMap indisponível")
+            return _MALHA_OSM, {}, url
+
+        osm_disponivel = False
+        with (closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as conn,
+              patch.object(caminhos, "data_dir", return_value=pasta),
+              patch.multiple(config, DATA_DIR=pasta, RAW_DIR=pasta, STAGING_DIR=pasta),
+              patch.object(http, "baixar", side_effect=baixar),
+              patch("coletor.fontes.teresina_pi.linhas_pdf", return_value=_PONTOS_OSM[:2])):
+            conn.execute("INSERT INTO MUNICIPIO (codigo_ibge, uf_sigla, nome) VALUES ('2211001', 'PI', 'Teresina')")
+            c = ColetorTeresinaPI(conn=conn)
+            inicial = c.sincronizar(None)
+            self.assertEqual(inicial["criados"], 2)
+            self.assertEqual(inicial["georreferenciamento"]["estimados"], 0)
+
+            osm_disponivel = True
+            repetida = c.sincronizar(None)
+            self.assertTrue(repetida["sem_mudanca"])
+            self.assertEqual(repetida["georreferenciamento"]["estimados"], 2)
+            for detalhe in inicial["detalhes"]:
+                registro_id, ponto_id = detalhe["registro_id"], detalhe["ponto_id"]
+                localizacao = consultas.buscar_ponto_por_id(conn, f"P-{ponto_id}")["localizacao"]
+                self.assertEqual(localizacao["qualidade"], "estimada")
+                self.assertIn("OpenStreetMap", localizacao["metodo_obtencao"])
+                self.assertEqual(db.scalar(conn, """
+                    SELECT COUNT(*) FROM VINCULO_REGISTRO_PONTO vp
+                    JOIN POSICAO_GEOGRAFICA g ON g.registro_fonte_id=vp.registro_id
+                    JOIN PONTO_FISCALIZACAO p ON p.posicao_id=g.id AND p.id=vp.ponto_id
+                    WHERE vp.ponto_id=? AND vp.registro_id<>?
+                """, (ponto_id, registro_id)), 1)
+            self.assertEqual(c.sincronizar(None)["georreferenciamento"]["estimados"], 0)
+            self.assertEqual(db.scalar(conn, "SELECT COUNT(*) FROM POSICAO_GEOGRAFICA"), 2)
