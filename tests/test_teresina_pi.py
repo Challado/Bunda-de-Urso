@@ -11,7 +11,8 @@ from unittest import mock
 from coletor import http
 from coletor.fontes.teresina_pi import ColetorTeresinaHistorico, ColetorTeresinaPI
 from coletor.fontes.teresina_pdf import _grade
-from core import config
+from coletor.fontes.teresina_osm import URL_OSM, _estimar
+from core import config, consultas
 from core import db as dbmod
 from core import governanca
 import tests.common as common
@@ -94,6 +95,36 @@ _LINHAS = [
 _PDF = b"%PDF-1.7\n"
 
 
+_MALHA_OSM = """<osm version="0.6">
+<node id="1" lat="-5.074" lon="-42.7733"/>
+<node id="2" lat="-5.0752" lon="-42.7733"/>
+<node id="3" lat="-5.076" lon="-42.7733"/>
+<node id="4" lat="-5.076" lon="-42.7731"/>
+<node id="5" lat="-5.0752" lon="-42.7731"/>
+<node id="6" lat="-5.074" lon="-42.7731"/>
+<node id="7" lat="-5.100" lon="-42.760"/>
+<node id="8" lat="-5.110" lon="-42.760"/>
+<way id="100"><nd ref="1"/><nd ref="2"/><nd ref="3"/>
+<tag k="highway" v="primary"/><tag k="name" v="Avenida Presidente Kennedy"/><tag k="oneway" v="yes"/></way>
+<way id="101"><nd ref="4"/><nd ref="5"/><nd ref="6"/>
+<tag k="highway" v="primary"/><tag k="name" v="Avenida Presidente Kennedy"/><tag k="oneway" v="yes"/></way>
+<way id="102"><nd ref="2"/><nd ref="5"/><tag k="highway" v="secondary"/>
+<tag k="name" v="Avenida Senador Area Leao"/></way>
+<way id="103"><nd ref="7"/><nd ref="8"/><tag k="highway" v="secondary"/>
+<tag k="name" v="Avenida Barão de Castelo Branco"/></way>
+</osm>""".encode("utf-8")
+
+_PONTOS_OSM = [
+    (1, indice, ("STRANS-PI", codigo, "MISTO", "TERESINA", endereco, sentido, lat))
+    for indice, (codigo, endereco, sentido, lat) in enumerate([
+        ("T1005", "AV. PRES. KENNEDY X AV. SENADOR AREA LEAO", "NORTE - SUL FAIXA 1", "-5.075000"),
+        ("T1006", "AV. PRES. KENNEDY X AV. SENADOR AREA LEAO", "SUL - NORTE FAIXA 1", "-5.075400"),
+        ("T1011", "AV. BARAO DE CASTELO BRANCO, PROX AO N. 1434", "SUL - NORTE FAIXA 1", "-5.102100"),
+        ("T1111", "AV. PRES. KENNEDY X AV. ERRADA", "NORTE - SUL FAIXA 1", "-5.075000"),
+    ], 2)
+]
+
+
 class TestTeresinaPI(unittest.TestCase):
     def test_baixa_pdf_municipal_e_agrupa_faixas_pelo_codigo(self):
         c = ColetorTeresinaPI()
@@ -136,6 +167,72 @@ class TestTeresinaPI(unittest.TestCase):
             c._registros(_LINHAS + [(2, 4, (*celulas[:-1], ""))])
         with self.assertRaisesRegex(http.ErroFonte, "Dados conflitantes para T1001"):
             c._registros(_LINHAS + [(3, 4, (*celulas[:-1], "-5.12345"))])
+
+    def test_tenta_osm_de_novo_com_pdf_igual_e_grava_estimativas_por_pista(self):
+        common.ambiente_temporario()
+        c = ColetorTeresinaPI(db_path=config.DB_PATH)
+        conn = c.conn
+        osm_online = False
+        consultas_osm = set()
+
+        def baixar(url, **kwargs):
+            if url == c.PDF:
+                return _resp(_PDF, url)
+            self.assertTrue(url.startswith(URL_OSM + "?bbox="))
+            if not osm_online:
+                raise http.ErroFonte("OpenStreetMap indisponível")
+            consultas_osm.add(url.split("bbox=")[1])
+            if url.endswith("-42.8650,-5.1130,-42.6950,-5.0990"):
+                raise http.ErroFonte("HTTP 400 em " + url)
+            return _resp(_MALHA_OSM, url)
+
+        try:
+            governanca.garantir_esquema(conn)
+            with (mock.patch.object(http, "baixar", side_effect=baixar),
+                  mock.patch("coletor.fontes.teresina_pi.linhas_pdf", return_value=_PONTOS_OSM),
+                  mock.patch("coletor.fontes.teresina_osm.geo_municipio.municipio_por_coordenada", return_value="2211001")):
+                primeira = c.sincronizar(None)
+                osm_online = True
+                segunda = c.sincronizar(None)
+                terceira = c.sincronizar(None)
+            self.assertEqual(primeira["criados"], 4)
+            self.assertEqual(primeira["georreferenciamento"]["estimados"], 0)
+            self.assertEqual(len(primeira["georreferenciamento"]["erros_osm"]), 2)
+            self.assertTrue(segunda["sem_mudanca"])
+            self.assertEqual(segunda["georreferenciamento"]["estimados"], 3)
+            self.assertEqual(segunda["georreferenciamento"]["sem_posicao"], 1)
+            self.assertEqual(segunda["georreferenciamento"]["erros_osm"], [])
+            self.assertIn("-42.8650,-5.1130,-42.7800,-5.0990", consultas_osm)
+            self.assertIn("-42.7800,-5.1130,-42.6950,-5.0990", consultas_osm)
+            self.assertEqual(terceira["georreferenciamento"]["estimados"], 0)
+            pontos = conn.execute("""
+                SELECT i.valor, g.longitude, q.codigo, g.metodo_obtencao
+                FROM IDENTIFICADOR_EXTERNO i
+                JOIN IDENTIFICADOR_PONTO ip ON ip.identificador_id=i.id
+                JOIN PONTO_FISCALIZACAO p ON p.id=ip.ponto_id
+                LEFT JOIN POSICAO_GEOGRAFICA g ON g.id=p.posicao_id
+                LEFT JOIN QUALIDADE_POSICAO q ON q.id=g.qualidade_posicao_id
+                ORDER BY i.valor
+            """).fetchall()
+            self.assertEqual([tuple(p)[:3] for p in pontos], [
+                ("T1005", -42.7733, "estimada"), ("T1006", -42.7731, "estimada"),
+                ("T1011", -42.76, "estimada"), ("T1111", None, None),
+            ])
+            self.assertTrue(all("OpenStreetMap" in p[3] for p in pontos[:3]))
+            self.assertEqual(dbmod.scalar(conn, "SELECT COUNT(*) FROM POSICAO_GEOGRAFICA"), 3)
+            ponto_id = dbmod.scalar(conn, "SELECT min(id) FROM PONTO_FISCALIZACAO")
+            local = consultas.buscar_ponto_por_id(conn, f"P-{ponto_id}")["localizacao"]
+            self.assertEqual(local["qualidade"], "estimada")
+            self.assertIn("OpenStreetMap", local["metodo_obtencao"])
+        finally:
+            conn.close()
+
+    def test_estimar_recusa_duas_longitudes_compativeis(self):
+        nome = "AVENIDA TESTE"
+        nos = {"1": (-5.07, -42.77), "2": (-5.08, -42.77),
+               "3": (-5.07, -42.78), "4": (-5.08, -42.78)}
+        vias = {nome: [(("1", "2"), "yes"), (("3", "4"), "yes")]}
+        self.assertIsNone(_estimar(-5.075, (nome,), {(0, -1)}, nos, vias))
 
     def test_migra_recurso_sem_perder_historico_posicao_ou_id(self):
         common.ambiente_temporario()

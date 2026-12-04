@@ -529,7 +529,11 @@
     var mapas = linksMapas(lat, lon);
     if (mapas) h += "<div class='mapas-principais'>" + mapas + "</div>";
 
-    if(/inferida|estimada|aproximada/.test(loc.qualidade || "")) h+="<p class='alerta-fontes'>Localização aproximada: esta posição é uma estimativa. Confira o endereço e a referência da via nas fontes.</p>";
+    if(/inferida|estimada|aproximada/.test(loc.qualidade || "")) {
+      h+="<p class='alerta-fontes'>Localização aproximada. ";
+      h+=loc.metodo_obtencao ? esc(loc.metodo_obtencao) + "." : "Confira o endereço e a referência da via nas fontes.";
+      h+="</p>";
+    }
     h += renderDivergencias(p);
     h += renderMetrologia(p);
     h += renderFontes(p);

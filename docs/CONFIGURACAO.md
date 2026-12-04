@@ -372,10 +372,18 @@ da STRANS. A tabela é lida localmente com Poppler (`pdftoppm`) e Tesseract
 com instalação de pacotes habilitada. A leitura agrupa as faixas pelo código
 do equipamento e mantém o PDF e os dados extraídos como evidência.
 
-O PDF publica latitude, endereço, tipo, sentido e faixa. Sem longitude publicada,
-um ponto novo fica sem coordenadas no mapa. O código em comum reaproveita o ponto
-já cadastrado e conserva a posição que veio do KML. O leitor antigo fica desativado
-e seu histórico permanece disponível.
+O PDF publica latitude, endereço, tipo, sentido e faixa. Para pontos ainda sem
+coordenadas, a coleta calcula a longitude no cruzamento da latitude com a via
+do OpenStreetMap. Considera também a interseção descrita e o sentido de circulação.
+Uma única correspondência vira posição estimada. Endereços sem correspondência
+ou com mais de uma candidata ficam sem marcador. As coordenadas já cadastradas
+e o histórico da fonte anterior são preservados. A consulta ao OpenStreetMap
+também é tentada quando o PDF segue igual.
+
+O resultado da coleta discrimina quantas posições foram estimadas, quantas
+continuam sem coordenadas e eventuais erros do OpenStreetMap. As consultas
+usam a política HTTP de `teresina_pi` e podem ser ajustadas pelas regras
+que correspondam à URL `https://api.openstreetmap.org/api/0.6/map`.
 [PDF oficial da STRANS](https://www.teresina.pi.gov.br/strans/wp-content/uploads/sites/23/2026/06/CONTROLE-DE-EQUIPAMENTOS-RADAR-STRANS.pdf)
 
 O leitor `detran_df` usa a lista vigente da página de equipamentos. A revisão

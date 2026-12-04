@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## Posições estimadas em Teresina
+
+- A coleta cruza a latitude da STRANS com endereço e sentido na malha do OpenStreetMap. Correspondências únicas recebem uma posição estimada quando o cadastro ainda está sem coordenadas.
+
 ## Controle de equipamentos da STRANS Teresina
 
 - A coleta semanal passou do KML para o PDF oficial da STRANS. Os códigos em comum reaproveitam os pontos e coordenadas cadastrados. O PDF traz apenas latitude, então os equipamentos novos ficam sem marcador até terem localização completa.

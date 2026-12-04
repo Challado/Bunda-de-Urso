@@ -261,6 +261,15 @@ class ColetorTeresinaPI(ColetorBase):
             conteudo = http.baixar(origem or self.PDF, timeout=60)[0]
         return conteudo, ".pdf", "application/pdf", self._registros(linhas_pdf(conteudo))
 
+    def sincronizar(self, origem, publicar=True):
+        resumo = super().sincronizar(origem, publicar=publicar)
+        if resumo.get("status") == "ok" or resumo.get("sem_mudanca"):
+            from coletor.fontes.teresina_osm import georreferenciar
+
+            resumo["georreferenciamento"] = georreferenciar(
+                self.conn, resumo["recurso_id"], publicar=publicar)
+        return resumo
+
     def identificador(self, raw):
         return raw["codigo"]
 

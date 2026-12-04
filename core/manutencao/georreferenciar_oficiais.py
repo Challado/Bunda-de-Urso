@@ -87,6 +87,7 @@ def _referencia(conn, classe, corpo, formato, mime):
 
 
 def _aplicar_pontos(conn, planos, qualidade, registro, metodo):
+    aplicados = 0
     for alvo, coordenada in planos:
         posicao = _posicao(conn, coordenada, qualidade, registro, metodo)
         resultado = conn.execute("UPDATE PONTO_FISCALIZACAO SET posicao_id=? "
@@ -96,6 +97,8 @@ def _aplicar_pontos(conn, planos, qualidade, registro, metodo):
             conn.execute("DELETE FROM POSICAO_GEOGRAFICA WHERE id=?", (posicao,))
             continue
         db.insert(conn, "VINCULO_REGISTRO_PONTO", {"registro_id": registro, "ponto_id": alvo})
+        aplicados += 1
+    return aplicados
 
 
 def _aplicar_trechos(conn, planos, qualidade, registro, metodo):
