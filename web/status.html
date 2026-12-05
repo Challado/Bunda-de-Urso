@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Status do Radar Brasil — Radar Brasil</title>
-<link rel="stylesheet" href="resources/status.css?v=3">
-<script src="resources/status.js?v=4" defer>
+<link rel="stylesheet" href="resources/status.css?v=5">
+<script src="resources/status.js?v=5" defer>
 </script>
 <link rel="stylesheet" href="resources/navegacao.css">
 </head>
@@ -21,27 +21,61 @@
 <main>
 <div class="barra">
 <p class="suave" id="atualizado" role="status">Carregando cobertura…</p>
+<div class="atalhos-status">
+<a id="atalho-leituras" href="#leituras">Ir para status das leituras</a>
 <button id="atualizar" type="button">Atualizar status</button>
+</div>
 </div>
 <p id="erro-cobertura" class="erro" role="alert" hidden>
 </p>
 <section aria-labelledby="titulo-cobertura" class="painel">
 <h2 id="titulo-cobertura">Radares cadastrados por estado</h2>
-<p class="suave">Os 26 estados e o Distrito Federal, em ordem alfabética. Abra um estado para consultar seus detalhes em outra aba.</p>
+<h3 id="titulo-totais" hidden>Totais nacionais</h3>
 <div id="totais" class="numeros">
 </div>
-<div class="tabWrap" tabindex="0" role="region" aria-label="Contagem de radares nas 27 UFs">
+<form id="filtros-estados" class="filtros-estados" hidden>
+<label class="campo-status campo-busca">Estado ou UF
+<input type="search" id="busca-estado" placeholder="Ex.: Piauí ou PI">
+</label>
+<div class="campo-status">
+<label for="ordem-estados">Ordenar por</label>
+<select id="ordem-estados"></select>
+</div>
+<button id="sentido-estados" type="button" class="botao-secundario" aria-pressed="false">Decrescente</button>
+<fieldset>
+<legend>Filtrar por intervalo</legend>
+<div class="intervalo-estados">
+<div class="campo-status">
+<label for="campo-intervalo">Campo</label>
+<select id="campo-intervalo"></select>
+</div>
+<label class="campo-status">Mínimo
+<input id="minimo-estado" type="number" min="0" step="1" placeholder="0">
+</label>
+<label class="campo-status">Máximo
+<input id="maximo-estado" type="number" min="0" step="1" placeholder="Sem teto">
+</label>
+</div>
+</fieldset>
+<button id="limpar-estados" type="reset" class="botao-secundario">Restaurar tabela</button>
+</form>
+<p id="erro-intervalo" class="erro" role="alert" hidden></p>
+<p id="resumo-estados" class="suave" role="status"></p>
+<p id="vazio-estados" class="aviso" hidden>Nenhum estado corresponde aos filtros.</p>
+<div class="tabWrap" id="quadros-estados" tabindex="0" role="region" aria-label="Contagem de radares por estado" hidden>
 <table id="tabela-estados">
 <caption>Pontos de fiscalização únicos, por esfera responsável.</caption>
 <thead>
 <tr>
-<th scope="col">Nº</th>
-<th scope="col">Estado</th>
-<th scope="col" class="quantidade">Federais</th>
-<th scope="col" class="quantidade">Estaduais</th>
-<th scope="col" class="quantidade">Municipais</th>
-<th scope="col" class="quantidade">Sem classificação</th>
-<th scope="col" class="quantidade">Total</th>
+<th scope="col"><button type="button" data-coluna="numero" data-rotulo="Número da UF">Nº</button></th>
+<th scope="col"><button type="button" data-coluna="nome">Estado</button></th>
+<th scope="col" class="quantidade"><button type="button" data-coluna="federal">Federais</button></th>
+<th scope="col" class="quantidade"><button type="button" data-coluna="estadual">Estaduais</button></th>
+<th scope="col" class="quantidade"><button type="button" data-coluna="municipal">Municipais</button></th>
+<th scope="col" class="quantidade"><button type="button" data-coluna="nao_classificado">Sem classificação</button></th>
+<th scope="col" class="quantidade"><button type="button" data-coluna="total">Total</button></th>
+<th scope="col" class="quantidade"><button type="button" data-coluna="municipios_com_pontos">Municípios com pontos</button></th>
+<th scope="col" class="quantidade"><button type="button" data-coluna="sem_coordenadas">Sem coordenadas</button></th>
 </tr>
 </thead>
 <tbody id="estados">
@@ -56,6 +90,7 @@
 <summary>Como os números são calculados</summary>
 <p id="criterio">
 </p>
+<p>“Municípios com pontos” conta municípios identificados com ao menos um cadastro. “Sem coordenadas” conta pontos sem latitude ou longitude cadastrada.</p>
 </details>
 </section>
 <details class="painel" id="leituras" open>

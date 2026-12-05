@@ -13,6 +13,16 @@ GPS, município e correspondência no Inmetro não são pré-requisitos da conta
 A UF vem do município normalizado, de um membro do grupo unificado ou da UF
 publicada na origem. Pontos sem UF aparecem à parte no total nacional.
 
+Busque um estado pelo nome ou pela sigla e use o intervalo para limitar
+qualquer coluna numérica. Por exemplo, selecione **Municipais** com máximo 0
+para ver as UFs sem pontos municipais na base. Clique em um cabeçalho ou use
+**Ordenar por** para mudar a ordem. O rodapé soma as UFs exibidas. Os cartões
+acima da tabela mostram o total nacional, incluindo os pontos sem UF.
+
+A coluna **Municípios com pontos** conta os municípios identificados com ao
+menos um ponto cadastrado. **Sem coordenadas** conta os pontos sem latitude
+ou longitude cadastrada.
+
 A esfera vem dos vínculos vigentes de órgão fiscalizador. Na ausência deles,
 usa a esfera da fonte oficial que cadastrou o ponto. **Inmetro comprova
 metrologia, não esfera de fiscalização**. Também não se infere esfera pelo
@@ -21,7 +31,9 @@ sem comprovação ficam na coluna “Sem classificação”, sem duplicar contag
 **Zero indica falta de cadastro nesta base, não inexistência de radares.**
 
 O detalhe do estado mostra municípios, órgãos/publicadores, fontes e uma lista
-paginada de pontos (100 por página), com links para o detalhe de cada radar.
+paginada de pontos (100 por página), com a qualidade das coordenadas e links
+para o detalhe de cada radar. **Ver leituras desta UF** abre os leitores
+filtrados pela sigla do estado.
 As listas de fontes e órgãos podem incluir o mesmo ponto em mais de uma origem.
 
 Em **Status das leituras**, abra os menus aninhados de Brasil (federal),

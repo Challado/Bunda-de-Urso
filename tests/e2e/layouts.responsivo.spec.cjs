@@ -269,6 +269,13 @@ test('status permite rolar estados, abrir detalhes e recolher leitores',async({p
   await preparar(page,1);
   await page.goto('status.html');
   await expect(page.locator('#estados tr')).toHaveCount(27);
+  await page.getByRole('searchbox',{name:'Estado ou UF'}).fill('parana');
+  await expect(page.locator('#estados tr')).toHaveCount(1);
+  await expect(page.locator('#resumo-estados')).toContainText('1 de 27');
+  await page.getByLabel('Ordenar por',{exact:true}).selectOption('sem_coordenadas');
+  await acionar(page.getByRole('button',{name:'Decrescente',exact:true}),info);
+  await expect(page.locator('#tabela-estados th[aria-sort="descending"]')).toContainText('Sem coordenadas');
+  await semOverflowHorizontal(page);
   const estado=page.getByRole('link',{name:'Paraná (PR)'});
   await estado.scrollIntoViewIfNeeded();
   const nova=page.waitForEvent('popup');

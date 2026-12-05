@@ -77,6 +77,25 @@ class TestCoberturaStatus(BaseDedup):
         self.assertEqual(d['sem_uf']['total'],1)
         self.assertEqual(self.estado()['pontos'][0]['latitude'],None)
 
+    def test_cobertura_conta_municipios_distintos_e_pontos_sem_coordenadas(self):
+        self.con.execute("INSERT INTO MUNICIPIO(codigo_ibge, uf_sigla, nome) VALUES ('5208707', 'GO', 'Goiânia')")
+        fonte = self.fonte('Estado', esfera='estadual')
+        posicao = self.posicao(-16.68, -49.25)
+        com_posicao, _ = self.cadastro(fonte, ponto=self.ponto(posicao))
+        sem_posicao, _ = self.cadastro(fonte)
+        self.con.execute("UPDATE PONTO_FISCALIZACAO SET municipio_id='5208707' WHERE id IN (?,?)",
+                         (com_posicao, sem_posicao))
+        self.cadastro(fonte, uf='PR')
+        self.ponto()
+        nacional = status.cobertura(self.con)
+        go = self.estado()
+        self.assertEqual(go['estado']['municipios_com_pontos'], 1)
+        self.assertEqual(go['estado']['sem_coordenadas'], 1)
+        self.assertEqual(nacional['totais']['municipios_com_pontos'], 1)
+        self.assertEqual(nacional['totais']['sem_coordenadas'], 3)
+        self.assertEqual(nacional['sem_uf']['sem_coordenadas'], 1)
+        self.assertEqual(go['pontos'][0]['qualidade_posicao'], 'oficial')
+
     def test_uf_relacional_na_busca_e_no_painel_sem_ler_json_bruto(self):
         fonte = self.fonte('Fonte de UF', esfera='estadual')
         posicao = self.posicao(-16.68, -49.25)

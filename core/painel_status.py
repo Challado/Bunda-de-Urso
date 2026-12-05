@@ -34,13 +34,15 @@ def _pontos(conn):
     clausulas, params = governanca.clausulas_consulta(conn)
     sql = """
         SELECT p.id AS ponto_id, p.km, m.uf_sigla AS uf_municipio, m.nome AS municipio,
+               m.codigo_ibge AS municipio_ibge,
                v.codigo AS via_codigo, v.nome AS via_nome, so.codigo AS situacao_operacional,
-               pos.latitude, pos.longitude
+               pos.latitude, pos.longitude, qp.codigo AS qualidade_posicao
         FROM PONTO_FISCALIZACAO p
         LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
         LEFT JOIN VIA v ON v.id=p.via_id
         LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id
         LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
+        LEFT JOIN QUALIDADE_POSICAO qp ON qp.id=pos.qualidade_posicao_id
     """
     if clausulas:
         sql += " WHERE " + " AND ".join(clausulas)
@@ -50,7 +52,8 @@ def _pontos(conn):
     for r in registros:
         canonico = rows.get(visao.canonico("ponto", r["ponto_id"]))
         if canonico and not canonico["uf_municipio"] and r["uf_municipio"]:
-            canonico.update(uf_municipio=r["uf_municipio"], municipio=r["municipio"])
+            canonico.update(uf_municipio=r["uf_municipio"], municipio=r["municipio"],
+                            municipio_ibge=r["municipio_ibge"])
     origens = defaultdict(dict)
     ufs = {}
     for r in conn.execute("""
@@ -104,8 +107,10 @@ def _pontos(conn):
                                     f["organizacao"] == ColetorINMETRO.FONTE["organizacao"])]
         esferas = {o["esfera"] for o in evidencias if o["esfera"]}
         pontos.append({"id": "P-%d" % pid, "uf": r["uf_municipio"] or ufs.get(pid),
-                       "municipio": r["municipio"], "via": r["via_codigo"] or r["via_nome"],
+                       "municipio": r["municipio"], "municipio_ibge": r["municipio_ibge"],
+                       "via": r["via_codigo"] or r["via_nome"],
                        "km": r["km"], "latitude": r["latitude"], "longitude": r["longitude"],
+                       "qualidade_posicao": r["qualidade_posicao"],
                        "situacao": r["situacao_operacional"],
                        "esfera": next(iter(esferas)) if len(esferas) == 1 else "nao_classificado",
                        "classificacao": "conflitante" if len(esferas) > 1 else
@@ -118,7 +123,9 @@ def _pontos(conn):
 
 def _contagem(pontos):
     total = Counter(p["esfera"] for p in pontos)
-    return dict(total=len(pontos), **{e: total[e] for e in ESFERAS})
+    return dict(total=len(pontos), **{e: total[e] for e in ESFERAS},
+                municipios_com_pontos=len({p["municipio_ibge"] for p in pontos if p["municipio_ibge"]}),
+                sem_coordenadas=sum(p["latitude"] is None or p["longitude"] is None for p in pontos))
 
 
 def cobertura(conn, uf=None, limite=100, depois=0):

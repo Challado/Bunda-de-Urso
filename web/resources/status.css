@@ -20,7 +20,7 @@ a {
   text-underline-offset:3px}
 a:hover {
   text-decoration-thickness:2px}
-button,input {
+button,input,select {
   font:inherit}
 button {
   background:var(--azul);
@@ -33,7 +33,7 @@ button {
 button:disabled {
   opacity:.55;
   cursor:wait}
-button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible {
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,.tabWrap:focus-visible {
   outline:3px solid #e59b16;
   outline-offset:3px}
 header {
@@ -140,7 +140,76 @@ td a,th a {
 #tabela-estados {
   min-width:660px}
 #tabela-pontos {
-  min-width:740px}
+  min-width:820px}
+.atalhos-status {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:12px 20px}
+#titulo-totais {
+  margin-top:16px}
+.filtros-estados {
+  display:grid;
+  grid-template-columns:minmax(150px,1fr) minmax(150px,1fr) auto;
+  align-items:end;
+  gap:12px;
+  max-width:900px;
+  margin-top:24px}
+.filtros-estados fieldset {
+  grid-column:span 2;
+  min-width:0;
+  border:1px solid var(--borda);
+  border-radius:7px;
+  padding:8px 12px 12px;
+  margin:0}
+.filtros-estados legend {
+  padding:0 5px;
+  font-weight:600}
+.intervalo-estados {
+  display:grid;
+  grid-template-columns:minmax(100px,2fr) repeat(2,minmax(75px,1fr));
+  gap:8px}
+.campo-status {
+  min-width:0;
+  display:grid;
+  gap:4px}
+.campo-status input,.campo-status select {
+  background:white;
+  min-width:0;
+  width:100%;
+  min-height:44px;
+  color:var(--texto);
+  border:1px solid #aab8ca;
+  border-radius:6px;
+  padding:8px 10px}
+.botao-secundario {
+  color:var(--azul);
+  background:#edf2f8;
+  border:1px solid #aab8ca}
+.botao-secundario[aria-pressed="true"] {
+  color:white;
+  background:var(--azul)}
+#tabela-estados thead th {
+  padding:0}
+#tabela-estados thead button {
+  width:100%;
+  padding:8px 12px;
+  text-align:inherit;
+  font-weight:inherit;
+  color:var(--texto);
+  background:transparent;
+  white-space:normal}
+#tabela-estados thead button:hover {
+  background:#dbe7f5}
+#tabela-estados thead button:focus-visible {
+  outline-offset:-4px}
+#tabela-estados th[aria-sort] button {
+  color:var(--azul);
+  background:#dbe7f5}
+#tabela-estados th[aria-sort="ascending"] button::after {
+  content:" ↑"}
+#tabela-estados th[aria-sort="descending"] button::after {
+  content:" ↓"}
 .aviso {
   padding:12px 16px;
   background:#fff8e9;
@@ -250,6 +319,14 @@ details.painel[open]>summary {
 [hidden] {
   display:none!important}
 @media(max-width:640px) {
+  .filtros-estados {
+    grid-template-columns:minmax(0,1fr) auto}
+  .campo-busca,.filtros-estados fieldset,#limpar-estados {
+    grid-column:1 / -1}
+  .intervalo-estados {
+    grid-template-columns:repeat(2,minmax(0,1fr))}
+  .intervalo-estados .campo-status:first-child {
+    grid-column:1 / -1}
   header {
   padding:16px;
   align-items:flex-start}

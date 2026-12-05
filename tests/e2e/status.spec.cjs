@@ -78,6 +78,58 @@ test('status: falha de API informa erro e permite tentar novamente',async({page}
   await expect(page.locator('#erro-cobertura')).toBeHidden();
 });
 
+test('cobertura filtra e ordena as UFs e recalcula o subtotal',async({page})=>{
+  const rota='/api/v1/status/estados';
+  const resposta=await (await page.request.get('api.pse?rota='+rota)).json();
+  const sp=resposta.resultado.estados.find(e=>e.uf==='SP');
+  Object.assign(sp,{municipal:10,total:10,municipios_com_pontos:2,sem_coordenadas:3});
+  const pi=resposta.resultado.estados.find(e=>e.uf==='PI');
+  Object.assign(pi,{municipal:2,total:2,municipios_com_pontos:1,sem_coordenadas:1});
+  await page.route('**/api.pse?**',r=>new URL(r.request().url()).searchParams.get('rota')===rota
+    ? r.fulfill({json:resposta}) : r.continue());
+  await page.goto('status.html');
+  const linhas=page.locator('#estados tr');
+  const tabela=page.locator('#tabela-estados');
+  const busca=page.getByRole('searchbox',{name:'Estado ou UF'});
+  await expect(linhas).toHaveCount(27);
+  await busca.fill('sao paulo');
+  await expect(linhas).toHaveCount(1);
+  await expect(linhas.first()).toContainText('São Paulo (SP)');
+  await expect(page.locator('#total-estados td').last()).toHaveText('3');
+  await expect(page.locator('#titulo-totais')).toHaveText('Totais nacionais');
+  await busca.fill('PI');
+  await expect(linhas).toHaveCount(1);
+  await expect(linhas.first()).toContainText('Piauí (PI)');
+  await busca.clear();
+
+  await page.getByLabel('Campo',{exact:true}).selectOption('municipal');
+  await page.getByLabel('Mínimo',{exact:true}).fill('1');
+  await expect(linhas).toHaveCount(2);
+  await expect(page.locator('#total-estados td').nth(2)).toHaveText('12');
+  const cabecalho=tabela.locator('th:has(button[data-coluna="municipal"])');
+  await cabecalho.getByRole('button').click();
+  await expect(cabecalho).toHaveAttribute('aria-sort','descending');
+  await expect(linhas.first()).toContainText('São Paulo (SP)');
+  await page.getByRole('button',{name:'Decrescente',exact:true}).click();
+  await expect(cabecalho).toHaveAttribute('aria-sort','ascending');
+  await expect(linhas.first()).toContainText('Piauí (PI)');
+  await page.getByLabel('Máximo',{exact:true}).fill('0');
+  await expect(page.locator('#erro-intervalo')).toBeVisible();
+  await page.getByLabel('Máximo',{exact:true}).fill('1');
+  await expect(page.locator('#vazio-estados')).toBeVisible();
+  await expect(page.locator('#total-estados')).toBeHidden();
+
+  await page.getByRole('button',{name:'Restaurar tabela'}).click();
+  await expect(linhas).toHaveCount(27);
+  await expect(linhas.first()).toContainText('Acre');
+  await page.getByLabel('Máximo',{exact:true}).fill('0');
+  await expect(linhas).toHaveCount(24);
+  await page.locator('#atualizar').click();
+  await expect(page.getByLabel('Máximo',{exact:true})).toHaveValue('0');
+  await expect(linhas).toHaveCount(24);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+});
+
 test('estado: UF sem cadastros e UF inválida',async({page})=>{
   await page.goto('status-estado.html?uf=AC');
   await expect(page.locator('#nome-estado')).toHaveText('Acre (AC)');
@@ -88,6 +140,17 @@ test('estado: UF sem cadastros e UF inválida',async({page})=>{
   await expect(page.locator('#erro-cobertura')).toContainText('27 siglas');
 });
 
+test('detalhes dão acesso direto aos leitores da UF',async({page})=>{
+  await page.goto('status-estado.html?uf=PR');
+  await page.getByRole('link',{name:'Ver leituras desta UF'}).click();
+  await expect(page.locator('#filtro-leitores')).toHaveValue('PR');
+  await expect(page.locator('.estado-leitores:visible')).toHaveCount(1);
+  await expect(page.locator('.estado-leitores:visible')).toHaveAttribute('data-uf','PR');
+  await page.locator('#leituras>summary').click();
+  await expect(page.locator('#filtro-leitores')).toBeHidden();
+  await page.getByRole('link',{name:'Ir para status das leituras'}).click();
+  await expect(page.locator('#filtro-leitores')).toBeVisible();
+});
 test.describe('fontes documentais',()=>{
   test.use({comDocumentacao:true});
   test('documentos lidos mantêm cadastro pendente e erros continuam vermelhos',async({page})=>{

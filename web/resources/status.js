@@ -3,9 +3,11 @@
   const $ = id => document.getElementById(id);
   const numero = n => new Intl.NumberFormat('pt-BR').format(n ?? 0);
   const quantidade = v => v == null ? 'Não informado' : numero(v);
+  const normalizar = texto => String(texto||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
   const nomes = {federal:'Federal',estadual:'Estadual / distrital',municipal:'Municipal',nao_classificado:'Sem classificação'};
   const estadosLeitura = {documentado:'Documentação lida',ok:'Leitura OK',sem_mudanca:'Sem alteração',erro:'Erro na leitura',em_andamento:'Em andamento',interrompido:'Leitura interrompida',nunca_coletado:'Nunca lido',sem_dados:'Leitura sem dados'};
   const situacoes = {ativo:'Ativo',inativo:'Inativo',manutencao:'Em manutenção',em_instalacao:'Em instalação',suspenso:'Suspenso',desconhecido:'Não informado'};
+  const qualidadePosicao = {oficial:'Oficiais',oficial_imprecisa:'Oficiais, imprecisas',inferida:'Inferidas',estimada:'Estimadas',conflitante:'Divergentes'};
   const data = s => {
     if (!s) return 'Ainda não registrada';
     const d = new Date(/(?:Z|[+-]\d\d:\d\d)$/.test(s) ? s : s+'Z');
@@ -22,7 +24,11 @@
     const abort=new AbortController();const timer=setTimeout(()=>abort.abort(),25000);
     try {
       const r=await fetch(url,{signal:abort.signal,cache:'no-store',headers:{Accept:'application/json'}});
-      const doc=await r.json();
+      const doc=await r.json().catch(()=>{
+        const falha=new Error('A API devolveu uma resposta inválida (HTTP '+r.status+').');
+        falha.status=r.status;
+        throw falha;
+      });
       if(!r.ok || !doc.sucesso){
         const falha=new Error(doc.erro?.mensagem || 'A consulta falhou (HTTP '+r.status+').');
         falha.status=r.status;
@@ -35,23 +41,106 @@
   function erro(id, e) {$(id).hidden=!e;$(id).textContent=e ? 'Não foi possível carregar: '+e.message : '';}
   function totais(d) {
     $('totais').replaceChildren();
-    for(const [k,n] of [['total','Total de pontos'],['federal','Federais'],['estadual','Estaduais / distritais'],['municipal','Municipais'],['nao_classificado','Sem classificação']]) {
+    for(const [k,n] of [['total','Total de pontos'],['federal','Federais'],['estadual','Estaduais / distritais'],['municipal','Municipais'],['nao_classificado','Sem classificação'],['municipios_com_pontos','Municípios com pontos'],['sem_coordenadas','Sem coordenadas']]) {
+      if(d[k]==null)continue;
       const c=el('div',null,'numero');c.append(el('strong',numero(d[k])),el('span',n));$('totais').append(c);
     }
   }
   function celula(tr, valor, numerica=false) {const td=el('td',valor,numerica?'quantidade':null);tr.append(td);return td;}
+  let dadosCobertura, decrescente=false;
+  const colunasEstados=[...document.querySelectorAll('#tabela-estados [data-coluna]')];
+  const colunasSoma=colunasEstados.slice(2).map(botao=>botao.dataset.coluna);
+  const comparaEstado=new Intl.Collator('pt-BR',{sensitivity:'base'});
+
+  function mostrarEstados() {
+    if(!dadosCobertura)return;
+    const minimo=$('minimo-estado'), maximo=$('maximo-estado');
+    const min=minimo.value===''?0:minimo.valueAsNumber;
+    const max=maximo.value===''?Infinity:maximo.valueAsNumber;
+    const invalido=!minimo.validity.valid||!maximo.validity.valid||min>max;
+    $('erro-intervalo').hidden=!invalido;
+    $('erro-intervalo').textContent=invalido?'Informe números inteiros a partir de zero e um mínimo menor ou igual ao máximo.':'';
+    for(const campo of [minimo,maximo])campo.setAttribute('aria-invalid',String(invalido));
+    if(invalido)return;
+
+    const termo=normalizar($('busca-estado').value);
+    const campo=$('campo-intervalo').value, ordem=$('ordem-estados').value;
+    const usaIntervalo=minimo.value!==''||maximo.value!=='';
+    const {estados}=dadosCobertura;
+    const sigla=estados.some(e=>normalizar(e.uf)===termo);
+    const exibidos=estados.filter(e=>
+      (sigla?normalizar(e.uf)===termo:normalizar(e.nome+' '+e.uf).includes(termo)) &&
+      (!usaIntervalo||(e[campo]!=null&&e[campo]>=min&&e[campo]<=max)));
+    exibidos.sort((a,b)=>{
+      if(a[ordem]==null||b[ordem]==null)return (a[ordem]==null)-(b[ordem]==null)||a.numero-b.numero;
+      const diferenca=ordem==='nome'?comparaEstado.compare(a.nome,b.nome):a[ordem]-b[ordem];
+      return (decrescente?-diferenca:diferenca)||a.numero-b.numero;
+    });
+    for(const botao of colunasEstados){
+      const th=botao.closest('th');
+      if(botao.dataset.coluna===ordem)th.setAttribute('aria-sort',decrescente?'descending':'ascending');
+      else th.removeAttribute('aria-sort');
+    }
+    $('sentido-estados').setAttribute('aria-pressed',String(decrescente));
+
+    const linhas=exibidos.map(e=>{
+      const tr=el('tr');
+      celula(tr,e.numero);
+      const th=el('th');
+      th.scope='row';
+      th.append(link(e.nome+' ('+e.uf+')','status-estado.html?uf='+e.uf,true));
+      tr.append(th);
+      for(const k of colunasSoma)celula(tr,e[k]==null?'—':numero(e[k]),true);
+      return tr;
+    });
+    $('estados').replaceChildren(...linhas);
+    const total=el('tr'), th=el('th','Total das UFs exibidas');
+    th.colSpan=2;
+    th.scope='row';
+    total.append(th);
+    for(const k of colunasSoma){
+      celula(total,exibidos.some(e=>e[k]==null)?'—':numero(exibidos.reduce((s,e)=>s+e[k],0)),true);
+    }
+    $('total-estados').replaceChildren(total);
+    $('total-estados').hidden=!exibidos.length;
+    $('vazio-estados').hidden=exibidos.length>0;
+    $('resumo-estados').textContent=numero(exibidos.length)+' de '+numero(estados.length)+' UFs exibidas';
+  }
+
+  function configurarFiltrosEstados() {
+    for(const botao of colunasEstados){
+      const coluna=botao.dataset.coluna, nome=botao.dataset.rotulo||botao.textContent;
+      $('ordem-estados').append(new Option(nome,coluna,false,coluna==='nome'));
+      if(coluna!=='nome')$('campo-intervalo').append(new Option(nome,coluna,false,coluna==='total'));
+      botao.addEventListener('click',()=>{
+        decrescente=$('ordem-estados').value===coluna?!decrescente:coluna!=='nome'&&coluna!=='numero';
+        $('ordem-estados').value=coluna;
+        mostrarEstados();
+      });
+    }
+    $('filtros-estados').addEventListener('submit',e=>e.preventDefault());
+    $('filtros-estados').addEventListener('input',mostrarEstados);
+    $('sentido-estados').addEventListener('click',()=>{
+      decrescente=!decrescente;
+      mostrarEstados();
+    });
+    $('filtros-estados').addEventListener('reset',e=>{
+      e.preventDefault();
+      for(const [id,valor] of [['busca-estado',''],['minimo-estado',''],['maximo-estado',''],['campo-intervalo','total'],['ordem-estados','nome']])$(id).value=valor;
+      decrescente=false;
+      mostrarEstados();
+      $('busca-estado').focus();
+    });
+  }
+
   async function carregarCobertura() {
     erro('erro-cobertura',null);
     try {
       const d=await api('/api/v1/status/estados');
-      const linhas=d.estados.map(e=>{
-        const tr=el('tr');celula(tr,e.numero);const th=el('th');th.scope='row';th.append(link(e.nome+' ('+e.uf+')','status-estado.html?uf='+e.uf,true));tr.append(th);
-        for(const k of ['federal','estadual','municipal','nao_classificado','total'])celula(tr,numero(e[k]),true);
-        return tr;
-      });
-      $('estados').replaceChildren(...linhas);const total=el('tr');const th=el('th','Total das 27 UFs');th.colSpan=2;th.scope='row';total.append(th);
-      for(const k of ['federal','estadual','municipal','nao_classificado','total'])celula(total,numero(d.estados.reduce((s,e)=>s+e[k],0)),true);
-      $('total-estados').replaceChildren(total);totais(d.totais);$('criterio').textContent=d.criterio;
+      dadosCobertura=d;
+      mostrarEstados();
+      for(const id of ['titulo-totais','filtros-estados','quadros-estados'])$(id).hidden=false;
+      totais(d.totais);$('criterio').textContent=d.criterio;
       $('sem-uf').hidden=!d.sem_uf.total;$('sem-uf').textContent=numero(d.sem_uf.total)+' ponto(s) sem UF identificada: entram no total nacional e aguardam localização para entrar na tabela.';
       $('atualizado').textContent='Cobertura consultada em '+data(d.gerado_em)+'.';
     } catch(e){erro('erro-cobertura',e);$('atualizado').textContent='Cobertura não atualizada. Use “Atualizar status” para tentar novamente.';}
@@ -59,7 +148,6 @@
   function campos(pares) {
     const dl=el('dl',null,'campos');for(const [nome,valor] of pares){const grupo=el('div');grupo.append(el('dt',nome),el('dd',valor??'Não informado'));dl.append(grupo);}return dl;
   }
-  const normalizar = texto => String(texto||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
   const chaveLeitor = r => r.id != null ? 'recurso:'+r.id : 'conector:'+r.conector+':'+r.fonte+':'+r.recurso;
   const categorias = [
     ['ok','ok','OK','OK',['ok','leitura ok','leituras ok']],
@@ -287,12 +375,16 @@
       const e=d.estado;
       if(!mais){
         document.title=e.nome+' — Status Radar Brasil';$('nome-estado').textContent=e.nome+' ('+uf+')';totais(e);$('criterio').textContent=d.criterio;
+        const leiturasUf=new URL('status.html#leituras',location.href);
+        leiturasUf.searchParams.set('leitores_uf',uf);
+        $('leituras-da-uf').href=leiturasUf.href;
         for(const id of ['municipios','organizacoes']){$(id).replaceChildren(...(d[id].length?d[id].map(v=>el('li',v.nome+' — '+numero(v.pontos)+' ponto(s)')):[el('li','Nenhum cadastro informado.') ]));}
         $('fontes').replaceChildren(...(d.fontes.length?d.fontes.map(f=>{const li=el('li');li.append(link(f.nome,f.url_institucional),el('span',' — '+numero(f.pontos)+' ponto(s) · '+(nomes[f.esfera]||f.esfera)));return li;}):[el('li','Nenhuma fonte vinculada.') ]));
         $('pontos').replaceChildren();carregados=0;
       }
       for(const p of d.pontos){
         const tr=el('tr');celula(tr).append(link(p.id,'detalhe.html?id='+p.id,true));celula(tr,nomes[p.esfera]);celula(tr,p.municipio||'Não informado');celula(tr,[p.via,p.km!=null?'km '+p.km:null].filter(Boolean).join(' · ')||'Não informada');celula(tr,situacoes[p.situacao]||p.situacao||'Não informada');
+        celula(tr,p.latitude==null||p.longitude==null?'Não cadastradas':qualidadePosicao[p.qualidade_posicao]||'Qualidade não informada');
         const td=celula(tr);td.append(el('div',p.organizacoes.join('; ')||'Responsável não confirmado'),el('small',p.fontes.map(f=>f.nome).join('; '),'suave'));
         if(p.classificacao==='conflitante')td.append(el('div','Esferas divergentes nas fontes.','aviso'));
         $('pontos').append(tr);
@@ -307,6 +399,11 @@
   async function atualizar() {const b=$('atualizar');b.disabled=true;try{if(estado)await carregarEstado();else await Promise.all([carregarCobertura(),carregarLeitores()]);}finally{b.disabled=false;}}
   $('atualizar').addEventListener('click',atualizar);
   if(estado)$('mais').addEventListener('click',()=>carregarEstado(true));else {
+    configurarFiltrosEstados();
+    const leitoresUf=new URLSearchParams(location.search).get('leitores_uf')?.toUpperCase();
+    if(/^[A-Z]{2}$/.test(leitoresUf||''))$('filtro-leitores').value=leitoresUf;
+    const atalhoLeitores=$('atalho-leituras');
+    atalhoLeitores.addEventListener('click',()=>{$('leituras').open=true;});
     if(diagnostico){
       const resumo=new URL('status.html',location.href);resumo.hash='leituras';
       $('modo-leitores').href=resumo.href;
