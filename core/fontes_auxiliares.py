@@ -1,0 +1,148 @@
+"""Coleta auxiliar e histórico local por UF para o painel de status."""
+import datetime as dt
+import fcntl
+import json
+import os
+from pathlib import Path
+import time
+
+from coletor import http, politica_http
+from core import atualizacoes, caminhos
+from core.domains import UFS
+from core.manutencao import extrair_maparadar
+
+INTERVALO = 53 * 60
+SIGLAS = tuple(sorted(dict(UFS)))
+PASTA = "fontes-auxiliares/maparadar"
+TENTATIVAS_NO_PAINEL = 10
+
+
+def _arquivo(nome):
+    return Path(caminhos.dentro_dados(f"{PASTA}/{nome}", "dados das fontes auxiliares"))
+
+
+def _iso(instante):
+    return dt.datetime.fromtimestamp(instante, dt.timezone.utc).isoformat()
+
+
+def _ler_estado(arquivo):
+    try:
+        estado = json.loads(arquivo.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"indice": 0, "proxima": None, "ufs": {}}
+    if (not isinstance(estado, dict) or type(estado.get("indice")) is not int
+            or not 0 <= estado["indice"] < len(SIGLAS)
+            or type(estado.get("proxima")) is not int
+            or not isinstance(estado.get("ufs"), dict)
+            or any(uf not in SIGLAS or not isinstance(local, dict)
+                   or not isinstance(local.get("ultima_tentativa"), dict)
+                   or "estado" not in local["ultima_tentativa"]
+                   or not isinstance(local.get("historico", []), list)
+                   for uf, local in estado["ufs"].items())):
+        raise ValueError("Histórico auxiliar em formato inválido.")
+    return estado
+
+
+def status():
+    """Resume os resultados do disco sem abrir os arquivos de marcadores."""
+    try:
+        estado = _ler_estado(_arquivo("estado.json"))
+        erro = None
+    except (OSError, ValueError):
+        estado = {"indice": 0, "proxima": None, "ufs": {}}
+        erro = "Histórico das coletas auxiliares indisponível."
+    ufs = []
+    for i, uf in enumerate(SIGLAS):
+        salvo = estado["ufs"].get(uf, {})
+        ultima = salvo.get("ultima_tentativa", {})
+        proxima = estado["proxima"]
+        if proxima is not None:
+            proxima = _iso(proxima + ((i - estado["indice"]) % len(SIGLAS)) * INTERVALO)
+        ufs.append({
+            "uf": uf,
+            "pagina": f"{extrair_maparadar.ORIGEM}/{uf.lower()}/",
+            "estado": ultima.get("estado", "nunca_coletado") if erro is None else "indisponivel",
+            "proxima_coleta": proxima,
+            "ultima_tentativa": ultima or None,
+            "ultimo_sucesso": salvo.get("ultimo_sucesso"),
+            "historico": salvo.get("historico", []),
+        })
+    return [{"nome": "MapaRadar", "intervalo_segundos": INTERVALO, "erro": erro, "ufs": ufs}]
+
+
+def _concluir(estado, uf, tentativa):
+    local = estado["ufs"][uf]
+    local["ultima_tentativa"] = tentativa
+    local["historico"] = [tentativa, *local.get("historico", [])][:TENTATIVAS_NO_PAINEL]
+    if tentativa["estado"] == "ok":
+        local["ultimo_sucesso"] = tentativa
+
+
+def _persistir_conclusao(arquivo, estado, uf, tentativa):
+    _concluir(estado, uf, tentativa)
+    atualizacoes._atomico(arquivo, estado)
+    atualizacoes.registrar("fontes_auxiliares", {"fonte": "MapaRadar", "recurso": uf, "uf": uf, **tentativa},
+                          fonte="auxiliar:maparadar:" + uf)
+
+
+def _coletar(arquivo_estado, estado, inicio):
+    uf = SIGLAS[estado["indice"]]
+    tentativa = {"estado": "em_andamento", "iniciada_em": _iso(inicio), "url_dados": None}
+    estado["ufs"].setdefault(uf, {})["ultima_tentativa"] = tentativa
+    estado["indice"] = (estado["indice"] + 1) % len(SIGLAS)
+    estado["proxima"] = inicio - inicio % 60 + INTERVALO
+    atualizacoes._atomico(arquivo_estado, estado)
+
+    def registrar_url(url):
+        tentativa["url_dados"] = url
+
+    try:
+        with politica_http.fonte("maparadar"):
+            resultado = extrair_maparadar.extrair(uf, ao_descobrir=registrar_url)
+        tentativa.update(
+            estado=resultado["estado"] if resultado["total_marcadores"] else "sem_dados",
+            url_dados=resultado["url_dados"],
+            total_marcadores=resultado["total_marcadores"],
+            total_por_tipo=resultado["total_por_tipo"],
+            total_rejeitados=len(resultado["rejeitados"]),
+        )
+        if tentativa["estado"] == "ok":
+            atualizacoes._atomico(_arquivo(uf + ".json"), {
+                **resultado, "coletado_em": atualizacoes.agora(),
+            })
+        elif tentativa["estado"] == "parcial":
+            tentativa["erro"] = "O arquivo contém marcadores inválidos."
+        else:
+            tentativa["erro"] = "O arquivo não trouxe marcadores."
+    except (http.ErroFonte, ValueError, OSError) as exc:
+        publico = "Falha ao gravar o resultado local." if isinstance(exc, OSError) else str(exc)
+        tentativa.update(estado="erro", erro=atualizacoes.limpar(publico))
+        atualizacoes.evento("auxiliares.erro", uf=uf, erro=str(exc))
+    tentativa["terminada_em"] = atualizacoes.agora()
+    _persistir_conclusao(arquivo_estado, estado, uf, tentativa)
+    return {"uf": uf, **tentativa}
+
+
+def executar(agora=None):
+    inicio = int(time.time()) if agora is None else agora
+    arquivo = _arquivo("estado.json")
+    arquivo.parent.mkdir(parents=True, mode=0o770, exist_ok=True)
+    trava = os.open(arquivo.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"estado": "ocupado"}
+        estado = _ler_estado(arquivo)
+        for uf, local in estado["ufs"].items():
+            anterior = local["ultima_tentativa"]
+            if anterior["estado"] == "em_andamento":
+                _persistir_conclusao(arquivo, estado, uf, {
+                    **anterior, "estado": "interrompido", "terminada_em": _iso(inicio),
+                    "erro": "O processo anterior terminou antes de concluir esta coleta.",
+                })
+        if estado["proxima"] is not None and inicio < estado["proxima"]:
+            return {"estado": "aguardando", "proxima_coleta": _iso(estado["proxima"])}
+        return _coletar(arquivo, estado, inicio)
+    finally:
+        os.close(trava)

@@ -99,12 +99,14 @@ def _marcador(linha, vias):
     }
 
 
-def extrair(uf, *, somente_radares=False):
+def extrair(uf, *, somente_radares=False, ao_descobrir=None):
     pagina = f"{ORIGEM}/{uf.lower()}/"
     opcoes = {"headers": {"Accept": "*/*"}, "timeout": 20, "max_bytes": 8 * 1024 * 1024,
               "tentativas": 1, "seguir_redirects": False}
     html, _, _ = http.baixar(pagina, **opcoes)
     url = _url_alertas(pagina, html)
+    if ao_descobrir is not None:
+        ao_descobrir(url)
     corpo, _, _ = http.baixar(url, **opcoes)
     dados = json.loads(corpo)
     if not isinstance(dados, dict) or not isinstance(dados.get("points"), list):

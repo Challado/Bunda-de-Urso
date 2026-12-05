@@ -291,7 +291,7 @@ from core.contexto_api import operacao_local
 
 
 @operacao_local
-def _main_servico(argv=None):
+def _main_servico(argv=None, *, incluir_auxiliares=False):
     p = argparse.ArgumentParser(description="Radar Brasil - tick do coletor")
     p.add_argument("--db", default=None)
     p.add_argument("--forcar", action="append", default=[],
@@ -317,19 +317,32 @@ def _main_servico(argv=None):
         print(json.dumps({"acao": "pulado", "motivo": "ja_em_execucao"}))
         return 0
 
-    passadas = max(args.ticks, 1)
-    for i in range(passadas):
-        if i:
-            import time
-            time.sleep(args.intervalo_tick)
-        with atualizacoes.acompanhar("tick", simulacao=args.dry_run) as registro:
-            res = executar(db_path=args.db, forcar=args.forcar,
-                           arquivos=arquivos, dry_run=args.dry_run)
-            falhas = [r for r in res if r["acao"] == "erro" or r.get("pos_coleta_erro")]
-            registro.terminar(1 if falhas else 0, resultados=res, falhas=len(falhas), total_fontes=len(res))
-        print(json.dumps({"quando": agora_utc().isoformat(),
-                          "resultados": res}, ensure_ascii=False),
-              flush=True)
+    with trava:
+        passadas = max(args.ticks, 1)
+        for i in range(passadas):
+            if i:
+                import time
+                time.sleep(args.intervalo_tick)
+            with atualizacoes.acompanhar("tick", simulacao=args.dry_run) as registro:
+                auxiliares = {}
+                if incluir_auxiliares and not args.dry_run:
+                    from core import fontes_auxiliares
+
+                    try:
+                        auxiliar = fontes_auxiliares.executar()
+                    except (OSError, ValueError) as exc:
+                        auxiliar = {"estado": "erro", "erro": atualizacoes.limpar(str(exc))}
+                    if auxiliar["estado"] not in ("aguardando", "ocupado"):
+                        auxiliares["fontes_auxiliares"] = auxiliar
+                res = executar(db_path=args.db, forcar=args.forcar,
+                               arquivos=arquivos, dry_run=args.dry_run)
+                falhas = [r for r in res if r["acao"] == "erro" or r.get("pos_coleta_erro")]
+                falha_auxiliar = auxiliares.get("fontes_auxiliares", {}).get("estado") in ("erro", "parcial", "sem_dados")
+                registro.terminar(1 if falhas or falha_auxiliar else 0, resultados=res, falhas=len(falhas),
+                                  total_fontes=len(res), **auxiliares)
+            print(json.dumps({"quando": agora_utc().isoformat(),
+                              "resultados": res, **auxiliares}, ensure_ascii=False),
+                  flush=True)
     return 0
 
 

@@ -20,6 +20,48 @@ test('status público carrega leituras e URLs sem entrar na gestão',async({page
   await expect(page.locator('#acesso-diagnostico')).toBeHidden();
 });
 
+test('fontes auxiliares ficam recolhidas e exibem a coleta de cada UF',async({page})=>{
+  const rota='/api/v1/status/leituras';
+  const doc=await (await page.request.get('api.pse?rota='+rota)).json();
+  const [fonte]=doc.resultado.fontes_auxiliares;
+  const ac=fonte.ufs.find(e=>e.uf==='AC');
+  const sucesso={
+    estado:'ok',iniciada_em:'2026-12-05T09:00:00Z',terminada_em:'2026-12-05T09:00:03Z',
+    url_dados:'https://maparadar.com/ac/alerts/anterior.json',total_marcadores:21,total_por_tipo:{radar_fixo:1,lombada:11},
+  };
+  const tentativa={
+    estado:'erro',iniciada_em:'2026-12-06T08:51:00Z',terminada_em:'2026-12-06T08:51:01Z',
+    url_dados:'https://maparadar.com/ac/alerts/novo.json',erro:'Origem devolveu HTTP 503',
+  };
+  Object.assign(ac,{estado:'erro',ultima_tentativa:tentativa,ultimo_sucesso:sucesso,
+    historico:[tentativa,sucesso],proxima_coleta:'2026-12-07T08:42:00Z'});
+  await page.route('**/api.pse?**',r=>new URL(r.request().url()).searchParams.get('rota')===rota
+    ?r.fulfill({json:doc}):r.continue());
+  await page.goto('status.html');
+  const auxiliares=page.locator('#fontes-auxiliares');
+  await expect(auxiliares.locator(':scope > summary')).toBeVisible();
+  await expect(auxiliares.getByText('MapaRadar',{exact:false})).toBeHidden();
+  await auxiliares.locator(':scope > summary').click();
+  const maparadar=auxiliares.locator('.fonte-leitores');
+  await expect(maparadar.locator(':scope > summary')).toContainText('MapaRadar');
+  await maparadar.locator(':scope > summary').click();
+  await expect(maparadar.locator('.auxiliar-uf')).toHaveCount(27);
+  const acre=maparadar.locator('.auxiliar-uf').filter({hasText:'AC · Acre'});
+  await expect(acre.locator(':scope > summary')).toContainText('Erro na leitura');
+  await acre.locator(':scope > summary').click();
+  await expect(acre).toContainText('Origem devolveu HTTP 503');
+  await expect(acre).toContainText('Próxima coleta prevista');
+  await expect(acre).toContainText('Marcadores na última leitura bem-sucedida');
+  await expect(acre.getByRole('link',{name:'Arquivo da última tentativa'})).toHaveAttribute('href',tentativa.url_dados);
+  await expect(acre.getByRole('link',{name:'Último arquivo validado'})).toHaveAttribute('href',sucesso.url_dados);
+  await acre.locator('summary').getByText('Histórico de tentativas').click();
+  await expect(acre).toContainText('Leitura OK');
+  await page.locator('#atualizar').click();
+  await expect(acre).toHaveAttribute('open','');
+  await expect(auxiliares).toHaveAttribute('open','');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+});
+
 test('diagnóstico sem sessão mantém o status público',async({page})=>{
   await page.context().clearCookies();
   await page.goto('status.html?diagnostico=1');

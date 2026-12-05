@@ -377,8 +377,15 @@ de via e quilômetro são as publicadas pelo MapaRadar e exigem conferência.
 
 `--somente-radares` lista fixos, móveis e semáforos com radar. Sem esse filtro,
 o relatório inclui as demais categorias do mapa, como lombadas, alertas de
-polícia rodoviária e pedágios. A ferramenta fica disponível para leitura manual
-e os resultados ficam fora do cadastro publicado. [MapaRadar](https://maparadar.com/) · [Termos do MapaRadar](https://maparadar.com/termos.html)
+polícia rodoviária e pedágios.
+
+O `cron tick` existente também roda a extração auxiliar. A cada 53 minutos
+consulta uma UF, em rodízio. A rodada de 27 UFs leva 23 h 51 min. Em
+`[dados] dir/fontes-auxiliares/maparadar`, cada `UF.json` guarda o último
+resultado completo e `estado.json` guarda agenda e histórico recente. Leituras
+com falha, sem marcadores ou com rejeições preservam o último resultado completo.
+A ferramenta manual escreve na saída do comando. Ambas servem para conferência
+fora do cadastro publicado. [MapaRadar](https://maparadar.com/) · [Termos do MapaRadar](https://maparadar.com/termos.html)
 
 ## Radares e trechos de fontes governamentais
 

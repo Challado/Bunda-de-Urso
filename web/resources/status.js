@@ -287,6 +287,76 @@
     $('coletores').replaceChildren(brasil);
     for(const n of $('coletores').querySelectorAll('details[data-chave]'))n.open=abertas.has(n.dataset.chave)?abertas.get(n.dataset.chave):n===brasil;
   }
+  const estadosAuxiliares={...estadosLeitura,parcial:'Leitura parcial',indisponivel:'Histórico indisponível'};
+  const categoriasAuxiliares={
+    radar_fixo:'Radar fixo',radar_movel:'Radar móvel',semaforo_com_radar:'Semáforo com radar',
+    semaforo_com_camera:'Semáforo com câmera',lombada:'Lombada',
+    policia_rodoviaria:'Polícia rodoviária',pedagio:'Pedágio',desconhecido:'Tipo desconhecido',
+  };
+  function montarAuxiliares(fontes,estados) {
+    const lista=$('lista-fontes-auxiliares');
+    const abertas=new Set([...lista.querySelectorAll('details[open]')].map(d=>d.dataset.chave));
+    const nomesUf=new Map(estados.map(e=>[e.uf,e.nome]));
+    const caixas=[];
+    for(const fonte of fontes){
+      const box=el('details',null,'grupo-leitores fonte-leitores');
+      box.dataset.chave='fonte:'+fonte.nome;
+      const conteudo=el('div',null,'filhos-leitores');
+      const falhas=fonte.ufs.filter(uf=>['erro','interrompido','parcial','sem_dados'].includes(uf.estado)).length;
+      const titulo=el('summary',fonte.nome+' ');
+      titulo.append(el('span',numero(fonte.ufs.length)+' UFs','selo'));
+      if(falhas)titulo.append(el('span',numero(falhas)+' com falha ou dados parciais','selo falha'));
+      box.append(titulo,conteudo);
+      conteudo.append(el('p','Rodízio de uma UF a cada '+numero(fonte.intervalo_segundos/60)+' minutos.','suave'));
+      if(fonte.erro)conteudo.append(el('p',fonte.erro,'erro'));
+      for(const uf of fonte.ufs){
+        const item=el('details',null,'grupo-leitores auxiliar-uf');
+        item.dataset.chave=box.dataset.chave+'/'+uf.uf;
+        const resumo=el('summary',uf.uf+' · '+(nomesUf.get(uf.uf)||uf.uf)+' ');
+        const classe=uf.estado==='ok'?'ok':['erro','interrompido','indisponivel'].includes(uf.estado)?'falha':'espera';
+        resumo.append(el('span',estadosAuxiliares[uf.estado]||uf.estado,'selo '+classe));
+        const corpo=el('div');
+        const tentativa=uf.ultima_tentativa, sucesso=uf.ultimo_sucesso;
+        corpo.append(campos([
+          ['Última tentativa',data(tentativa?.iniciada_em)],
+          ['Última leitura bem-sucedida',data(sucesso?.terminada_em)],
+          ['Próxima coleta prevista',uf.proxima_coleta?data(uf.proxima_coleta):'Aguardando o início do rodízio'],
+          ['Marcadores na última leitura bem-sucedida',quantidade(sucesso?.total_marcadores)],
+        ]));
+        if(sucesso?.total_por_tipo){
+          corpo.append(campos(Object.entries(sucesso.total_por_tipo).map(([tipo,total])=>
+            [categoriasAuxiliares[tipo]||tipo,numero(total)])));
+        }
+        const urls=el('ul',null,'urls');
+        const enderecos=[['Página da fonte',uf.pagina],['Arquivo da última tentativa',tentativa?.url_dados]];
+        if(sucesso?.url_dados!==tentativa?.url_dados)enderecos.push(['Último arquivo validado',sucesso?.url_dados]);
+        for(const [rotulo,url] of enderecos){
+          if(!url)continue;
+          const li=el('li');li.append(link(rotulo,url));urls.append(li);
+        }
+        corpo.append(urls);
+        if(tentativa?.erro)corpo.append(el('p',tentativa.erro,'erro'));
+        if(tentativa?.total_rejeitados)corpo.append(el('p',numero(tentativa.total_rejeitados)+' marcador(es) rejeitado(s).','aviso'));
+        if(uf.historico?.length){
+          const historico=el('details');
+          historico.dataset.chave=item.dataset.chave+'/historico';
+          const ultimas=el('ul',null,'lista');
+          for(const leitura of uf.historico){
+            ultimas.append(el('li',data(leitura.iniciada_em)+' · '+(estadosAuxiliares[leitura.estado]||leitura.estado)
+              +(leitura.erro?' · '+leitura.erro:'')));
+          }
+          historico.append(el('summary','Histórico de tentativas'),ultimas);
+          corpo.append(historico);
+        }
+        item.append(resumo,corpo);
+        conteudo.append(item);
+      }
+      caixas.push(box);
+    }
+    lista.replaceChildren(...caixas);
+    for(const caixa of lista.querySelectorAll('details'))caixa.open=abertas.has(caixa.dataset.chave);
+    $('fontes-auxiliares').hidden=!caixas.length;
+  }
   function resumirGrupo(g){
     const leitores=new Set(),fontes=new Set();
     const opcoes=new Map(categorias.map(([categoria])=>[categoria,new Set()]));
@@ -359,6 +429,8 @@
     try {
       const d=await consultarLeitores();
       montarLeitores(d);
+      montarAuxiliares(d.fontes_auxiliares||[],d.estados);
+      $('titulo-fontes-cadastro').textContent=diagnostico&&$('acesso-diagnostico').hidden?'Leitores do cadastro':'Fontes oficiais';
       if(d.erro_agenda||d.erro_relatorio||d.erro_localidades)erro('erro-leitores',new Error([d.erro_agenda?'Agenda: '+d.erro_agenda:null,d.erro_relatorio?'Relatório: '+d.erro_relatorio:null,d.erro_localidades?'Localização das fontes: '+d.erro_localidades:null].filter(Boolean).join('; ')));
       $('total-leitores').textContent=numero(d.total);$('atualizado-leitores').textContent='Histórico consultado em '+data(d.gerado_em)+'. Horários no fuso deste dispositivo.';filtrar();
     } catch(e){

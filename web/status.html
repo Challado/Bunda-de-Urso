@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Status do Radar Brasil — Radar Brasil</title>
-<link rel="stylesheet" href="resources/status.css?v=5">
-<script src="resources/status.js?v=5" defer>
+<link rel="stylesheet" href="resources/status.css?v=6">
+<script src="resources/status.js?v=6" defer>
 </script>
 <link rel="stylesheet" href="resources/navegacao.css">
 </head>
@@ -103,6 +103,7 @@
 <a id="modo-leitores" href="?diagnostico=1#leituras">Diagnóstico da equipe</a>
 <p id="erro-leitores" class="erro" role="alert" hidden>
 </p>
+<h3 id="titulo-fontes-cadastro">Fontes oficiais</h3>
 <label class="filtro">Filtrar leitores por estado, município, fonte ou situação<input type="search" id="filtro-leitores" placeholder="Ex.: Goiás, Recife, DNIT, erro">
 </label>
 <p id="resumo-leitores" class="suave" role="status">
@@ -117,6 +118,10 @@
 <p id="sem-leitores" class="aviso" hidden>Nenhum leitor corresponde ao filtro.</p>
 <div id="coletores">
 </div>
+<details id="fontes-auxiliares" class="grupo-leitores" hidden>
+<summary>Fontes auxiliares</summary>
+<div id="lista-fontes-auxiliares" class="filhos-leitores"></div>
+</details>
 </details>
 </main>
 <footer class="rodape-site">

@@ -163,7 +163,7 @@ ENDPOINTS_DESC = {
     "/api/v1/atualizacoes/status": "Relatorio consolidado das atualizacoes, em JSON e sem acesso ao banco.",
     "/api/v1/status/estados": "Contagem de pontos unicos nas 27 UFs por esfera de fiscalizacao; inclui nao classificados.",
     "/api/v1/status/estados/{uf}": "Detalhes da cobertura por UF, municipios, orgaos, fontes e pontos paginados.",
-    "/api/v1/status/leituras": "Status público das leituras de fontes oficiais, com datas e links de publicação.",
+    "/api/v1/status/leituras": "Status público das leituras oficiais e auxiliares, com datas e links de publicação.",
     "/api/v1/status/coletores": "Diagnóstico dos leitores; exige sessão ou token de moderador.",
     "/api/v1/radares/download": "Arquivo diário radares.json.gz com ETag e Last-Modified.",
     "/api/v1/gestao/radar/{id}/cruzar": "Recruza contribuicao ativa, inclusive verificada, com fontes oficiais locais; gera sugestoes auditadas.",

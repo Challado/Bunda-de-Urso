@@ -46,6 +46,13 @@ leituras com rejeições. **Só com erro** seleciona as falhas no Brasil.
 **Limpar filtros** restaura a lista e as caixas que estavam abertas.
 [Leituras das fontes](https://servidor3.lucas.inf.br/openclaw/radar/status.html#leituras)
 
+**Fontes auxiliares** abre uma seção separada por fonte e UF. O MapaRadar
+mostra a última tentativa, a última leitura bem-sucedida, a próxima coleta
+prevista, contagens por categoria, URLs e histórico recente. O rodízio consulta
+uma UF a cada 53 minutos pelo `cron tick` já instalado. Os marcadores ficam
+disponíveis para conferência local. Os totais da cobertura usam o cadastro
+publicado.
+
 O modo público mostra última tentativa, último sucesso (incluindo “sem
 alteração”), agendamento, intervalo, atraso, código HTTP, contagens e
 links oficiais do catálogo. Inclui leitores ainda sem histórico.
@@ -63,7 +70,7 @@ Abrir ou atualizar a página consulta o histórico armazenado pela API.
 |---|---|
 | `/api/v1/status/estados` | 27 UFs, totais nacionais, sem UF e critério |
 | `/api/v1/status/estados/{uf}` | Estado, municípios, órgãos, fontes e pontos |
-| `/api/v1/status/leituras` | Leituras públicas das fontes oficiais |
+| `/api/v1/status/leituras` | Leituras públicas das fontes oficiais e status das fontes auxiliares por UF |
 | `/api/v1/status/coletores` | Diagnóstico técnico, com sessão ou token de moderador ou administrador |
 | `/api/v1/atualizacoes/status` | Relatório consolidado, com a mesma credencial |
 

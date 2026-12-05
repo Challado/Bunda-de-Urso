@@ -48,6 +48,7 @@ def main(argv=None):
 
 def _local(argumentos):
     with atendimento_local():
+        tick_agendado = argumentos[:2] == ["cron", "tick"]
         if argumentos[:1] == ["fila"]:
             from .fila_cadastros import main as fila
             return fila(argumentos[1:])
@@ -86,6 +87,8 @@ def _local(argumentos):
             return fila(argumentos[1:])
         if argumentos and argumentos[0] in ("sync", "tick"):
             modulo = importlib.import_module("coletor." + argumentos[0])
+            if tick_agendado:
+                return modulo._main_servico(argumentos[1:], incluir_auxiliares=True)
             return modulo._main_servico(argumentos[1:])
         if argumentos and argumentos[0] == "ferramenta":
             if len(argumentos) < 2 or argumentos[1] not in FERRAMENTAS:

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import atualizacoes, caminhos, db, governanca
+from . import atualizacoes, caminhos, db, fontes_auxiliares, governanca
 from .domains import UFS
 from .identidade import VisaoCanonica
 
@@ -298,6 +298,7 @@ def coletores(conn, agenda=None, *, diagnostico=True):
     leitores.sort(key=lambda r: (r["fonte"] or "", r["recurso"] or ""))
     resultado = {"gerado_em": atualizacoes.agora(), "total": len(leitores),
                  "resumo": dict(Counter(r["estado"] for r in leitores)),
+                 "fontes_auxiliares": fontes_auxiliares.status(),
                  "estados": [{"uf": uf, "nome": NOMES[uf]} for uf, _ in UFS]}
     if diagnostico:
         return dict(resultado, erro_agenda=erro_agenda, erro_relatorio=erro_relatorio,

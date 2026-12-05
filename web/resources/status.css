@@ -351,6 +351,9 @@ th,td {
 /* Federal > estados > municipios > fontes > recursos de leitura. */
 .acoes-leitores{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 #coletores{width:100%;min-width:0}
+#titulo-fontes-cadastro,#fontes-auxiliares{margin-top:16px}
+.auxiliar-uf>div{padding:0 16px 12px}
+.auxiliar-uf .campos{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
 .grupo-leitores,.leitor{width:100%;min-width:0;border:1px solid #b8c8da;border-radius:10px;background:white;padding:0}
 .grupo-leitores>summary,.leitor>summary{position:relative;list-style:none;overflow-wrap:anywhere;padding:14px 46px 14px 16px;border-radius:9px;min-height:60px;background:#f0f4f9}
 .grupo-leitores>summary::-webkit-details-marker,.leitor>summary::-webkit-details-marker{display:none}
