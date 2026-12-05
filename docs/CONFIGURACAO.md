@@ -361,6 +361,25 @@ pagina_grande_min = 150
   em `<dados.dir>/exportacao/radares.json.gz`. Se a geração falhar, mantém a
   cópia anterior.
 
+## Conferência manual com o MapaRadar
+
+A ferramenta local `extrair_maparadar` obtém as coordenadas e os campos
+publicados no mapa de cada UF. Serve para comparar os marcadores comunitários
+com as fontes oficiais. Ela escreve o resultado em JSON na saída do comando.
+Cada UF tem o link da página, o link do arquivo lido, contagens por categoria
+e eventuais erros. `uf_pagina` identifica a página de origem. As referências
+de via e quilômetro são as publicadas pelo MapaRadar e exigem conferência.
+
+```bash
+./api.pse ferramenta extrair_maparadar --uf AC --uf SP
+./api.pse ferramenta extrair_maparadar --todas --somente-radares
+```
+
+`--somente-radares` lista fixos, móveis e semáforos com radar. Sem esse filtro,
+o relatório inclui as demais categorias do mapa, como lombadas, alertas de
+polícia rodoviária e pedágios. A ferramenta fica disponível para leitura manual
+e os resultados ficam fora do cadastro publicado. [MapaRadar](https://maparadar.com/) · [Termos do MapaRadar](https://maparadar.com/termos.html)
+
 ## Radares e trechos de fontes governamentais
 
 Os coletores `mogi_sp`, `eptc_poa`, `cet_rio` e `artesp` consultam
