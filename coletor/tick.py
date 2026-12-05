@@ -290,6 +290,19 @@ def _travar(caminho):
 from core.contexto_api import operacao_local
 
 
+def _coleta_auxiliar():
+    from core import fontes_auxiliares
+
+    try:
+        resultado = fontes_auxiliares.executar()
+    except (OSError, ValueError) as exc:
+        resultado = {"estado": "erro", "erro": atualizacoes.limpar(str(exc))}
+        atualizacoes.registrar("fontes_auxiliares", resultado)
+    if resultado["estado"] in ("aguardando", "ocupado"):
+        return {}
+    return {"fontes_auxiliares": resultado}
+
+
 @operacao_local
 def _main_servico(argv=None, *, incluir_auxiliares=False):
     p = argparse.ArgumentParser(description="Radar Brasil - tick do coletor")
@@ -312,9 +325,13 @@ def _main_servico(argv=None, *, incluir_auxiliares=False):
             arquivos[k] = v
 
     config.ensure_dirs()
+    verificar_auxiliares = incluir_auxiliares and not args.dry_run
+    # As duas agendas usam travas próprias. Uma coleta oficial longa não
+    # adia o rodízio, embora ambas sejam chamadas pelo mesmo cron.
+    auxiliares = _coleta_auxiliar() if verificar_auxiliares else {}
     trava = _travar(os.path.join(config.DATA_DIR, "tick.lock"))
     if trava is None:
-        print(json.dumps({"acao": "pulado", "motivo": "ja_em_execucao"}))
+        print(json.dumps({"acao": "pulado", "motivo": "ja_em_execucao", **auxiliares}, ensure_ascii=False))
         return 0
 
     with trava:
@@ -323,17 +340,8 @@ def _main_servico(argv=None, *, incluir_auxiliares=False):
             if i:
                 import time
                 time.sleep(args.intervalo_tick)
+                auxiliares = _coleta_auxiliar() if verificar_auxiliares else {}
             with atualizacoes.acompanhar("tick", simulacao=args.dry_run) as registro:
-                auxiliares = {}
-                if incluir_auxiliares and not args.dry_run:
-                    from core import fontes_auxiliares
-
-                    try:
-                        auxiliar = fontes_auxiliares.executar()
-                    except (OSError, ValueError) as exc:
-                        auxiliar = {"estado": "erro", "erro": atualizacoes.limpar(str(exc))}
-                    if auxiliar["estado"] not in ("aguardando", "ocupado"):
-                        auxiliares["fontes_auxiliares"] = auxiliar
                 res = executar(db_path=args.db, forcar=args.forcar,
                                arquivos=arquivos, dry_run=args.dry_run)
                 falhas = [r for r in res if r["acao"] == "erro" or r.get("pos_coleta_erro")]

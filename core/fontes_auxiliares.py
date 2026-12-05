@@ -117,7 +117,8 @@ def _coletar(arquivo_estado, estado, inicio):
     except (http.ErroFonte, ValueError, OSError) as exc:
         publico = "Falha ao gravar o resultado local." if isinstance(exc, OSError) else str(exc)
         tentativa.update(estado="erro", erro=atualizacoes.limpar(publico))
-        atualizacoes.evento("auxiliares.erro", uf=uf, erro=str(exc))
+        if isinstance(exc, OSError):
+            atualizacoes.registrar("auxiliares.erro", {"uf": uf, "estado": "erro", "erro": str(exc)})
     tentativa["terminada_em"] = atualizacoes.agora()
     _persistir_conclusao(arquivo_estado, estado, uf, tentativa)
     return {"uf": uf, **tentativa}

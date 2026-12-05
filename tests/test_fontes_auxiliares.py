@@ -2,6 +2,7 @@
 import datetime as dt
 import fcntl
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -78,8 +79,6 @@ class TestFontesAuxiliares(unittest.TestCase):
     def test_trava_evitar_sobreposicao_e_recupera_tentativa_interrompida(self):
         diretorio = self.raiz / aux.PASTA
         diretorio.mkdir(parents=True)
-        import os
-
         trava = os.open(diretorio, os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(trava, fcntl.LOCK_EX)
@@ -106,4 +105,8 @@ class TestFontesAuxiliares(unittest.TestCase):
             oficiais.assert_called_once()
             self.assertEqual(tick._main_servico(["--dry-run"], incluir_auxiliares=True), 0)
             auxiliar.assert_called_once()
+            self.assertEqual(oficiais.call_count, 2)
+            with patch.object(tick, "_travar", return_value=None):
+                self.assertEqual(tick._main_servico([], incluir_auxiliares=True), 0)
+            self.assertEqual(auxiliar.call_count, 2)
             self.assertEqual(oficiais.call_count, 2)
