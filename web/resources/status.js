@@ -141,7 +141,7 @@
       mostrarEstados();
       for(const id of ['titulo-totais','filtros-estados','quadros-estados'])$(id).hidden=false;
       totais(d.totais);$('criterio').textContent=d.criterio;
-      $('sem-uf').hidden=!d.sem_uf.total;$('sem-uf').textContent=numero(d.sem_uf.total)+' ponto(s) sem UF identificada: entram no total nacional e aguardam localização para entrar na tabela.';
+      $('sem-uf').hidden=!d.sem_uf.total;$('sem-uf').textContent=numero(d.sem_uf.total)+' ponto(s) já incluído(s) no total nacional, sem UF atribuída na tabela.';
       $('atualizado').textContent='Cobertura consultada em '+data(d.gerado_em)+'.';
     } catch(e){erro('erro-cobertura',e);$('atualizado').textContent='Cobertura não atualizada. Use “Atualizar status” para tentar novamente.';}
   }

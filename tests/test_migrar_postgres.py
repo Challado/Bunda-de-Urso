@@ -125,6 +125,43 @@ class MigrarPostgresTest(unittest.TestCase):
         finally:
             self.pg.execute("RESET search_path")
 
+    def test_migracao_do_der_es_e_exclusao_de_portateis_no_painel(self):
+        from psycopg.conninfo import conninfo_to_dict
+        from coletor.fontes.cadastros_publicos import ColetorDERES
+        from coletor.fontes.normalizacao import inserir_normalizado
+        from core import consultas, painel_status, postgres_runtime
+        from tests.test_dedup import BaseDedup
+
+        with closing(db.connect_sqlite_readonly(self.copia)) as origem:
+            importar(origem, self.pg, self.esquema)
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        with closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as conn:
+            der = ColetorDERES(conn=conn)
+            dados = BaseDedup()
+            dados.con, dados._seq = conn, 0
+            fonte_der, recurso_der = der.garantir_referencias()
+            raw = {"endereco": "ES-010, km 3,2 - Bairro Chácara Parreiral, Serra-ES, sent. Vitória"}
+            registro = dados.registro(dados.artefato(recurso_der), raw)
+            fixo = inserir_normalizado(conn, registro, {"tipo_radar": "fixo"}, fonte_der)["ponto_id"]
+            fonte_prf = dados.fonte("PRF")
+            registro = dados.registro(dados.artefato(dados.recurso(fonte_prf)), {"codigo": "RAL001"})
+            portatil = inserir_normalizado(conn, registro, {"tipo_radar": "portatil"}, fonte_prf)["ponto_id"]
+            conn.execute("ALTER TABLE RECURSO_FONTE DROP COLUMN uf_publicacao_sigla")
+            conn.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0019'")
+            conn.commit()
+
+            governanca.atualizar_esquema_postgres(conn)
+            self.assertEqual(der.completar_municipios(), 1)
+            ponto = consultas.buscar_ponto_por_id(conn, f"P-{fixo}")
+            self.assertEqual((ponto["localizacao"]["uf"], ponto["localizacao"]["municipio"]), ("ES", "Serra"))
+            self.assertIsNone(ponto["localizacao"]["latitude"])
+            es = painel_status.cobertura(conn, "ES")
+            self.assertEqual(es["estado"]["estadual"], 1)
+            self.assertEqual([p["id"] for p in es["pontos"]], [f"P-{fixo}"])
+            # O ponto inicial sem equipamento ainda conta. O portátil está só no cadastro.
+            self.assertEqual(es["sem_uf"]["total"], 1)
+            self.assertIsNotNone(consultas.buscar_ponto_por_id(conn, f"P-{portatil}"))
+
     def test_falha_de_dados_desfaz_esquema_inteiro_sem_expor_valor(self):
         with closing(db.connect(self.copia)) as c:
             c.execute("UPDATE snapshot_publicado SET publicado_em='valor que não é uma data'")

@@ -207,6 +207,7 @@ CREATE TABLE IF NOT EXISTS RECURSO_FONTE (
     ativo INTEGER NOT NULL CHECK (ativo IN (0,1)),
     tamanho_maximo_bytes BIGINT,
     status_integracao TEXT NOT NULL,
+    uf_publicacao_sigla CHAR(2) REFERENCES UF(sigla) ON DELETE RESTRICT,
     CHECK (periodicidade_segundos IS NULL OR periodicidade_segundos > 0),
     CHECK (tamanho_maximo_bytes IS NULL OR tamanho_maximo_bytes > 0)
 );

@@ -14,8 +14,9 @@ NOMES = dict(UFS, AP="Amapá", CE="Ceará", ES="Espírito Santo", GO="Goiás",
              MA="Maranhão", PA="Pará", PB="Paraíba", PR="Paraná", PI="Piauí",
              RO="Rondônia", SP="São Paulo")
 ESFERAS = ("federal", "estadual", "municipal", "nao_classificado")
-REGRA = ("Contamos pontos de fiscalização únicos publicados, incluindo inativos; "
-         "faixas e equipamentos no mesmo ponto não multiplicam a contagem. "
+REGRA = ("Contamos pontos de fiscalização únicos publicados, incluindo inativos. "
+         "Faixas e equipamentos no mesmo ponto não multiplicam a contagem. "
+         "Pontos com apenas radares portáteis ficam fora da contagem. "
          "Removidos e desabilitados não entram. A esfera segue o órgão fiscalizador "
          "ou a fonte oficial do cadastro, nunca o tipo da rodovia. Inmetro é "
          "verificação metrológica e não define esfera. Distritais entram em estaduais. "
@@ -32,23 +33,45 @@ def _pontos(conn):
     from coletor.fontes.inmetro import ColetorINMETRO
     visao = VisaoCanonica(conn)
     clausulas, params = governanca.clausulas_consulta(conn)
-    sql = """
+    aliases = visao.aliases("ponto")
+    pares = [(alias, visao.canonico("ponto", alias)) for alias in aliases]
+    mapeamento = ("VALUES " + ", ".join("(?,?)" for _ in pares) if pares else
+                   "SELECT CAST(NULL AS BIGINT), CAST(NULL AS BIGINT) WHERE 1=0")
+    where = " WHERE " + " AND ".join(clausulas) if clausulas else ""
+    sql = f"""
+        WITH aliases(ponto_id, canonico_id) AS ({mapeamento}),
+        visiveis AS (
+            SELECT p.id, p.km, p.municipio_id, p.via_id, p.situacao_operacional_id, p.posicao_id,
+                   COALESCE(a.canonico_id,p.id) AS canonico_id
+            FROM PONTO_FISCALIZACAO p
+            LEFT JOIN aliases a ON a.ponto_id=p.id
+            {where}
+        ),
+        somente_portateis AS (
+            SELECT p.canonico_id
+            FROM visiveis p
+            JOIN INSTALACAO i ON i.ponto_id=p.id
+            JOIN EQUIPAMENTO e ON e.id=i.equipamento_id
+            JOIN TIPO_RADAR t ON t.id=e.tipo_radar_id
+            GROUP BY p.canonico_id
+            HAVING MIN(CASE WHEN t.codigo='portatil' THEN 1 ELSE 0 END)=1
+        )
         SELECT p.id AS ponto_id, p.km, m.uf_sigla AS uf_municipio, m.nome AS municipio,
                m.codigo_ibge AS municipio_ibge,
                v.codigo AS via_codigo, v.nome AS via_nome, so.codigo AS situacao_operacional,
                pos.latitude, pos.longitude, qp.codigo AS qualidade_posicao
-        FROM PONTO_FISCALIZACAO p
+        FROM visiveis p
         LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
         LEFT JOIN VIA v ON v.id=p.via_id
         LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id
         LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
         LEFT JOIN QUALIDADE_POSICAO qp ON qp.id=pos.qualidade_posicao_id
+        LEFT JOIN somente_portateis sp ON sp.canonico_id=p.canonico_id
+        WHERE sp.canonico_id IS NULL
     """
-    if clausulas:
-        sql += " WHERE " + " AND ".join(clausulas)
-    aliases = set(visao.aliases("ponto"))
-    registros = db.query_all(conn, sql, params)
-    rows = {r["ponto_id"]: dict(r) for r in registros if r["ponto_id"] not in aliases}
+    registros = db.query_all(conn, sql, [*(i for par in pares for i in par), *params])
+    ids_alias = set(aliases)
+    rows = {r["ponto_id"]: dict(r) for r in registros if r["ponto_id"] not in ids_alias}
     for r in registros:
         canonico = rows.get(visao.canonico("ponto", r["ponto_id"]))
         if canonico and not canonico["uf_municipio"] and r["uf_municipio"]:
@@ -56,8 +79,9 @@ def _pontos(conn):
                             municipio_ibge=r["municipio_ibge"])
     origens = defaultdict(dict)
     ufs = {}
+    ufs_publicacao = {}
     for r in conn.execute("""
-        SELECT vp.ponto_id, pf.uf_publicada_sigla, f.id, f.nome, f.esfera,
+        SELECT vp.ponto_id, pf.uf_publicada_sigla, rf.uf_publicacao_sigla, f.id, f.nome, f.esfera,
                f.url_institucional, n.codigo AS natureza, o.nome AS organizacao
         FROM VINCULO_REGISTRO_PONTO vp
         LEFT JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
@@ -68,7 +92,7 @@ def _pontos(conn):
         LEFT JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
         LEFT JOIN ORGANIZACAO o ON o.id=f.organizacao_id
         WHERE vp.decisao_id IS NULL
-        GROUP BY vp.ponto_id, pf.uf_publicada_sigla, f.id, f.nome, f.esfera,
+        GROUP BY vp.ponto_id, pf.uf_publicada_sigla, rf.uf_publicacao_sigla, f.id, f.nome, f.esfera,
                  f.url_institucional, n.codigo, o.nome
         ORDER BY MAX(r.id) DESC
     """):
@@ -77,6 +101,8 @@ def _pontos(conn):
             continue
         if not rows[pid]["uf_municipio"] and r["uf_publicada_sigla"]:
             ufs.setdefault(pid, r["uf_publicada_sigla"])
+        if r["uf_publicacao_sigla"]:
+            ufs_publicacao.setdefault(pid, r["uf_publicacao_sigla"])
         if r["id"] is not None:
             origens[pid][r["id"]] = {k: r[k] for k in
                 ("id", "nome", "esfera", "url_institucional", "natureza", "organizacao")}
@@ -106,7 +132,7 @@ def _pontos(conn):
                                 if f["natureza"] == "oficial" and not (f["nome"].upper().startswith("INMETRO") or
                                     f["organizacao"] == ColetorINMETRO.FONTE["organizacao"])]
         esferas = {o["esfera"] for o in evidencias if o["esfera"]}
-        pontos.append({"id": "P-%d" % pid, "uf": r["uf_municipio"] or ufs.get(pid),
+        pontos.append({"id": "P-%d" % pid, "uf": r["uf_municipio"] or ufs.get(pid) or ufs_publicacao.get(pid),
                        "municipio": r["municipio"], "municipio_ibge": r["municipio_ibge"],
                        "via": r["via_codigo"] or r["via_nome"],
                        "km": r["km"], "latitude": r["latitude"], "longitude": r["longitude"],

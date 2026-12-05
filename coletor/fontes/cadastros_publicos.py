@@ -4,10 +4,13 @@ Cada publicacao e um recurso independente. HTML/JS sao lidos como dados,
 sem executar scripts. Ausencia de GPS, velocidade ou situacao fica NULL;
 datas de vistoria antigas nao atestam validade metrologica atual.
 """
+from collections import defaultdict
+from functools import lru_cache
 import hashlib
 import html
 import json
 import os
+from pathlib import Path
 import re
 from urllib.parse import urljoin
 
@@ -16,6 +19,7 @@ from coletor.base import ColetorBase
 from coletor.fontes import normalizacao as nz
 from coletor.fontes import planilha as pl
 from coletor.fontes.araguaiana_to import _texto_pdf
+from core import caminhos, db
 
 
 def texto(valor):
@@ -99,6 +103,80 @@ def local_rodoviario(endereco):
 class ColetorDERES(CadastroPublicado):
     locals().update(cadastro("DER-ES - Equipamentos de fiscalizacao", "ES",
                             "https://servicos.der.es.gov.br/Radares.aspx"))
+    RECURSO["uf_publicacao_sigla"] = "ES"
+
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def municipios():
+        arquivo = Path(caminhos.ROOT) / "config" / "municipios_ibge.json"
+        return {nz.normalizar_nome_texto(r["nome"]): r
+                for r in json.loads(arquivo.read_text(encoding="utf-8"))["municipios"]
+                if r["uf_sigla"] == "ES"}
+
+    def _municipio(self, endereco):
+        # Procurar um nome oficial inteiro entre os componentes de localização.
+        # Cidades mencionadas depois do sentido ou de um ponto de referência
+        # não identificam o município onde o equipamento está.
+        if not isinstance(endereco, str):
+            return None
+        local = re.split(r"\b(?:sent(?:ido)?|pr[oó]x(?:im[oa])?)\b", endereco, maxsplit=1, flags=re.I)[0]
+        municipios = self.municipios()
+        nomes = set()
+        for parte in re.split(r",(?!\d)|\s*[-–/]\s*", local):
+            parte = re.sub(r"^\s*km\s*\d+(?:[,.+]\d+)?\s*", "", parte, flags=re.I)
+            nome = nz.normalizar_nome_texto(parte.strip(" ,.()"))
+            if nome in municipios:
+                nomes.add(nome)
+        return municipios[nomes.pop()] if len(nomes) == 1 else None
+
+    def normalizar(self, idx, raw):
+        dados = super().normalizar(idx, raw)
+        municipio = self._municipio(raw.get("endereco") or "")
+        dados["municipio_nome"] = municipio["nome"] if municipio else None
+        dados["municipio_ibge"] = municipio["codigo_ibge"] if municipio else None
+        return dados
+
+    def completar_municipios(self):
+        """Reaproveita endereços do DER-ES já armazenados, sem reingerir pontos."""
+        encontrados = defaultdict(set)
+        for linha in self.conn.execute("""
+            SELECT vp.ponto_id, r.payload_original
+            FROM FONTE f
+            JOIN RECURSO_FONTE rf ON rf.fonte_id=f.id
+            JOIN ARTEFATO_COLETA a ON a.recurso_id=rf.id
+            JOIN REGISTRO_FONTE_DETALHE r ON r.artefato_id=a.id
+            JOIN VINCULO_REGISTRO_PONTO vp ON vp.registro_id=r.id AND vp.decisao_id IS NULL
+            JOIN PONTO_FISCALIZACAO p ON p.id=vp.ponto_id
+            WHERE f.nome=? AND rf.nome=? AND p.municipio_id IS NULL AND r.status_validacao='ok'
+              AND p.removido_em IS NULL AND COALESCE(p.verificacao_status,'')<>'desabilitado'
+        """, (self.FONTE["nome"], self.RECURSO["nome"])):
+            try:
+                bruto = json.loads(linha["payload_original"])
+            except (ValueError, TypeError):
+                continue
+            municipio = self._municipio(bruto.get("endereco")) if isinstance(bruto, dict) else None
+            if municipio:
+                encontrados[linha["ponto_id"]].add(municipio["codigo_ibge"])
+        planos = [(codigos.pop(), ponto) for ponto, codigos in encontrados.items() if len(codigos) == 1]
+        if not planos:
+            return 0
+        valores = ", ".join("(?,?)" for _ in planos)
+        with db.transacao(self.conn):
+            municipios = {r["codigo_ibge"]: r for r in self.municipios().values()}
+            cadastrados = {r[0] for r in self.conn.execute(
+                "SELECT codigo_ibge FROM MUNICIPIO WHERE uf_sigla=?", (self.UF,))}
+            for codigo in sorted({codigo for codigo, _ in planos} - cadastrados):
+                self.conn.execute("INSERT OR IGNORE INTO MUNICIPIO (codigo_ibge, uf_sigla, nome) VALUES (?,?,?)",
+                                  (codigo, self.UF, municipios[codigo]["nome"]))
+            atualizados = self.conn.execute(f"""
+                WITH recuperados(municipio_id, ponto_id) AS (VALUES {valores})
+                UPDATE PONTO_FISCALIZACAO AS p SET municipio_id=m.codigo_ibge
+                FROM recuperados r JOIN MUNICIPIO m ON m.codigo_ibge=r.municipio_id AND m.uf_sigla=?
+                WHERE p.id=r.ponto_id AND p.municipio_id IS NULL
+                  AND p.removido_em IS NULL AND COALESCE(p.verificacao_status,'')<>'desabilitado'
+                RETURNING id
+            """, [*(v for plano in planos for v in plano), self.UF]).fetchall()
+        return len(atualizados)
 
     @staticmethod
     def extrair_registros(conteudo):

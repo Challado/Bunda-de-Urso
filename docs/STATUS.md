@@ -7,11 +7,13 @@ rodapé. [Painel de status](https://servidor3.lucas.inf.br/openclaw/radar/status
 A tabela numera de 1 a 27 todos os estados e o DF, por nome, inclusive sem
 cadastros. Conta **pontos únicos publicados**, não linhas recebidas, faixas,
 instrumentos ou total presumido de radares existentes no estado. Inclui
-inativos; exclui removidos, desabilitados e registros ocultados por decisões
+inativos e exclui pontos atendidos apenas por radares portáteis. Também exclui
+removidos, desabilitados e registros ocultados por decisões
 de governança. Unificações aplicadas contam uma vez; reversões voltam a separar.
 GPS, município e correspondência no Inmetro não são pré-requisitos da contagem.
-A UF vem do município normalizado, de um membro do grupo unificado ou da UF
-publicada na origem. Pontos sem UF aparecem à parte no total nacional.
+A UF vem do município normalizado, de um membro do grupo unificado, da UF
+publicada no registro ou da abrangência estadual explícita do recurso, como
+na lista do DER-ES. Pontos sem UF aparecem à parte no total nacional.
 
 Busque um estado pelo nome ou pela sigla e use o intervalo para limitar
 qualquer coluna numérica. Por exemplo, selecione **Municipais** com máximo 0

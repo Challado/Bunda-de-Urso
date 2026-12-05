@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from coletor.fontes.cadastros_publicos import ColetorDERES
 from core import config, db, governanca
 from core.contexto_api import operacao_local
 
@@ -20,6 +21,9 @@ def main(argv=None):
             parser.error("Use o migrador PostgreSQL para copiar um SQLite.")
         with closing(db.connect_existing(args.db)) as conn:
             governanca.atualizar_esquema_postgres(conn)
+            municipios = ColetorDERES(conn=conn).completar_municipios()
+            if municipios:
+                print(f"DER-ES: {municipios} município(s) recuperado(s) nos pontos existentes.")
         print("Base PostgreSQL preparada.")
         return 0
     destino = Path(args.db).resolve()
@@ -38,6 +42,9 @@ def main(argv=None):
             temporario.unlink(missing_ok=True)
     with closing(db.connect(destino)) as conn:
         governanca.garantir_esquema(conn)
+        municipios = ColetorDERES(conn=conn).completar_municipios()
+        if municipios:
+            print(f"DER-ES: {municipios} município(s) recuperado(s) nos pontos existentes.")
         if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise RuntimeError("Falha na integridade da base")
         print("Base preparada: %s" % destino)

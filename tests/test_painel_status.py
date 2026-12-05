@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from core import consultas, db, dedup, governanca, painel_status as status
 from coletor.fontes.antt import ColetorANTT
+from coletor.fontes.cadastros_publicos import ColetorDERES
 from coletor.fontes.inmetro import ColetorINMETRO
 from tests.test_dedup import BaseDedup
 from tests.common import banco_com_antt
@@ -76,6 +77,47 @@ class TestCoberturaStatus(BaseDedup):
         self.assertEqual(d['totais']['total'],2)
         self.assertEqual(d['sem_uf']['total'],1)
         self.assertEqual(self.estado()['pontos'][0]['latitude'],None)
+
+    def test_portateis_saem_da_contagem_com_ou_sem_uf_mas_fixo_no_mesmo_ponto_conta(self):
+        federal = self.fonte('PRF')
+        portatil, _ = self.cadastro(federal, payload={'inventario': 'AB-123'})
+        com_uf, _ = self.cadastro(federal)
+        misto, _ = self.cadastro(federal)
+        eid = self.equipamento('AB-123', 'portatil')
+        for pid in (portatil, com_uf, misto):
+            db.insert(self.con, 'INSTALACAO', {'equipamento_id': eid, 'ponto_id': pid})
+        db.insert(self.con, 'INSTALACAO', {'equipamento_id': self.equipamento('FIXO1'), 'ponto_id': misto})
+        self.assertEqual(self.estado()['estado']['federal'], 1)
+        self.assertEqual([p['id'] for p in self.estado()['pontos']], [f'P-{misto}'])
+        self.assertEqual(status.cobertura(self.con)['sem_uf']['total'], 0)
+        self.assertIsNotNone(consultas.buscar_ponto_por_id(self.con, f'P-{portatil}'))
+
+    def test_der_es_recupera_uf_e_municipio_confirmado_sem_geocodificar(self):
+        governanca.garantir_esquema(self.con)
+        coletor = ColetorDERES(conn=self.con)
+        _, recurso = coletor.garantir_referencias()
+        self.assertEqual(db.scalar(self.con, 'SELECT uf_publicacao_sigla FROM RECURSO_FONTE'), 'ES')
+        artefato = self.artefato(recurso)
+        enderecos = ('Rodovia ES-010, km 3,2 - Bairro Chácara Parreiral, Serra-ES, sent. Vitória',
+                     'Rodovia ES-010, km 4,0, sentido Vitória',
+                     'Rodovia ES-010, km 5,0 - Serra/Vitória - sentido norte')
+        pontos = [self.ponto() for _ in enderecos]
+        for p, endereco in zip(pontos, enderecos):
+            self.ligar_ponto(self.registro(artefato, {'endereco': endereco}), p)
+        self.con.execute('UPDATE RECURSO_FONTE SET uf_publicacao_sigla=NULL')
+        self.con.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0019'")
+        self.con.commit()
+        self.assertEqual(status.cobertura(self.con)['sem_uf']['total'], 3)
+        governanca.garantir_esquema(self.con)
+        self.assertEqual(coletor.completar_municipios(), 1)
+        self.assertEqual(coletor.completar_municipios(), 0)
+        es = self.estado('ES')
+        self.assertEqual(es['estado']['estadual'], 3)
+        self.assertEqual(es['sem_uf']['total'], 0)
+        self.assertEqual([p['municipio'] for p in es['pontos']], ['Serra', None, None])
+        self.assertTrue(all(p['latitude'] is None for p in es['pontos']))
+        itens, _ = consultas.buscar_cadastral(self.con, {'uf': 'ES'})
+        self.assertEqual([p['id'] for p in itens], [f'P-{p}' for p in pontos])
 
     def test_cobertura_conta_municipios_distintos_e_pontos_sem_coordenadas(self):
         self.con.execute("INSERT INTO MUNICIPIO(codigo_ibge, uf_sigla, nome) VALUES ('5208707', 'GO', 'Goiânia')")

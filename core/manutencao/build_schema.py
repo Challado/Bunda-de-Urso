@@ -478,6 +478,7 @@ add(T(56, "RECURSO_FONTE", [
     C("ativo", "BOOL", nn=True),
     C("tamanho_maximo_bytes", "BIGINT"),
     C("status_integracao", "TEXT", nn=True),
+    C("uf_publicacao_sigla", "CHAR2", fk=("UF", "sigla")),
 ], checks=[
     "periodicidade_segundos IS NULL OR periodicidade_segundos > 0",
     "tamanho_maximo_bytes IS NULL OR tamanho_maximo_bytes > 0",

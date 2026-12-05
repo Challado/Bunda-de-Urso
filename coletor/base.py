@@ -147,6 +147,7 @@ class ColetorBase(object):
                 "periodicidade_segundos": self.RECURSO.get("periodicidade_segundos"),
                 "ativo": 1,
                 "status_integracao": self.RECURSO.get("status_integracao", "ok"),
+                "uf_publicacao_sigla": self.RECURSO.get("uf_publicacao_sigla"),
             })
         conn.commit()
         return fonte_id, recurso_id

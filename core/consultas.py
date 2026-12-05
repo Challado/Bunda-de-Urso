@@ -16,12 +16,15 @@ from . import georesolver
 from .identidade import VisaoCanonica
 
 _UF_PUBLICADA_PONTO = """
-    SELECT pf.uf_publicada_sigla
+    SELECT COALESCE(pf.uf_publicada_sigla, recurso.uf_publicacao_sigla)
     FROM VINCULO_REGISTRO_PONTO vp
     JOIN REGISTRO_FONTE rf ON rf.id=vp.registro_id
     JOIN PAYLOAD_FONTE pf ON pf.hash_registro=rf.hash_registro
-    WHERE vp.ponto_id=p.id AND vp.decisao_id IS NULL AND pf.uf_publicada_sigla IS NOT NULL
-    ORDER BY rf.id LIMIT 1
+    JOIN ARTEFATO_COLETA a ON a.id=rf.artefato_id
+    JOIN RECURSO_FONTE recurso ON recurso.id=a.recurso_id
+    WHERE vp.ponto_id=p.id AND vp.decisao_id IS NULL
+      AND (pf.uf_publicada_sigla IS NOT NULL OR recurso.uf_publicacao_sigla IS NOT NULL)
+    ORDER BY CASE WHEN pf.uf_publicada_sigla IS NOT NULL THEN 0 ELSE 1 END, rf.id LIMIT 1
 """
 _UF_PONTO = "COALESCE(m.uf_sigla, (" + _UF_PUBLICADA_PONTO + "))"
 
