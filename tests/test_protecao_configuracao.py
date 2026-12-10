@@ -129,6 +129,9 @@ class TestProtecaoConfiguracao(unittest.TestCase):
         threading.Thread(target=backend.serve_forever,daemon=True).start()
         with tempfile.TemporaryDirectory(prefix="radar-nginx-") as pasta:
             base = Path(pasta)
+            if os.geteuid() == 0:
+                # Os workers do nginx precisam atravessar este diretório de teste.
+                base.chmod(0o711)
             web = base / "www" / "radar"
             web.mkdir(parents=True)
             conf = base / "radar.conf"

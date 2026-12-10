@@ -18,6 +18,9 @@ class TestHomeNginx(unittest.TestCase):
             self.skipTest('nginx ausente; instalado pelo CI')
         with tempfile.TemporaryDirectory(prefix='radar-home-nginx-') as pasta:
             base = Path(pasta)
+            if os.geteuid() == 0:
+                # O nginx troca o usuário dos workers quando iniciado como root.
+                base.chmod(0o711)
             web = base / 'www/radar'
             (web/'resources').mkdir(parents=True)
             (web/'dados/fila-cadastros').mkdir(parents=True)
