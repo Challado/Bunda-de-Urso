@@ -391,7 +391,13 @@ Uma consulta válida sem pontos devolve HTTP 200. Confira o resultado e a cobert
 - `resultado.encontrado`, `total_pontos`, `total_equipamentos` e `retornados`.
 - `resultado.status`: a busca pode ser `parcial` ou `sem_cobertura`.
 - `cobertura.completude_confirmada`: não presuma que é `true` só porque houve resultado.
-- `base`: snapshot, versão e informação de atualização disponíveis.
+- `base.idade_snapshot_segundos` mede a idade da publicação local.
+  `base.ultima_sincronizacao_valida` usa a última coleta bem-sucedida.
+  `base.idade_publicacao_origem_segundos` só é preenchido quando o artefato
+  traz a data da publicação original.
+- `base.status_cache` distingue `sem_cache`, `parcial` e `disponivel`.
+  `cobertura.fontes_indisponiveis` e `cobertura.limitacoes` informam as
+  falhas recentes e os recursos sem coleta registrada.
 
 Os cabeçalhos `X-Radar-Snapshot-ID`, `X-Radar-Base-Updated-At`,
 `X-Radar-Cache-Age-Seconds`, `X-Radar-Coverage-Status`, `X-Radar-Total-Points`,

@@ -122,7 +122,7 @@ def _velocidades(conn, pid):
 def correspondencias_por_local(conn, pid, visao):
     """Sugestao cadastral explicita; nao afirma identidade fisica nem move FKs.
 
-    Exige fonte oficial, marco exato, sentido e velocidade coincidentes.
+    Exige marco e sentido exatos e usa a velocidade nominal como indício cadastral.
     Mais de um instrumento compativel permanece ambiguo; nenhuma serie e copiada.
     """
     from . import governanca
@@ -156,14 +156,16 @@ def correspondencias_por_local(conn, pid, visao):
         JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id JOIN FONTE f ON f.id=rf.fonte_id
         JOIN NATUREZA_FONTE n ON n.id=f.natureza_id AND n.codigo='oficial'
         WHERE p.municipio_id=? AND p.via_id=? AND p.km=? AND p.id<>? AND f.nome LIKE 'INMETRO%'
+          AND EXISTS (SELECT 1 FROM VELOCIDADE_NOMINAL_INSTRUMENTO v
+                      WHERE v.registro_id=r.id AND v.velocidade_kmh=?)
         """ + (' AND '+' AND '.join(clausulas) if clausulas else '')
-    rows = db.query_all(conn,sql,[origem['municipio_id'],origem['via_id'],origem['km'],pid]+params)
+    rows = db.query_all(conn,sql,[origem['municipio_id'],origem['via_id'],origem['km'],pid,next(iter(velocidades))]+params)
     candidatos = {}
     desconhecido = db.domain_id(conn,'TIPO_RADAR','desconhecido',criar=False)
     for row in rows:
         eid, outro = visao.canonico('equipamento',row['equipamento_id']),row['ponto_id']
         if (not serie_valida(row['numero_serie']) or _sentidos(conn,outro)!=sentidos
-                or _velocidades(conn,outro)!=velocidades or visao.separados('ponto',pid,outro)
+                or visao.separados('ponto',pid,outro)
                 or any(visao.separados('equipamento',e['id'],eid)
                        or (e['tipo_radar_id']!=desconhecido and e['tipo_radar_id']!=row['tipo_radar_id'])
                        or not modelos_compativeis(conn,e['modelo_id'],row['modelo_id']) for e in originais)):

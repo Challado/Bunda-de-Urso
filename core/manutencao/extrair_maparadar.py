@@ -99,7 +99,7 @@ def _marcador(linha, vias):
     }
 
 
-def extrair(uf, *, somente_radares=False, ao_descobrir=None):
+def extrair(uf, *, somente_radares=False, ao_descobrir=None, ao_baixar=None):
     pagina = f"{ORIGEM}/{uf.lower()}/"
     opcoes = {"headers": {"Accept": "*/*"}, "timeout": 20, "max_bytes": 8 * 1024 * 1024,
               "tentativas": 1, "seguir_redirects": False}
@@ -108,6 +108,8 @@ def extrair(uf, *, somente_radares=False, ao_descobrir=None):
     if ao_descobrir is not None:
         ao_descobrir(url)
     corpo, _, _ = http.baixar(url, **opcoes)
+    if ao_baixar is not None:
+        ao_baixar(corpo)
     dados = json.loads(corpo)
     if not isinstance(dados, dict) or not isinstance(dados.get("points"), list):
         raise ValueError("O arquivo JSON não contém a lista de marcadores.")

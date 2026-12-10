@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from core import config, caminhos
+from core import config, caminhos, governanca
 from core.contexto_api import atendimento_local
 from core import db as dbmod
 from coletor.fontes import inmetro
@@ -98,7 +98,8 @@ class TestNormalizacao(unittest.TestCase):
         self.assertEqual(d["numero_serie"], "FLICD0426A01117")
         self.assertEqual(d["uf"], "AC")
         self.assertEqual(d["municipio_nome"], "RIO BRANCO")
-        self.assertEqual(d["velocidade_leves"], 40.0)
+        self.assertIsNone(d["velocidade_leves"])
+        self.assertEqual(d["velocidades_nominais"], [40.0])
         self.assertEqual(d["tipo_radar"], "fixo")
 
     def test_sem_posicao_oficial_nao_confirmada(self):
@@ -142,6 +143,26 @@ class TestNormalizacao(unittest.TestCase):
 
 
 class TestSincronizacaoOffline(unittest.TestCase):
+
+    def test_migracao_preserva_velocidade_nominal_como_evidencia(self):
+        ambiente_temporario()
+        coletor = ColetorINMETRO(db_path=config.DB_PATH)
+        self.addCleanup(coletor.conn.close)
+        coletor.sincronizar(FIXTURE)
+        con = coletor.conn
+        registro, ponto = con.execute("SELECT registro_id,ponto_id FROM VINCULO_REGISTRO_PONTO LIMIT 1").fetchone()
+        categoria = dbmod.domain_id(con, "CATEGORIA_VEICULO", "leves")
+        governanca.garantir_esquema(con)
+        con.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao LIKE '0021%'")
+        dbmod.insert(con, "LIMITE_VELOCIDADE", dict(ponto_id=ponto, categoria_veiculo_id=categoria,
+                                                     velocidade_kmh=4, registro_fonte_id=registro))
+        con.commit()
+        governanca.aplicar_migracoes(con)
+        self.assertEqual(dbmod.scalar(con, "SELECT COUNT(*) FROM LIMITE_VELOCIDADE"), 0)
+        self.assertTrue(dbmod.scalar(con, """
+            SELECT COUNT(*) FROM VELOCIDADE_NOMINAL_INSTRUMENTO
+            WHERE registro_id=? AND velocidade_kmh=4
+        """, (registro,)))
 
     def test_sincroniza_sem_rede(self):
         ambiente_temporario()

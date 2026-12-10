@@ -570,7 +570,7 @@ def _headers_radar(meta, status_code):
         "Cache-Control": "no-store",
         "X-Radar-Snapshot-ID": str(base.get("snapshot_id") or ""),
         "X-Radar-Base-Updated-At": str(base.get("publicado_em") or ""),
-        "X-Radar-Cache-Age-Seconds": str(base.get("idade_snapshot_segundos") or ""),
+        "X-Radar-Cache-Age-Seconds": str(base["idade_snapshot_segundos"]) if base.get("idade_snapshot_segundos") is not None else "",
         "X-Radar-Coverage-Status": str(resultado.get("status") or ""),
         "X-Radar-Total-Points": str(resultado.get("total_pontos") or 0),
         "X-Radar-Total-Equipment": str(resultado.get("total_equipamentos") or 0),
@@ -1615,16 +1615,10 @@ def _ponto(conn, ident, formato, delimitador):
     from core.assistencia import resumo_local
     registro["explicacao"] = resumo_local(registro)
     st = consultas.metadados_base(conn)
-    meta = _base_meta()
-    meta["consultado_em"] = _agora()
-    meta["consulta"] = {"id": ident}
-    meta["resultado"] = {"total_pontos": 1, "total_equipamentos":
-                         len(registro.get("equipamentos") or []),
-                         "retornados": 1, "proximo_cursor": None,
-                         "status": "completo", "total_operacoes": 0,
-                         "operacoes": []}
-    meta["base"]["snapshot_id"] = st["snapshot_id"]
-    meta["base"]["publicado_em"] = st["publicado_em"]
+    meta = _envelope(st, {"id": ident}, {"total_pontos": 1,
+        "total_equipamentos": len(registro.get("equipamentos") or []),
+        "retornados": 1, "proximo_cursor": None, "status": "completo",
+        "total_operacoes": 0, "operacoes": []})
     ctype, corpo = serialize(formato, [registro], meta, delimitador=delimitador)
     headers = {"Content-Type": ctype}
     headers.update(_headers_radar(meta, 200))
@@ -1634,6 +1628,18 @@ def _ponto(conn, ident, formato, delimitador):
 # ---------------------------------------------------------------------------
 # Envelope e serializacao tabular dos endpoints nao-tabulares
 # ---------------------------------------------------------------------------
+def _idade_segundos(valor):
+    if not valor:
+        return None
+    try:
+        data = datetime.datetime.fromisoformat(str(valor))
+    except ValueError:
+        return None
+    if data.tzinfo is None:
+        data = data.replace(tzinfo=datetime.timezone.utc)
+    return max(0, int((datetime.datetime.now(datetime.timezone.utc) - data).total_seconds()))
+
+
 def _envelope(st, consulta, resultado):
     meta = _base_meta()
     meta["consultado_em"] = _agora()
@@ -1642,8 +1648,14 @@ def _envelope(st, consulta, resultado):
     meta["cobertura"]["fontes_ativas"] = [f["nome"] for f in st["fontes"]]
     meta["base"]["snapshot_id"] = st["snapshot_id"]
     meta["base"]["publicado_em"] = st["publicado_em"]
-    ##-- BUNDITA DE URSO #{10} -- Ter snapshot nao demonstra atualidade das publicacoes de origem. ##
-    meta["base"]["status_cache"] = "desconhecido" if st["snapshot_id"] else "sem_cache"
+    meta["cobertura"]["fontes_indisponiveis"] = st["fontes_indisponiveis"]
+    meta["cobertura"]["limitacoes"] = st["limitacoes"]
+    meta["base"]["ultima_sincronizacao_valida"] = st["ultima_sincronizacao_valida"]
+    meta["base"]["idade_snapshot_segundos"] = _idade_segundos(st["publicado_em"])
+    meta["base"]["idade_publicacao_origem_segundos"] = _idade_segundos(st["publicacao_origem"])
+    meta["base"]["status_cache"] = (
+        "sem_cache" if not st["snapshot_id"] else
+        "parcial" if st["fontes_indisponiveis"] or st["limitacoes"] else "disponivel")
     return meta
 
 

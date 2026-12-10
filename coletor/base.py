@@ -149,7 +149,7 @@ class ColetorBase(object):
                 "status_integracao": self.RECURSO.get("status_integracao", "ok"),
                 "uf_publicacao_sigla": self.RECURSO.get("uf_publicacao_sigla"),
             })
-        conn.commit()
+        dbmod.confirmar(conn)
         return fonte_id, recurso_id
 
     # -- artefato / cache --------------------------------------------------
@@ -172,7 +172,7 @@ class ColetorBase(object):
             "validado_em": agora_utc(),
             "resultado_validacao": "ok",
         })
-        self.conn.commit()
+        dbmod.confirmar(self.conn)
         return artefato_id, h, caminho
 
     # -- execucao ----------------------------------------------------------
@@ -183,7 +183,7 @@ class ColetorBase(object):
             "status": "em_andamento",
             "tentativas": 1,
         })
-        self.conn.commit()
+        dbmod.confirmar(self.conn)
         self._diario_coleta = {"execucao_id": exec_id, "recurso_id": recurso_id,
                               "pid": os.getpid(),
                               "fonte": self.FONTE["nome"], "recurso": self.RECURSO["nome"],
@@ -212,7 +212,7 @@ class ColetorBase(object):
                               (exec_id, artefato_id))
         self.conn.execute("UPDATE EXECUCAO_COLETA SET %s WHERE id=?" % sets,
                           list(campos.values()) + [exec_id])
-        self.conn.commit()
+        dbmod.confirmar(self.conn)
         diario = getattr(self, "_diario_coleta", {})
         atualizacoes.registrar("coleta", {
             **diario, "execucao_id": exec_id, "estado": status,
@@ -304,7 +304,7 @@ class ColetorBase(object):
             self.conn.execute(
                 "INSERT OR IGNORE INTO SNAPSHOT_RECURSO "
                 "(snapshot_id, artefato_id) VALUES (?,?)", (snap_id, artefato_id))
-        self.conn.commit()
+        dbmod.confirmar(self.conn)
         return snap_id, versao
 
     # -- a implementar por fonte ------------------------------------------
@@ -466,7 +466,7 @@ class ColetorBase(object):
                 [(recurso_id, artefato_id)],
                 resumo="%d criados, %d atualizados" % (criados, atualizados))
         else:
-            self.conn.commit()
+            dbmod.confirmar(self.conn)
         return {
             "status": status,
             "fonte": self.FONTE["nome"],
@@ -585,6 +585,8 @@ class ColetorBase(object):
                 http_status=200)
             return resumo
         except Exception as exc:   # noqa: BLE001
+            if dbmod.confirmacao_pendente(self.conn):
+                raise
             self.conn.rollback()
             try:
                 self.encerrar_execucao(

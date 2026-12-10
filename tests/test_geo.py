@@ -9,6 +9,11 @@ from core.config import EARTH_RADIUS_M
 
 class TestGeo(unittest.TestCase):
 
+    def test_bbox_contem_ponto_na_extremidade_do_raio(self):
+        caixa = geo.bounding_box(-30, -51.2, 1_000_000)
+        self.assertLess(geo.haversine_m(-30, -51.2, -30.41216, -40.80635), 1_000_000)
+        self.assertGreaterEqual(caixa["lon_max"], -40.80635)
+
     def test_zero(self):
         self.assertEqual(geo.haversine_m(-24.9555, -53.4552,
                                          -24.9555, -53.4552), 0.0)

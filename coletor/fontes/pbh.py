@@ -110,6 +110,7 @@ class ColetorPBH(ColetorBase):
         if lat is None or lon is None:
             return None
         tipo = nz.pick(raw, "DESC_TIPO_CONTROLADOR_TRANSITO")
+        velocidade = nz.to_float(nz.pick(raw, "VELOCIDADE_REGULAMENTAR"))
         return {
             "identificador": self.identificador(raw),
             "latitude": lat,
@@ -123,8 +124,7 @@ class ColetorPBH(ColetorBase):
             "via_tipo": "municipal",
             "tipo_radar": nz.normalizar_tipo_radar(tipo),
             "numero_serie": nz.pick(raw, "NUM_SERIE_ATUAL"),
-            "velocidade_leves": nz.to_float(
-                nz.pick(raw, "VELOCIDADE_REGULAMENTAR")),
+            "velocidade_leves": None if velocidade == 260 else velocidade,
             "sentido": nz.normalizar_sentido(
                 nz.pick(raw, "SENTIDO", "SENTIDO_FISCALIZADO")),
             "sentido_original": nz.pick(raw, "SENTIDO", "SENTIDO_FISCALIZADO"),

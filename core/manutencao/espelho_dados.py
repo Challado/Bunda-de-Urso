@@ -45,7 +45,10 @@ def main(argv=None):
                        a.tipo_mime,a.recurso_id,r.nome AS recurso,f.nome AS fonte,
                        (SELECT MIN(e.execucao_id) FROM EXECUCAO_ARTEFATO e WHERE e.artefato_id=a.id) AS execucao
                 FROM ARTEFATO_COLETA_DETALHE a JOIN RECURSO_FONTE r ON r.id=a.recurso_id
-                JOIN FONTE f ON f.id=r.fonte_id ORDER BY a.id
+                JOIN FONTE f ON f.id=r.fonte_id
+                WHERE f.nome NOT IN ('Bundita de Urso - A base do Bunda de urso',
+                                      'Contribuicoes publicas do Bunda de Urso')
+                ORDER BY a.id
             """)]
             resultado["execucoes"] = [dict(r) for r in db.query_all(conn, """
                 SELECT e.id,f.nome AS fonte,e.recurso_id,e.iniciada_em,e.terminada_em,
@@ -53,7 +56,10 @@ def main(argv=None):
                        e.linhas_validas,e.linhas_rejeitadas,e.registros_criados,
                        e.registros_alterados,e.erro_codigo,e.erro_detalhe,e.artefato_id
                 FROM EXECUCAO_COLETA_DETALHE e JOIN RECURSO_FONTE r ON r.id=e.recurso_id
-                JOIN FONTE f ON f.id=r.fonte_id ORDER BY e.id
+                JOIN FONTE f ON f.id=r.fonte_id
+                WHERE f.nome NOT IN ('Bundita de Urso - A base do Bunda de urso',
+                                      'Contribuicoes publicas do Bunda de Urso')
+                ORDER BY e.id
             """)]
     if args.backup:
         import re
@@ -62,6 +68,7 @@ def main(argv=None):
             parser.error("Informe um nome de arquivo válido, sem extensão.")
         pasta = Path(caminhos.dentro_dados("backups/espelho-dados", "backup do espelho"))
         pasta.mkdir(parents=True, mode=0o700, exist_ok=True)
-        resultado["backup"] = str(db.backup_operacional(pasta, args.backup))
+        resultado["backup"] = str(db.backup_operacional(pasta, args.backup, espelho=True))
+        resultado["anonimizado"] = True
     print(json.dumps(resultado, ensure_ascii=False))
     return 0

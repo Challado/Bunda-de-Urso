@@ -9,6 +9,7 @@ import json
 import os
 import sqlite3
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, unquote
 
@@ -32,6 +33,31 @@ def transacao(conn):
     except BaseException:
         conn.rollback()
         raise
+
+
+_ATOMICA = ContextVar("transacao_atomica", default=None)
+
+
+def confirmacao_pendente(conn):
+    return _ATOMICA.get() is conn
+
+
+@contextmanager
+def operacao_atomica(conn):
+    """Concentra a confirmação de uma operação que usa várias rotinas de escrita."""
+    token = _ATOMICA.set(conn)
+    try:
+        with transacao(conn):
+            if not e_postgres(conn) and not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            yield
+    finally:
+        _ATOMICA.reset(token)
+
+
+def confirmar(conn):
+    if not confirmacao_pendente(conn):
+        conn.commit()
 
 
 def _servico_postgres(path, *, leitura=False):
@@ -138,9 +164,12 @@ def init_db(conn, schema_path=None):
 
     Idempotente: pode ser chamada a cada passada do coletor sem recriar nada.
     """
+    if confirmacao_pendente(conn):
+        return
     if e_postgres(conn):
         if not esquema_carregado(conn):
             raise RuntimeError("Banco PostgreSQL ainda não preparado pelo migrador.")
+        seed_dominios(conn)
         return
     schema_path = schema_path or config.SCHEMA_SQLITE
     if not esquema_carregado(conn):
@@ -162,7 +191,7 @@ def seed_dominios(conn):
         existentes = {linha[0] for linha in conn.execute(f"SELECT {chave} FROM {tabela}")}
         for codigo, descricao in itens:
             if codigo not in existentes:
-                conn.execute(f"INSERT OR IGNORE INTO {tabela} ({chave}, {texto}) VALUES (?, ?)",
+                conn.execute(f"INSERT INTO {tabela} ({chave}, {texto}) VALUES (?, ?) ON CONFLICT DO NOTHING",
                              (codigo, descricao))
     conn.commit()
 
@@ -256,7 +285,36 @@ def verificar_integridade(conn):
         raise RuntimeError("Banco SQLite com problemas de integridade.")
 
 
-def backup_operacional(pasta, nome, origem=None):
+# Expressões SQL portáveis, usadas na cópia SQLite e na projeção PostgreSQL.
+# IDs ficam disponíveis para preservar chaves estrangeiras de auditoria.
+CAMPOS_PRIVADOS_ESPELHO = {
+    "usuario": {"login": "'usuario-' || CAST(id AS TEXT)", "nome": "NULL", "email": "NULL",
+                "senha_hash": "'anonimizado'", "senha_salt": "'anonimizado'", "ativo": "0",
+                "ultimo_login": "NULL"},
+    "api_token": {"nome": "'token-' || CAST(id AS TEXT)", "dono": "NULL", "prefixo": "'omitido'",
+                  "valor_hash": "'anonimizado-' || CAST(id AS TEXT)", "revogado_em": "criado_em",
+                  "ultimo_uso": "NULL", "observacoes": "NULL"},
+    "submissao_publica": {"ip": "NULL", "user_agent": "NULL", "contato": "NULL"},
+    "radar_alteracao": {"ip": "NULL", "quem_rotulo": "NULL", "campos_json":
+                      "CASE WHEN campos_json LIKE '%submissao_publica%' THEN NULL ELSE campos_json END"},
+}
+SEM_LINHAS_ESPELHO = frozenset({"sessao"})
+
+
+def anonimizar_espelho_sqlite(conn):
+    with transacao(conn):
+        for tabela in SEM_LINHAS_ESPELHO:
+            if tabela_existe(conn, tabela):
+                conn.execute(f"DELETE FROM {tabela}")
+        for tabela, campos in CAMPOS_PRIVADOS_ESPELHO.items():
+            if tabela_existe(conn, tabela):
+                atribuicoes = ", ".join(f"{campo}={valor}" for campo, valor in campos.items())
+                conn.execute(f"UPDATE {tabela} SET {atribuicoes}")
+        verificar_integridade(conn)
+    conn.execute("VACUUM")
+
+
+def backup_operacional(pasta, nome, origem=None, *, espelho=False):
     """Backup do motor configurado com publicação atômica."""
     from contextlib import closing
     from tempfile import NamedTemporaryFile
@@ -275,11 +333,13 @@ def backup_operacional(pasta, nome, origem=None):
                 fonte.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             verificar_integridade(fonte)
             if postgres:
-                postgres_backup.exportar(fonte, caminhos.postgres()["esquema"], temporario)
+                postgres_backup.exportar(fonte, caminhos.postgres()["esquema"], temporario, espelho=espelho)
             else:
                 with closing(connect_sqlite(temporario)) as copia:
                     fonte.backup(copia)
                     copia.execute("PRAGMA journal_mode=DELETE")
+                    if espelho:
+                        anonimizar_espelho_sqlite(copia)
         os.link(temporario, saida)
         return saida
     finally:
@@ -332,6 +392,13 @@ def inserir_registro_fonte(conn, dados):
                                   (hash_registro,)) != texto:
         raise ErroIntegridade("Um hash de registro aponta para dois documentos diferentes.")
     return insert(conn, "REGISTRO_FONTE", dados)
+
+
+def registrar_velocidades_nominais(conn, registro_id, velocidades):
+    for velocidade in velocidades:
+        if velocidade > 0:
+            conn.execute("INSERT INTO VELOCIDADE_NOMINAL_INSTRUMENTO (registro_id,velocidade_kmh) "
+                         "VALUES (?,?) ON CONFLICT DO NOTHING", (registro_id, velocidade))
 
 
 def guardar_conteudo_artefato(conn, digest, tamanho):

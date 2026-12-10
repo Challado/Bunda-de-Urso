@@ -410,9 +410,15 @@ def listar(conn,tipo,depois=0,limite=100):
 @gravacao
 def decidir(conn,cadastro_id,acao,ctx,motivo,evento_id):
     gov.exigir(ctx,'moderador')
+    gov.garantir_esquema(conn)
+    with dbmod.operacao_atomica(conn):
+        return _decidir(conn,cadastro_id,acao,ctx,motivo,evento_id)
+
+
+def _decidir(conn,cadastro_id,acao,ctx,motivo,evento_id):
     if acao not in ('aprovar','rejeitar') or not isinstance(motivo,str) or not 5<=len(motivo.strip())<=2000:
         erro(422,'decisao_invalida','Aprove/rejeite informando como conferiu a posicao (motivo com 5 a 2000 caracteres).')
-    row=conn.execute('SELECT c.*,e.origem,e.chave,e.documento,e.acao FROM TRASEIRO_CADASTRO c LEFT JOIN TRASEIRO_EVENTO e ON e.seq=c.evento_id WHERE c.id=?',(cadastro_id,)).fetchone()
+    row=conn.execute('SELECT c.*,e.origem,e.chave,e.documento,e.acao FROM TRASEIRO_CADASTRO c LEFT JOIN TRASEIRO_EVENTO e ON e.seq=c.evento_id WHERE c.id=?' + (' FOR UPDATE OF c' if dbmod.e_postgres(conn) else ''), (cadastro_id,)).fetchone()
     if row is None:
         erro(404,'cadastro_ausente','Cadastro mesh nao encontrado.')
     if evento_id!=row['evento_id']:
@@ -453,7 +459,6 @@ def decidir(conn,cadastro_id,acao,ctx,motivo,evento_id):
         estado='rejeitado'
     conn.execute("UPDATE TRASEIRO_CADASTRO SET estado=?,ponto_id=?,validado_evento_id=CASE WHEN ?='aprovar' THEN evento_id ELSE validado_evento_id END WHERE id=?",(estado,pid,acao,cadastro_id))
     conn.execute('INSERT INTO TRASEIRO_DECISAO(evento_id,acao,quem,motivo,quando) VALUES(?,?,?,?,?)',(evento_id,acao,ctx.get('rotulo') or ctx.get('escopo') or 'operador',motivo.strip(),agora()))
-    conn.commit()
     return {'id':cadastro_id,'estado':estado,'ponto_id':pid}
 
 @gravacao

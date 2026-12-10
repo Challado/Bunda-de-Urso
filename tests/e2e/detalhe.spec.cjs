@@ -9,8 +9,9 @@ test('detalhe usa equipamento comum às fontes e preserva suas publicações',as
   const p=(await response.json()).resultado.pontos[0];
   expect(p.id).toBe('P-1');
   expect(p.localizacao.latitude).toBe(-24.9556);
-  expect(p.velocidade_leves_kmh).toBeNull();
-  expect(p.limites_velocidade.map(v=>v.velocidade_kmh)).toEqual(expect.arrayContaining([80,40]));
+  expect(p.velocidade_leves_kmh).toBe(80);
+  expect(p.limites_velocidade.map(v=>v.velocidade_kmh)).toEqual(expect.arrayContaining([80]));
+  expect(p.limites_velocidade.map(v=>v.velocidade_kmh)).not.toContain(40);
   expect(p.aliases).toContain('P-2');
   const equipamento=p.equipamentos[0];
   expect(equipamento.id).toBe('E-1');

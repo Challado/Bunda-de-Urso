@@ -361,7 +361,7 @@ pagina_grande_min = 150
   em `<dados.dir>/exportacao/radares.json.gz`. Se a geração falhar, mantém a
   cópia anterior.
 
-## Conferência manual com o MapaRadar
+## Coleta e conferência com o MapaRadar
 
 A ferramenta local `extrair_maparadar` obtém as coordenadas e os campos
 publicados no mapa de cada UF. Serve para comparar os marcadores comunitários
@@ -385,7 +385,7 @@ consulta uma UF, em rodízio. A rodada de 27 UFs leva 23 h 51 min. Em
 resultado completo e `estado.json` guarda agenda e histórico recente. Leituras
 com falha, sem marcadores ou com rejeições preservam o último resultado completo.
 A ferramenta manual escreve na saída do comando. Ambas servem para conferência
-fora do cadastro publicado. [MapaRadar](https://maparadar.com/) · [Termos do MapaRadar](https://maparadar.com/termos.html)
+na origem colaborativa quando a integração estiver habilitada. [MapaRadar](https://maparadar.com/) · [Termos do MapaRadar](https://maparadar.com/termos.html)
 
 ## Radares e trechos de fontes governamentais
 
@@ -443,3 +443,7 @@ Minas Gerais também confere o município pela malha do IBGE. As posições e
 os traçados calculados ficam identificados como inferidos, com referência à
 malha usada. Os vértices de um trecho elegível indicam onde pode haver
 fiscalização portátil, sem afirmar que há um equipamento instalado.
+
+
+Em `[maparadar]`, `habilitado = 0` desativa a coleta agendada e a ingestão.
+Com autorização para coletar e publicar, use `habilitado = 1` para importar radares fixos, móveis e semáforos com radar como contribuições não verificadas. O rodízio consulta uma UF a cada 53 minutos.

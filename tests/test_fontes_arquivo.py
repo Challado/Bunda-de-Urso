@@ -215,6 +215,13 @@ class TestDERMG(unittest.TestCase):
 # F13 Belo Horizonte
 # ==========================================================================
 class TestPBH(unittest.TestCase):
+    def test_pbh_preserva_a_linha_e_suprime_260_km_h(self):
+        coletor = ColetorPBH()
+        _, _, _, registros = coletor.carregar(fx("pbh_fiscalizacao_fixture.csv"))
+        bruto = dict(registros[0], VELOCIDADE_REGULAMENTAR="260")
+        self.assertIsNone(coletor.normalizar(0, bruto)["velocidade_leves"])
+        self.assertEqual(bruto["VELOCIDADE_REGULAMENTAR"], "260")
+
 
     def test_carregar_csv_e_normalizar(self):
         c = ColetorPBH()

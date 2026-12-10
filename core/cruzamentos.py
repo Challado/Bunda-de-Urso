@@ -52,8 +52,9 @@ def evidencia(conn, colaborativo_id, oficial_id):
             and oficial["verificacao_status"] != "desabilitado"}
 
 
-def cruzar(conn, ponto_id, ctx, ip=None):
-    gov.garantir_esquema(conn)
+def cruzar(conn, ponto_id, ctx, ip=None, *, auditar=True):
+    if auditar:
+        gov.garantir_esquema(conn)
     ponto = gov._resumo_ponto(conn, ponto_id)
     if ponto is None:
         raise gov.GovernancaError(404, "ponto_nao_encontrado", "Radar não encontrado.")
@@ -89,9 +90,10 @@ def cruzar(conn, ponto_id, ctx, ip=None):
         resultado["candidatos"].append(item)
     if resultado["candidatos"]:
         resultado["status"] = "revisar"
-    gov.registrar_alteracao(conn, ponto_id, ctx, "editado",
-                           motivo="Cruzamento com fontes oficiais; cadastro e verificação preservados",
-                           campos={"cruzamento_oficial": resultado}, ip=ip)
+    if auditar:
+        gov.registrar_alteracao(conn, ponto_id, ctx, "editado",
+                               motivo="Cruzamento com fontes oficiais; cadastro e verificação preservados",
+                               campos={"cruzamento_oficial": resultado}, ip=ip)
     return resultado
 
 

@@ -289,6 +289,34 @@ class MigrarPostgresTest(unittest.TestCase):
         self.assertTrue(self.pg.execute("SELECT 1 FROM traseiro_ponto_pendente WHERE ponto_id=3000000011").fetchone())
         self.pg.execute("RESET search_path")
 
+    def test_backup_espelho_postgres_remove_dados_pessoais(self):
+        import gzip
+        from unittest.mock import patch
+        from psycopg import sql
+        from psycopg.conninfo import conninfo_to_dict
+        from core import caminhos, db, governanca
+        from contextlib import closing
+
+        with closing(db.connect_readonly(self.copia)) as origem:
+            importar(origem, self.pg, self.esquema)
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        with (patch.object(caminhos, "motor_banco", return_value="postgres"),
+              patch.object(caminhos, "postgres", return_value=opcoes)):
+            with closing(db.connect()) as conn:
+                uid = governanca.criar_usuario(conn, "auditor", "senha de teste longa",
+                                               email="auditor@example.test")
+                governanca.criar_sessao(conn, uid, ip="192.0.2.15", user_agent="cliente privativo")
+            backup = db.backup_operacional(self.origem.parent, "espelho", espelho=True)
+        with gzip.open(backup, "rt", encoding="utf-8") as arquivo:
+            comandos = arquivo.read()
+        self.assertNotIn("auditor@example.test", comandos)
+        self.assertNotIn("192.0.2.15", comandos)
+        self.pg.execute(comandos)
+        self.assertEqual(self.pg.execute(sql.SQL("SELECT login,ativo FROM {}").format(
+            self.tabela("usuario"))).fetchall(), [(f"usuario-{uid}", 0)])
+        self.assertEqual(self.pg.execute(sql.SQL("SELECT count(*) FROM {}").format(
+            self.tabela("sessao"))).fetchone(), (0,))
+
     def test_api_coletor_e_fila_usam_postgres_sem_sqlite(self):
         from psycopg.conninfo import conninfo_to_dict
         from coletor.fontes.dnit import ColetorDNITEquipamentos

@@ -486,6 +486,7 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
 
     Devolve dict com ids e ``ponto_criado``/``atualizado``.
     """
+    dbmod.registrar_velocidades_nominais(conn, registro_id, d.get("velocidades_nominais", ()))
     ajustar_coordenada_brasil(d)
     uf_sigla, municipio_id = resolver_uf_municipio(
         conn, d.get("uf"), d.get("municipio_nome"), d.get("municipio_ibge"),
@@ -524,6 +525,13 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
         identificador_id = _identificador_externo_id(conn, fonte_id, d)
     if d.get('_ponto_recoleta_id') is not None:
         ponto_existente_id = d['_ponto_recoleta_id']
+    if ponto_existente_id is not None and d.get('somente_ponto_colaborativo'):
+        atual = dbmod.query_one(conn, 'SELECT procedencia,verificacao_status,removido_em '
+                                 'FROM PONTO_FISCALIZACAO WHERE id=?' + (' FOR UPDATE' if dbmod.e_postgres(conn) else ''),
+                               (ponto_existente_id,))
+        if (atual["procedencia"] != "colaborativo" or atual["removido_em"]
+                or atual["verificacao_status"] == "desabilitado"):
+            raise ValueError("Ponto protegido pela classificação ou moderação local.")
     ponto_anterior = dbmod.query_one(conn, "SELECT municipio_id, via_id, km FROM PONTO_FISCALIZACAO WHERE id=?",
                                     (ponto_existente_id,)) if ponto_existente_id is not None and d.get("complementar_cadastro_oficial") else None
     campos_ponto = {

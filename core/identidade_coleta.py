@@ -20,6 +20,10 @@ def chave(nome, raw, d, *, legado=False):
             return None
         campos = (_identidade_local_inmetro(d, serie) if not legado else None)
         campos = campos or [raw.get('SiglaUf') if legado else d['uf'], municipio, local, serie]
+    elif nome == 'MapaRadar':
+        if raw.get('id_maparadar') is None:
+            return None
+        campos = [str(raw['id_maparadar'])]
     elif nome == 'ANTT - Dados dos radares em rodovias concedidas':
         obrigatorios = ('uf', 'municipio_nome', 'via_codigo', 'km', 'latitude', 'longitude', 'sentido_original')
         if any(d.get(k) in (None, '') for k in obrigatorios):

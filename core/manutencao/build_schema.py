@@ -736,6 +736,12 @@ add(T(78, "IDENTIDADE_COLETA_PONTO", [
 ], pk=("fonte_id", "chave")))
 
 
+add(T(79, "VELOCIDADE_NOMINAL_INSTRUMENTO", [
+    C("registro_id", "ID", nn=True, fk=("REGISTRO_FONTE", "id")),
+    C("velocidade_kmh", "NUM6_2", nn=True, ck="velocidade_kmh > 0"),
+], pk=("registro_id", "velocidade_kmh")))
+
+
 # ---------------------------------------------------------------------------
 # Ordenacao topologica (FK < tabela)
 # ---------------------------------------------------------------------------

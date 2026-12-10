@@ -1,4 +1,5 @@
 """Coleta auxiliar e histórico local por UF para o painel de status."""
+from contextlib import closing
 import datetime as dt
 import fcntl
 import json
@@ -7,7 +8,7 @@ from pathlib import Path
 import time
 
 from coletor import http, politica_http
-from core import atualizacoes, caminhos
+from core import atualizacoes, caminhos, cruzamentos, db, governanca
 from core.domains import UFS
 from core.manutencao import extrair_maparadar
 
@@ -43,6 +44,10 @@ def _ler_estado(arquivo):
     return estado
 
 
+def habilitado():
+    return caminhos.inteiro("maparadar", "habilitado") == 1
+
+
 def status():
     """Resume os resultados do disco sem abrir os arquivos de marcadores."""
     try:
@@ -67,7 +72,7 @@ def status():
             "ultimo_sucesso": salvo.get("ultimo_sucesso"),
             "historico": salvo.get("historico", []),
         })
-    return [{"nome": "MapaRadar", "intervalo_segundos": INTERVALO, "erro": erro, "ufs": ufs}]
+    return [{"nome": "MapaRadar", "intervalo_segundos": INTERVALO, "erro": erro, "habilitado": habilitado(), "ufs": ufs}]
 
 
 def _concluir(estado, uf, tentativa):
@@ -85,6 +90,29 @@ def _persistir_conclusao(arquivo, estado, uf, tentativa):
                           fonte="auxiliar:maparadar:" + uf)
 
 
+def _ingerir(uf, pontos, bruto):
+    from coletor.fontes.maparadar import ColetorMapaRadar
+
+    radares = [p for p in pontos if p["tipo_codigo"] in extrair_maparadar.TIPOS_RADAR]
+    with closing(db.connect()) as conn:
+        governanca.garantir_esquema(conn)
+        resultado = ColetorMapaRadar(uf, conn=conn).ingerir_registros(radares, bruto, publicar=True)
+        # Reconsulta também artefatos já ingeridos caso a tentativa anterior tenha
+        # sido interrompida entre o commit da coleta e o envio das sugestões.
+        ids = db.query_all(conn, """
+            SELECT DISTINCT vp.ponto_id FROM REGISTRO_FONTE r
+            JOIN VINCULO_REGISTRO_PONTO vp ON vp.registro_id=r.id AND vp.decisao_id IS NULL
+            JOIN PONTO_FISCALIZACAO p ON p.id=vp.ponto_id
+            WHERE r.artefato_id=? AND p.procedencia='colaborativo'
+              AND p.removido_em IS NULL AND p.verificacao_status<>'desabilitado'
+        """, (resultado["artefato_id"],))
+        for (ponto_id,) in ids:
+            cruzamentos.cruzar(conn, ponto_id, {"rotulo": "MapaRadar"}, auditar=False)
+        conn.commit()
+        return {"estado": resultado["status"], **{campo: resultado[campo] for campo in
+                ("criados", "atualizados", "rejeitados", "ignorados")}}
+
+
 def _coletar(arquivo_estado, estado, inicio):
     uf = SIGLAS[estado["indice"]]
     tentativa = {"estado": "em_andamento", "iniciada_em": _iso(inicio), "url_dados": None}
@@ -96,9 +124,10 @@ def _coletar(arquivo_estado, estado, inicio):
     def registrar_url(url):
         tentativa["url_dados"] = url
 
+    bruto = []
     try:
         with politica_http.fonte("maparadar"):
-            resultado = extrair_maparadar.extrair(uf, ao_descobrir=registrar_url)
+            resultado = extrair_maparadar.extrair(uf, ao_descobrir=registrar_url, ao_baixar=bruto.append)
         tentativa.update(
             estado=resultado["estado"] if resultado["total_marcadores"] else "sem_dados",
             url_dados=resultado["url_dados"],
@@ -110,11 +139,14 @@ def _coletar(arquivo_estado, estado, inicio):
             atualizacoes._atomico(_arquivo(uf + ".json"), {
                 **resultado, "coletado_em": atualizacoes.agora(),
             })
+            tentativa["ingestao"] = _ingerir(uf, resultado["pontos"], bruto[0])
+            if tentativa["ingestao"]["estado"] == "erro":
+                tentativa.update(estado="erro", erro="A ingestão auxiliar rejeitou o lote.")
         elif tentativa["estado"] == "parcial":
             tentativa["erro"] = "O arquivo contém marcadores inválidos."
         else:
             tentativa["erro"] = "O arquivo não trouxe marcadores."
-    except (http.ErroFonte, ValueError, OSError) as exc:
+    except Exception as exc:
         publico = "Falha ao gravar o resultado local." if isinstance(exc, OSError) else str(exc)
         tentativa.update(estado="erro", erro=atualizacoes.limpar(publico))
         if isinstance(exc, OSError):
@@ -125,6 +157,8 @@ def _coletar(arquivo_estado, estado, inicio):
 
 
 def executar(agora=None):
+    if not habilitado():
+        return {"estado": "desativado"}
     inicio = int(time.time()) if agora is None else agora
     arquivo = _arquivo("estado.json")
     arquivo.parent.mkdir(parents=True, mode=0o770, exist_ok=True)

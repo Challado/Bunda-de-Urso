@@ -21,17 +21,31 @@ class TestFontesAuxiliares(unittest.TestCase):
         dados = patch.object(caminhos, "data_dir", return_value=pasta.name)
         dados.start()
         self.addCleanup(dados.stop)
+        habilitado = patch.object(aux, "habilitado", return_value=True)
+        self.habilitado = habilitado.start()
+        self.addCleanup(habilitado.stop)
+        ingestao = patch.object(aux, "_ingerir", return_value={"estado": "ok"})
+        ingestao.start()
+        self.addCleanup(ingestao.stop)
         self.inicio = 1_800_000_000
 
-    def coletar(self, uf, *, ao_descobrir):
+    def coletar(self, uf, *, ao_descobrir, ao_baixar):
         url = f"https://maparadar.com/{uf.lower()}/alerts/atual.json"
         ao_descobrir(url)
+        ao_baixar(b'{"points": []}')
         return {"estado": "ok", "url_dados": url, "total_marcadores": 1,
                 "total_por_tipo": {"radar_fixo": 1}, "rejeitados": [],
                 "pontos": [{"id_maparadar": 1, "latitude": -10.01, "longitude": -67.79}]}
 
     def estados(self):
         return {estado["uf"]: estado for estado in aux.status()[0]["ufs"]}
+
+    def test_desativado_nao_coleta_nem_ingere(self):
+        self.habilitado.return_value = False
+        with patch.object(aux.extrair_maparadar, "extrair") as extrair:
+            self.assertEqual(aux.executar(self.inicio)["estado"], "desativado")
+            extrair.assert_not_called()
+        self.assertFalse((self.raiz / aux.PASTA).exists())
 
     def test_roda_uma_uf_por_vez_e_retorna_ao_inicio_em_23h51(self):
         self.assertEqual(len(self.estados()), 27)
@@ -62,7 +76,7 @@ class TestFontesAuxiliares(unittest.TestCase):
         estado["indice"] = 0
         caminho_estado.write_text(json.dumps(estado))
 
-        def falhar(uf, *, ao_descobrir):
+        def falhar(uf, *, ao_descobrir, ao_baixar):
             ao_descobrir("https://maparadar.com/ac/alerts/erro.json")
             raise http.ErroFonte("HTTP 503 em https://maparadar.com/ac/alerts/erro.json")
 

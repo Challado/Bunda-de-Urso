@@ -71,9 +71,9 @@ Data da pesquisa: 2026-10-10. Fontes exclusivamente governamentais. Este documen
 
 ## Instrumento adicional de auditoria
 
-`python3 scripts/auditar_fontes_estaduais.py --online --uf GO --saida /tmp/auditoria_go.json`
+`python3 tools/auditar_fontes_estaduais.py --online --uf GO --saida /tmp/auditoria_go.json`
 
-`python3 scripts/auditar_fontes_estaduais.py --online --saida /tmp/auditoria_27ufs.json`
+`python3 tools/auditar_fontes_estaduais.py --online --saida /tmp/auditoria_27ufs.json`
 
 O script testa acessibilidade das páginas oficiais, verifica redirecionamentos HTTPS para domínios governamentais, reconhece assinaturas de conteúdo e descobre links candidatos. **Não valida coordenadas nem habilita fontes.** Execute em ambiente com DNS e internet.
 

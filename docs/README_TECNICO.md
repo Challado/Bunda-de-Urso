@@ -48,10 +48,10 @@ core/                    pesquisa/comum aos dois lados
   serializers/           json, ndjson, xml, txt (32 colunas) + edifact/dif
 coletor/                 sincronizador (processo independente da web)
   base.py                cache imutável (sha256), staging, snapshot atômico
-  fontes/antt.py         cadastro rodoviário da ANTT
-  fontes/recife.py       conector Recife (F12) — CSV
+  fontes/                adaptadores federais (ANTT, DNIT, PRF, Inmetro), estaduais,
+                         municipais (Recife, Curitiba, Teresina, entre outros) e colaborativos
   fontes/normalizacao.py normalização compartilhada → modelo canônico
-  sync.py                CLI: python3 -m coletor.sync
+  sync.py                sincronização de fontes pela CLI de api.pse
 web/                     entry point CGI (.pse) + roteamento/response
 sql/                     esquemas e migrações (SQLite e PostgreSQL)
 tools/build_schema.py    gerador das duas DDLs a partir de 1 definição

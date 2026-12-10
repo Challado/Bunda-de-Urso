@@ -48,6 +48,12 @@ class TestASTTAraguainaCarregar(unittest.TestCase):
         self.assertEqual(r["faixas"], ["1", "2"])
         self.assertEqual(r["regul"], "50")
 
+    def test_quadra_do_endereco_nao_vira_velocidade(self):
+        coletor = ColetorASTTAraguaina()
+        _, _, _, registros = coletor.carregar(PDF)
+        item = next(raw for raw in registros if raw["processo"] == "ARAGU8030")
+        self.assertEqual(coletor.normalizar(0, item)["velocidade_geral"], 50)
+
     def test_seriais_reais_presentes(self):
         _, _, _, regs = ColetorASTTAraguaina().carregar(PDF)
         seriais = {r["serie"] for r in regs}

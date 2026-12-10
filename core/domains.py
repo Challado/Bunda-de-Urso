@@ -120,6 +120,7 @@ DOMINIOS = {
         ("outro", "Outro"),
     ],
     "TIPO_IDENTIFICADOR": [
+        ("numero_inmetro", "Número do instrumento no Inmetro"),
         ("id_orgao", "Identificador do orgao"),
         ("codigo_equipamento", "Codigo de equipamento"),
         ("serie", "Numero de serie"),
@@ -128,6 +129,7 @@ DOMINIOS = {
         ("outro", "Outro"),
     ],
     "QUALIDADE_POSICAO": [
+        ("nao_confirmada", "Posição não confirmada"),
         ("oficial", "Oficial"),
         ("oficial_imprecisa", "Oficial imprecisa"),
         ("inferida", "Inferida"),

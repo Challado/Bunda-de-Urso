@@ -214,6 +214,10 @@ class ColetorASTTAraguaina(ColetorBase):
         equipamentos = {}
         for m in PADRAO_LINHA.finditer(texto):
             d = m.groupdict()
+            # QD. 03 é parte do logradouro, com duas colunas numéricas no fim.
+            if re.search(r"\b(?:QD\.|QUADRA)\s*$", d["local"], re.I) and d["via"]:
+                d["local"] = f"{d['local'].rstrip()} {d['regul']}"
+                d["regul"], d["via"] = d["via"], None
             chave = (d["processo"], d["serie"])
             reg = equipamentos.get(chave)
             if reg is None:

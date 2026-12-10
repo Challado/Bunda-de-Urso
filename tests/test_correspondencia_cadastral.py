@@ -51,12 +51,23 @@ class TestCorrespondenciaCadastral(apoio.BaseDedup):
         self.assertEqual(d['velocidade_leves'],60)
         self.assertEqual(d['velocidade_pesados'],60)
 
+    def test_antt_preserva_a_linha_e_suprime_velocidade_suspeita(self):
+        for velocidade in (10, 39, 59, 61):
+            with self.subTest(velocidade=velocidade):
+                raw = dict(self.raw["antt"], velocidade_leve=str(velocidade))
+                normalizado = self.adaptadores["antt"].normalizar(0, raw)
+                self.assertIsNone(normalizado["velocidade_leves"])
+                self.assertEqual(normalizado["velocidade_pesados"], 60)
+                self.assertEqual(raw["velocidade_leve"], str(velocidade))
+
     def test_correspondencia_por_marco_nao_inventa_serie_nem_funde(self):
         self.par()
         antes=self.con.total_changes
         p=self.detalhe();c=p['correspondencia_metrologica']
         self.assertEqual(self.con.total_changes,antes)
         self.assertEqual(c['estado'],'compativel')
+        self.assertFalse(self.con.execute(
+            'SELECT 1 FROM LIMITE_VELOCIDADE WHERE registro_fonte_id=?', (self.rb,)).fetchone())
         e=c['candidatos'][0]
         self.assertEqual(e['numero_serie'],'FSC110-0811')
         self.assertFalse(e['identidade_fisica_confirmada'])
@@ -105,7 +116,7 @@ class TestCorrespondenciaCadastral(apoio.BaseDedup):
                 if chave=='Sentido':
                     self.con.execute("UPDATE FAIXA_FISCALIZACAO SET sentido_id=? WHERE ponto_id=?",(db.domain_id(self.con,'SENTIDO','crescente'),self.b['ponto_id']))
                 else:
-                    self.con.execute('UPDATE LIMITE_VELOCIDADE SET velocidade_kmh=80 WHERE ponto_id=? OR faixa_id IN (SELECT id FROM FAIXA_FISCALIZACAO WHERE ponto_id=?)',(self.b['ponto_id'],self.b['ponto_id']))
+                    self.con.execute('UPDATE VELOCIDADE_NOMINAL_INSTRUMENTO SET velocidade_kmh=80 WHERE registro_id=?',(self.rb,))
                 self.assertEqual(self.detalhe()['correspondencia_metrologica']['candidatos'],[])
 
     def test_nao_relaciona_marco_diferente_ou_sem_sentido(self):

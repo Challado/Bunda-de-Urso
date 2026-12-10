@@ -10,10 +10,11 @@ from unittest.mock import patch
 from coletor.fontes.antt import ColetorANTT
 from coletor.fontes.base_lwb import ColetorBaseLWB
 from coletor import tick
-from core import config, consultas, db, governanca
+from core import config, consultas, db, fontes_auxiliares, governanca
 from tests.common import ANTT_FIXTURE
 from web import nucleo
 from core.manutencao.auditar_deduplicacao import auditar
+from core.manutencao import corrigir_coordenadas_brasil
 
 
 class TestOperacao(unittest.TestCase):
@@ -99,13 +100,77 @@ class TestOperacao(unittest.TestCase):
     ##-- BUNDITA DE URSO #{10} -- Resultado presente nao significa cobertura completa nem cache comprovadamente fresco. ##
     def test_api_nao_promete_completude_ou_atualidade(self):
         self.coletar()
-        status, _, corpo = self.request("/api/v1/radares", query="lat=-24.9555&lon=-53.4552&raio=5000")
+        status, headers, corpo = self.request("/api/v1/radares", query="lat=-24.9555&lon=-53.4552&raio=5000")
         self.assertEqual(status, 200)
         doc = json.loads(corpo)
         self.assertEqual(doc["resultado"]["status"], "parcial")
-        self.assertEqual(doc["base"]["status_cache"], "desconhecido")
+        self.assertEqual(doc["base"]["status_cache"], "disponivel")
+        self.assertIsInstance(doc["base"]["idade_snapshot_segundos"], int)
+        self.assertIsNotNone(doc["base"]["ultima_sincronizacao_valida"])
+        self.assertEqual(dict(headers)["X-Radar-Cache-Age-Seconds"],
+                         str(doc["base"]["idade_snapshot_segundos"]))
+        self.con.execute("UPDATE EXECUCAO_COLETA SET status='erro'")
+        self.con.commit()
+        status, _, corpo = self.request("/api/v1/radares", query="lat=-24.9555&lon=-53.4552&raio=5000")
+        base = json.loads(corpo)["base"]
+        self.assertEqual(status, 200)
+        self.assertEqual(base["status_cache"], "parcial")
+        self.assertTrue(json.loads(corpo)["cobertura"]["fontes_indisponiveis"])
+        self.assertTrue(json.loads(corpo)["cobertura"]["limitacoes"])
+
+    def test_reparo_desvincula_coordenada_degenerada_sem_apagar_evidencia(self):
+        self.coletar()
+        posicao = db.scalar(self.con, "SELECT posicao_id FROM PONTO_FISCALIZACAO WHERE posicao_id IS NOT NULL LIMIT 1")
+        self.con.execute("UPDATE POSICAO_GEOGRAFICA SET latitude=-16.615076,longitude=-16.615076 WHERE id=?",
+                         (posicao,))
+        self.con.commit()
+        self.assertGreater(corrigir_coordenadas_brasil.reparar(self.con), 0)
+        self.assertEqual(db.scalar(self.con, "SELECT COUNT(*) FROM PONTO_FISCALIZACAO WHERE posicao_id=?", (posicao,)), 0)
+        self.assertEqual(db.scalar(self.con, "SELECT longitude FROM POSICAO_GEOGRAFICA WHERE id=?", (posicao,)), -16.615076)
+        self.assertEqual(corrigir_coordenadas_brasil.reparar(self.con), 0)
+
+    def test_backup_sqlite_do_espelho_remove_dados_pessoais_so_na_copia(self):
+        uid = governanca.criar_usuario(self.con, "auditor", "senha de teste longa",
+                                       email="auditor@example.test")
+        governanca.criar_sessao(self.con, uid, ip="192.0.2.15", user_agent="cliente privativo")
+        governanca.submeter(self.con, {"latitude": -23.55, "longitude": -46.63},
+                            {"ip": "192.0.2.15", "user_agent": "cliente privativo",
+                             "contato": "operador@example.test"})
+        destino = db.backup_operacional(Path(self.tmp.name), "espelho", origem=config.DB_PATH, espelho=True)
+        copia = db.connect_sqlite(destino)
+        self.addCleanup(copia.close)
+        self.assertEqual(db.scalar(copia, "SELECT COUNT(*) FROM SESSAO"), 0)
+        self.assertEqual(tuple(copia.execute("SELECT login,email,senha_hash,ativo FROM USUARIO").fetchone()),
+                         (f"usuario-{uid}", None, "anonimizado", 0))
+        self.assertEqual(tuple(copia.execute("SELECT ip,user_agent,contato FROM SUBMISSAO_PUBLICA").fetchone()),
+                         (None, None, None))
+        self.assertNotIn(b"operador@example.test", destino.read_bytes())
+        self.assertEqual(db.scalar(self.con, "SELECT contato FROM SUBMISSAO_PUBLICA"), "operador@example.test")
+
 
     ##-- BUNDITA DE URSO #{12} -- IP fornecido pelo cliente nao pode alterar sua quota sem proxy confiavel. ##
+    def test_maparadar_publica_sem_sobrescrever_oficial(self):
+        self.coletar()
+        oficial = self.con.execute("SELECT id FROM PONTO_FISCALIZACAO WHERE procedencia='oficial' ORDER BY id").fetchone()[0]
+        ponto = {"id_maparadar": 42, "tipo_codigo": 1, "latitude": -24.9555,
+                 "longitude": -53.4552, "via_publicada": "BR-277", "velocidade_publicada_kmh": 20}
+        bruto = json.dumps([ponto]).encode()
+        primeiro = fontes_auxiliares._ingerir("PR", [ponto, dict(ponto, id_maparadar=43, tipo_codigo=3)], bruto)
+        self.assertEqual(primeiro["criados"], 1)
+        colaborativo = self.con.execute("SELECT id,verificacao_status FROM PONTO_FISCALIZACAO WHERE procedencia='colaborativo'").fetchone()
+        self.assertEqual(colaborativo[1], "nao_verificado")
+        self.assertNotEqual(colaborativo[0], oficial)
+        self.assertTrue(db.scalar(self.con, "SELECT COUNT(*) FROM CORRESPONDENCIA_PONTO"))
+        self.assertEqual(db.scalar(self.con, "SELECT COUNT(*) FROM ARTEFATO_COLETA WHERE hash_sha256=?",
+                                  (hashlib.sha256(bruto).hexdigest(),)), 1)
+        self.assertEqual(db.scalar(self.con, "SELECT COUNT(*) FROM LIMITE_VELOCIDADE WHERE ponto_id=?",
+                                  (colaborativo[0],)), 0)
+        novo = dict(ponto, latitude=-24.9557)
+        segundo = fontes_auxiliares._ingerir("PR", [novo], json.dumps([novo]).encode())
+        self.assertEqual(segundo["atualizados"], 1)
+        self.assertEqual(db.scalar(self.con, "SELECT id FROM PONTO_FISCALIZACAO WHERE procedencia='colaborativo'"),
+                         colaborativo[0])
+
     def test_xff_nao_contorna_rate_limit(self):
         with patch.object(config, "TRUSTED_PROXIES", ()), patch.object(config, "SUBMISSAO_LIMITE", 2):
             for i in range(2):

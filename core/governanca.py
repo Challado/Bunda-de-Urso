@@ -212,8 +212,9 @@ def atualizar_esquema_postgres(conn):
 
 def garantir_esquema(conn):
     """Garante o esquema canonico (T01..T77) + a camada de governanca."""
-    dbmod.init_db(conn)
-    aplicar_migracoes(conn)
+    if not dbmod.confirmacao_pendente(conn):
+        dbmod.init_db(conn)
+        aplicar_migracoes(conn)
     return conn
 
 
@@ -634,7 +635,7 @@ def registrar_alteracao(conn, ponto_id, ctx, tipo, motivo=None, campos=None,
         "motivo": motivo,
         "campos_json": _json(campos) if campos is not None else None,
         "ip": ip})
-    conn.commit()
+    dbmod.confirmar(conn)
 
 
 def historico(conn, ponto_id, publico=False, *, preparar=True):
@@ -1317,7 +1318,7 @@ def remover_radar(conn, ponto_id, ctx, motivo, ip=None):
     conn.execute(
         "UPDATE PONTO_FISCALIZACAO SET removido_em=?, removido_por=?, "
         "motivo_remocao=? WHERE id=?", (_agora(), rotulo, motivo, ponto_id))
-    conn.commit()
+    dbmod.confirmar(conn)
     registrar_alteracao(conn, ponto_id, ctx, "removido", motivo=motivo,
                         ip=ip)
 

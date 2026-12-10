@@ -74,8 +74,11 @@ ficam preservados e campos com propostas divergentes não são completados.
 
 O detalhe acrescenta `correspondencia_metrologica`, separado das verificações
 atribuídas ao equipamento. Quando a fonte não publica uma série confiável, procura
-uma publicação oficial do Inmetro pelo mesmo município, rodovia, km, sentido e
-velocidade. Não usa distância como prova. Modelo/tipo conflitantes, remoção,
+uma publicação do Inmetro pelo mesmo município, rodovia, km e sentido. A
+velocidade nominal do instrumento serve de indício quando coincide com o limite
+publicado pela outra fonte. As velocidades nominais ficam em
+`VELOCIDADE_NOMINAL_INSTRUMENTO`, ligadas ao registro original, e não entram
+no limite da via. Não usa distância como prova. Modelo/tipo conflitantes, remoção,
 desabilitação e decisões de separação impedem a correspondência. Mais de um
 instrumento compatível produz `estado=ambigua`, sem escolher um deles.
 

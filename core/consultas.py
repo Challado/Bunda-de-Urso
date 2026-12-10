@@ -836,8 +836,12 @@ def _dados_por_fonte(conn, pid, visao, registros_metrologicos=(), registros_cada
         except (ValueError, TypeError):
             dados = None
         if row["natureza"] != "oficial":
+            campos = _CAMPOS_PUBLICOS_CADASTRO
+            if row["nome"] == "MapaRadar":
+                campos = campos | {"id_maparadar", "tipo_codigo", "velocidade_kmh", "azimute_graus",
+                                   "via_publicada", "km_publicado", "atualizado_em"}
             dados = {k: v for k, v in dados.items()
-                     if k in _CAMPOS_PUBLICOS_CADASTRO
+                     if k in campos
                      and not isinstance(v, (dict, list))} if isinstance(dados, dict) else {}
         grupo["registros"].append({
             "registro_id": row["registro_id"],
@@ -949,22 +953,47 @@ def listar_fontes(conn):
 
 
 def metadados_base(conn):
-    """Snapshot e fontes do envelope público, sem contar todo o cadastro."""
-    meta = {"snapshot_id": None, "publicado_em": None, "fontes": []}
+    """Metadados da publicação local e das últimas tentativas de cada recurso."""
+    fotografia = dbmod.query_one(conn, """
+        SELECT id, identificador_versao, publicado_em
+        FROM SNAPSHOT_PUBLICADO WHERE status='publicado' ORDER BY publicado_em DESC, id DESC LIMIT 1
+    """)
+    meta = {"snapshot_id": fotografia[1] if fotografia else None,
+            "publicado_em": fotografia[2] if fotografia else None, "fontes": [],
+            "fontes_indisponiveis": [], "limitacoes": [],
+            "ultima_sincronizacao_valida": None, "publicacao_origem": None}
     for r in conn.execute("""
-        SELECT s.identificador_versao, s.publicado_em, f.nome
-        FROM (SELECT 1) base
-        LEFT JOIN (
-            SELECT identificador_versao, publicado_em FROM SNAPSHOT_PUBLICADO
-            ORDER BY publicado_em DESC LIMIT 1
-        ) s ON 1=1
-        LEFT JOIN FONTE f ON 1=1
-        ORDER BY f.nome
+        SELECT f.nome,
+               MAX((SELECT sucesso.terminada_em FROM EXECUCAO_COLETA sucesso
+                    WHERE sucesso.recurso_id=rf.id AND sucesso.status IN ('ok','sem_mudanca','documentado')
+                      AND sucesso.terminada_em IS NOT NULL ORDER BY sucesso.id DESC LIMIT 1)) AS sucesso,
+               MAX(CASE WHEN e.status IN ('erro','sem_dados','parcial') THEN 1 ELSE 0 END) AS falha,
+               MAX(CASE WHEN rf.id IS NOT NULL AND u.execucao_id IS NULL THEN 1 ELSE 0 END) AS pendente
+        FROM FONTE f
+        LEFT JOIN RECURSO_FONTE rf ON rf.fonte_id=f.id AND rf.ativo=1
+        LEFT JOIN ULTIMA_EXECUCAO_RECURSO u ON u.recurso_id=rf.id
+        LEFT JOIN EXECUCAO_COLETA e ON e.id=u.execucao_id
+        WHERE f.situacao='ativa' AND NOT EXISTS (
+            SELECT 1 FROM RECURSO_FONTE desativado WHERE desativado.fonte_id=f.id AND desativado.ativo=0
+            AND rf.id IS NULL
+        )
+        GROUP BY f.id,f.nome ORDER BY f.nome
     """):
-        meta["snapshot_id"] = r["identificador_versao"]
-        meta["publicado_em"] = r["publicado_em"]
-        if r["nome"] is not None:
-            meta["fontes"].append({"nome": r["nome"]})
+        meta["fontes"].append({"nome": r["nome"]})
+        if r["falha"]:
+            meta["fontes_indisponiveis"].append(r["nome"])
+        if r["pendente"]:
+            meta["limitacoes"].append(f"{r['nome']} tem recurso sem coleta registrada.")
+        anterior = meta["ultima_sincronizacao_valida"]
+        if r["sucesso"] and (anterior is None or r["sucesso"] > anterior):
+            meta["ultima_sincronizacao_valida"] = r["sucesso"]
+    if fotografia:
+        meta["publicacao_origem"] = dbmod.scalar(conn, """
+            SELECT MAX(a.data_publicacao_origem) FROM SNAPSHOT_RECURSO s
+            JOIN ARTEFATO_COLETA a ON a.id=s.artefato_id WHERE s.snapshot_id=?
+        """, (fotografia[0],))
+    if meta["fontes_indisponiveis"]:
+        meta["limitacoes"].append("O arquivo local pode conter dados anteriores à última tentativa de coleta.")
     return meta
 
 

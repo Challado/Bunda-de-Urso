@@ -9,7 +9,6 @@ import math
 from .config import EARTH_RADIUS_M
 
 # Metros por grau de latitude (aprox. constante).
-_M_PER_DEG_LAT = 111320.0
 
 
 def haversine_m(lat1, lon1, lat2, lon2):
@@ -37,7 +36,8 @@ def bounding_box(lat, lon, raio_m):
     if raio_m <= 0:
         raise ValueError("raio deve ser positivo")
 
-    dlat = math.degrees(raio_m / EARTH_RADIUS_M)
+    angulo = raio_m / EARTH_RADIUS_M
+    dlat = math.degrees(angulo)
     lat_min = max(-90.0, lat - dlat)
     lat_max = min(90.0, lat + dlat)
 
@@ -52,9 +52,7 @@ def bounding_box(lat, lon, raio_m):
             "cruza_antimeridiano": False, "inclui_polos": True,
         }
 
-    # dlon derivado da mesma aproximacao esferica, com folga de seguranca.
-    dlon = math.degrees(raio_m / (EARTH_RADIUS_M * cos_lat))
-    dlon = min(dlon, 180.0)
+    dlon = math.degrees(math.asin(min(1.0, math.sin(angulo) / cos_lat)))
     lon_min = lon - dlon
     lon_max = lon + dlon
 

@@ -109,8 +109,15 @@ def _definicao_coluna(coluna, identidades):
     return definicao
 
 
-def _dados(conn, arquivo, tabela, colunas):
+def _dados(conn, arquivo, tabela, colunas, *, espelho=False):
     nomes = [c[1] for c in colunas if not c[5]]
+    projeccoes = {}
+    if espelho:
+        from .db import CAMPOS_PRIVADOS_ESPELHO, SEM_LINHAS_ESPELHO
+        nome_tabela = tabela.as_string().rsplit(".", 1)[-1].strip('"')
+        if nome_tabela in SEM_LINHAS_ESPELHO:
+            return
+        projeccoes = CAMPOS_PRIVADOS_ESPELHO.get(nome_tabela, {})
     if not nomes:
         # PostgreSQL permite tabelas sem colunas e tabelas só com colunas geradas.
         total = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(tabela)).fetchone()[0]
@@ -125,7 +132,9 @@ def _dados(conn, arquivo, tabela, colunas):
             chr(13), chr(92) || 'r'), chr(10), chr(92) || 'n') || chr(39)
         END
     """)
-    campos = sql.SQL(", ").join(literal.format(coluna=nome) for nome in nomes)
+    campos = sql.SQL(", ").join(
+        literal.format(coluna=sql.SQL("(" + projeccoes[nome.as_string().strip('"')] + ")")
+                       if nome.as_string().strip('"') in projeccoes else nome) for nome in nomes)
     consulta = sql.SQL("SELECT concat_ws(', ', {}) FROM {}").format(campos, tabela)
     colunas_sql = sql.SQL(", ").join(nomes).as_string()
     sobrescrever = " OVERRIDING SYSTEM VALUE" if any(c[4] for c in colunas) else ""
@@ -181,7 +190,7 @@ def _restricoes_e_indices(conn, escrever, tabelas):
                  f"ADD CONSTRAINT {sql.Identifier(nome).as_string()} {definicao}")
 
 
-def exportar(conn, esquema, temporario):
+def exportar(conn, esquema, temporario, *, espelho=False):
     """Escreve o arquivo a partir da transação de leitura aberta pelo chamador."""
     conn.execute("SET LOCAL search_path TO pg_catalog")
     conn.execute("SET LOCAL row_security TO off")
@@ -239,7 +248,7 @@ def exportar(conn, esquema, temporario):
                 escrever(f"ALTER SEQUENCE {nome} OWNED BY {tabela}.{coluna}")
 
         for oid, (tabela, _) in tabelas.items():
-            _dados(conn, arquivo, tabela, colunas[oid])
+            _dados(conn, arquivo, tabela, colunas[oid], espelho=espelho)
         _restricoes_e_indices(conn, escrever, tabelas)
         for definicao in _vistas(conn, vistas):
             escrever(definicao)

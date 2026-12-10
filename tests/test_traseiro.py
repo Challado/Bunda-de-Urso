@@ -156,6 +156,21 @@ class TestTraseiro(unittest.TestCase):
         self.a.publicar(dict(RADAR,velocidade_geral=60));self.liberar(self.b,self.a);self.trocar(self.b,self.a)
         self.assertEqual(self.b.cadastro()['estado'],'pendente')
         with self.b.ambiente(),self.assertRaises(gov.GovernancaError):tr.decidir(self.b.conn,c['id'],'aprovar',ADMIN,'Conferido novamente',c['evento_id'])
+    def test_falha_na_publicacao_reverte_aprovacao_inteira(self):
+        self.a.publicar()
+        self.trocar(self.b, self.a)
+        cadastro = self.b.cadastro()
+        argumentos = (self.b.conn, cadastro['id'], 'aprovar', ADMIN,
+                      'Posição conferida', cadastro['evento_id'])
+        with self.b.ambiente():
+            with patch('coletor.fontes.traseiro.ColetorTraseiro.publicar_snapshot', side_effect=RuntimeError('falha')):
+                with self.assertRaisesRegex(RuntimeError, 'falha'):
+                    tr.decidir(*argumentos)
+            self.assertEqual(db.scalar(self.b.conn, 'SELECT COUNT(*) FROM PONTO_FISCALIZACAO'), 0)
+            self.assertEqual(db.scalar(self.b.conn, 'SELECT COUNT(*) FROM TRASEIRO_DECISAO'), 0)
+            self.assertEqual(self.b.cadastro()['estado'], 'pendente')
+            self.assertEqual(tr.decidir(*argumentos)['estado'], 'aprovado')
+
     def test_removido_local_nao_e_ressuscitado_pela_rede(self):
         self.a.publicar();self.trocar(self.b,self.a);c=self.b.cadastro()
         with self.b.ambiente():

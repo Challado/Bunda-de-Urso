@@ -26,7 +26,7 @@ Conectores no nosso projeto (caminhos reais):
 | F13 Belo Horizonte | `ColetorPBH` | `coletor/fontes/pbh.py` |
 | F14 demais 26 UF / DF / municípios | — **não implementado** | — |
 | F15 OSM/Overpass (complementar) | `ColetorOSM` | `coletor/fontes/osm.py` |
-| F16 Maparadar (comunitária) | — **não implementado** | — |
+| F16 MapaRadar (comunitária) | `coletor/fontes/maparadar.py` | Integração opcional, com procedência colaborativa e sugestões em Cruzamentos. |
 
 Infraestrutura compartilhada do cruzamento:
 `coletor/base.py` (cache sha256, staging, snapshot atômico),
@@ -243,7 +243,7 @@ atualidade devem ser reconferidas a cada execução.
   `SENTIDO`(FISCALIZADO), `NUM_SERIE_ATUAL`.
 
 Nesta versão **não** há conectores para **Curitiba (F11)**, **demais 26 UF /
-DF / municípios (F14)** nem para a base comunitária **Maparadar (F16)**. A
+DF / municípios (F14)**. A
 cobertura nacional é **PARCIAL**. **A ausência de resultado NÃO prova
 ausência de fiscalização.**
 

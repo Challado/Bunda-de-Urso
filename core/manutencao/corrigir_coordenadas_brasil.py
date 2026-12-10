@@ -68,8 +68,8 @@ def coletar(cur, localizar=None):
         "SELECT p.id, p.latitude, p.longitude, q.codigo "
         "FROM POSICAO_GEOGRAFICA p "
         "JOIN QUALIDADE_POSICAO q ON q.id=p.qualidade_posicao_id "
-        "WHERE p.longitude > 0 OR (p.latitude = p.longitude "
-        "AND p.latitude <> 0)")
+        "WHERE (p.longitude > 0 OR (p.latitude = p.longitude AND p.latitude <> 0)) "
+        "AND (q.codigo<>'conflitante' OR EXISTS(SELECT 1 FROM PONTO_FISCALIZACAO f WHERE f.posicao_id=p.id))")
     plano = []
     for pid, lat, lon, qual in cur.fetchall():
         uf = _uf_do_ponto(cur, pid)
@@ -109,6 +109,7 @@ def aplicar(con, plano):
                             substituir_prefixo=prefixo)
             mudancas += 1
         else:
+            cur.execute("UPDATE PONTO_FISCALIZACAO SET posicao_id=NULL WHERE posicao_id=?", (pid,))
             cur.execute("UPDATE POSICAO_GEOGRAFICA SET qualidade_posicao_id="
                         "(SELECT id FROM QUALIDADE_POSICAO WHERE "
                         "codigo='conflitante') WHERE id=?", (pid,))
@@ -118,6 +119,10 @@ def aplicar(con, plano):
             mudancas += 1
     con.commit()
     return mudancas
+
+
+def reparar(conn):
+    return aplicar(conn, coletar(conn.cursor()))
 
 
 @operacao_local

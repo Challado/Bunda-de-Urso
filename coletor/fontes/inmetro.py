@@ -397,9 +397,7 @@ class ColetorINMETRO(ColetorBase):
             sentido_original = " / ".join(sorted(set(brutos)))
 
         vels = _velocidades(faixas)
-        # so adota velocidade unica quando TODAS as faixas concordam;
-        # divergencia nao vira velocidade inventada.
-        velocidade = vels[0] if len(vels) == 1 else None
+        # O valor nominal caracteriza o instrumento na publicação metrológica.
 
         # o historico metrologico NAO vira situacao operacional (spec 11.6).
         cert = self._ultimo_certificado(raw.get("Historico"))
@@ -425,7 +423,8 @@ class ColetorINMETRO(ColetorBase):
             "tipo_radar": nz.normalizar_tipo_radar(raw.get("TipoMedidor")),
             "fabricante": None,
             "modelo": None,
-            "velocidade_leves": velocidade,
+            "velocidade_leves": None,
+            "velocidades_nominais": vels,
             "velocidade_pesados": None,
             "sentido": sentido,
             "sentido_original": sentido_original,

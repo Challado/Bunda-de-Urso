@@ -14,3 +14,8 @@ A pasta `referencia/` contém **material de terceiros**, guardado apenas para es
 comparação, e mantém a licença de origem; não é de autoria deste projeto.
 
 Atribuição sugerida: *"Bunda de Urso — cadastro nacional de radares (fonte: …)"*.
+
+As posições estimadas de Teresina derivadas da malha viária do OpenStreetMap
+incluem dados © colaboradores do OpenStreetMap, sob a Open Database License 1.0
+(ODbL). A atribuição, os termos e a licença estão disponíveis nas páginas
+[OpenStreetMap](https://www.openstreetmap.org/copyright) e [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).

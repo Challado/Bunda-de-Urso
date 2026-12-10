@@ -1,5 +1,14 @@
 # Histórico de alterações
 
+## Correções da auditoria de 10/12/2026
+
+- Integre o MapaRadar como fonte colaborativa opcional, com arquivo bruto, identidade por fonte e sugestões de cruzamento. Preserve o rodízio de 53 minutos.
+- Separe as velocidades nominais do Inmetro dos limites de via e corrija os valores auditados de PBH, ANTT e Araguaína.
+- Corrija a busca por raio, torne atômica a aprovação no Traseiro e informe a idade e as limitações do cache da API.
+- Inicialize os domínios também no PostgreSQL e repare coordenadas inválidas durante a atualização.
+- Anonimize os backups do espelho nos dois motores.
+- Atualize a documentação, os catálogos estaduais e a atribuição do OpenStreetMap em Teresina.
+
 ## Identidade das recoletas e histórico do ponto
 
 - A chave de recoleta tem unicidade por fonte no banco. Mudanças de certificado no Inmetro e de velocidade ou concessionária na ANTT atualizam o ponto reconhecido.

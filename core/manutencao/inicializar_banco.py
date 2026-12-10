@@ -8,6 +8,7 @@ import tempfile
 from coletor.fontes.cadastros_publicos import ColetorDERES
 from core import config, db, governanca, identidade_coleta
 from core.contexto_api import operacao_local
+from core.manutencao.corrigir_coordenadas_brasil import reparar
 
 
 def _atualizar_exportacao(resultado, banco):
@@ -36,6 +37,7 @@ def main(argv=None):
             parser.error("Use o migrador PostgreSQL para copiar um SQLite.")
         with closing(db.connect_existing(args.db)) as conn:
             governanca.atualizar_esquema_postgres(conn)
+            print("Coordenadas revisadas:", reparar(conn))
             _recuperar_recoletas(conn, args.db)
             municipios = ColetorDERES(conn=conn).completar_municipios()
             if municipios:
@@ -58,6 +60,7 @@ def main(argv=None):
             temporario.unlink(missing_ok=True)
     with closing(db.connect(destino)) as conn:
         governanca.garantir_esquema(conn)
+        print("Coordenadas revisadas:", reparar(conn))
         _recuperar_recoletas(conn, args.db)
         municipios = ColetorDERES(conn=conn).completar_municipios()
         if municipios:

@@ -298,7 +298,7 @@ def _coleta_auxiliar():
     except (OSError, ValueError) as exc:
         resultado = {"estado": "erro", "erro": atualizacoes.limpar(str(exc))}
         atualizacoes.registrar("fontes_auxiliares", resultado)
-    if resultado["estado"] in ("aguardando", "ocupado"):
+    if resultado["estado"] in ("aguardando", "ocupado", "desativado"):
         return {}
     return {"fontes_auxiliares": resultado}
 
@@ -345,8 +345,7 @@ def _main_servico(argv=None, *, incluir_auxiliares=False):
                 res = executar(db_path=args.db, forcar=args.forcar,
                                arquivos=arquivos, dry_run=args.dry_run)
                 falhas = [r for r in res if r["acao"] == "erro" or r.get("pos_coleta_erro")]
-                falha_auxiliar = auxiliares.get("fontes_auxiliares", {}).get("estado") in ("erro", "parcial", "sem_dados")
-                registro.terminar(1 if falhas or falha_auxiliar else 0, resultados=res, falhas=len(falhas),
+                registro.terminar(1 if falhas else 0, resultados=res, falhas=len(falhas),
                                   total_fontes=len(res), **auxiliares)
             print(json.dumps({"quando": agora_utc().isoformat(),
                               "resultados": res, **auxiliares}, ensure_ascii=False),

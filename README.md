@@ -109,9 +109,11 @@ A fonte primária de existência, identidade, velocidade e situação de cada eq
 
 Também são usados, para localizar geograficamente cadastros oficiais, dados cartográficos públicos como o Sistema Nacional de Viação (SNV/DNIT), sistemas rodoviários estaduais (SRE), serviços geográficos oficiais (ArcGIS REST, WFS, GeoJSON, KML e Shapefile) e o Cadastro Nacional de Endereços para Fins Estatísticos (CNEFE/IBGE).
 
-OpenStreetMap não é fonte oficial para afirmar que um equipamento existe, está ativo ou fiscaliza certa velocidade. No módulo v1.4, o OSM pode ser consultado **somente como candidato auxiliar de localização**, quando já houver uma referência documental governamental, com revisão e identificação da proveniência. Waze e bases comerciais não alimentam automaticamente o cadastro oficial. Não são utilizados serviços pagos como dependência da coleta.
+OpenStreetMap não é fonte oficial para afirmar que um equipamento existe, está ativo ou fiscaliza certa velocidade. Em Teresina, o coletor cruza a latitude, o endereço e o sentido do PDF oficial da STRANS com a malha do OSM. Quando a correspondência é única, preenche automaticamente uma posição ausente e a identifica como **estimada**, com a proveniência do OSM. Waze e bases comerciais não alimentam automaticamente o cadastro oficial. Não são utilizados serviços pagos como dependência da coleta.
 
 Os arquivos de origem são preservados com hash SHA-256, URL, data de coleta e, quando disponível, data de publicação. Registros conflitantes permanecem rastreáveis; o sistema não escolhe arbitrariamente um valor.
+
+A integração opcional do MapaRadar publica radares como contribuições comunitárias identificadas pela fonte. A coleta fica desativada por padrão. [Configuração](docs/CONFIGURACAO.md#coleta-e-conferência-com-o-maparadar)
 
 ## Arquitetura
 
@@ -142,7 +144,7 @@ PostgreSQL para a API, os coletores e os crons. [Normalização relacional](docs
 ## Como a coleta funciona
 
 - Descobrir fontes e recursos oficiais cadastrados, inclusive catálogos CKAN e publicações geográficas.
-- Baixar com limites de tamanho, timeout, tentativas progressivas, tratamento de 429/5xx, Retry-After, redirecionamentos e cache HTTP (ETag/Last-Modified/304).
+- Baixar com limites de tamanho, timeout, tentativas progressivas, tratamento de 429/5xx, Retry-After, e redirecionamentos.
 - Preservar o arquivo bruto e registrar seu hash, metadados e histórico de tentativas.
 - Ler CSV, JSON, XML, XLSX e formatos geográficos suportados; tratar formatos especiais por adaptadores específicos.
 - Mapear os campos originais para entidades normalizadas sem descartar os valores brutos.
