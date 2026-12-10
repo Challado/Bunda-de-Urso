@@ -1,5 +1,12 @@
 # Histórico de alterações
 
+## Identidade das recoletas e histórico do ponto
+
+- A chave de recoleta tem unicidade por fonte no banco. Mudanças de certificado no Inmetro e de velocidade ou concessionária na ANTT atualizam o ponto reconhecido.
+- O instalador consolida repetições históricas com provas exatas e mantém os IDs antigos como aliases consultáveis. Os equipamentos são consolidados quando a identificação e os atributos coincidem.
+- Cada mudança aceita registra data, fonte, valores anteriores e novos e a referência ao registro original. O detalhe do radar mostra o histórico reunido dos aliases.
+- Trechos elegíveis repetidos passam a compartilhar o cadastro e a preservar os vínculos com todas as publicações. A exportação diária é renovada na próxima rodada do cron após a recuperação.
+
 ## Posições estimadas em Teresina
 
 - A coleta cruza a latitude da STRANS com endereço e sentido na malha do OpenStreetMap. Correspondências únicas recebem uma posição estimada quando o cadastro ainda está sem coordenadas.

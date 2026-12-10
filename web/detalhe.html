@@ -537,6 +537,22 @@
     h += renderDivergencias(p);
     h += renderMetrologia(p);
     h += renderFontes(p);
+    if (p.historico_atualizacoes && p.historico_atualizacoes.length) {
+      h += "<details class='secao'><summary>Histórico de atualizações</summary><div class='corpo'>";
+      p.historico_atualizacoes.slice().reverse().forEach(function(evento){
+        h += "<article class='cartao'><p><strong>" + esc(evento.quem) + "</strong> · " + esc(evento.quando) + "</p>";
+        var campos=evento.campos || {}, antes=campos.antes || {}, depois=campos.depois || {};
+        var mudancas={};
+        Object.keys(depois).forEach(function(campo){
+          if(JSON.stringify(antes[campo]) !== JSON.stringify(depois[campo])) {
+            mudancas[campo]={anterior:antes[campo], atual:depois[campo]};
+          }
+        });
+        h += Object.keys(mudancas).length ? renderDict(mudancas,false) : renderValor(evento.motivo,false);
+        h += "</article>";
+      });
+      h += "</div></details>";
+    }
     h += "<details class='secao consolidado' open><summary>Localização e características do radar</summary><div class='corpo'>";
     h += secao("Localização", escolher(loc,["latitude","longitude","municipio","uf","endereco","via","km","tipo_pista","precisao_metros"]));
     h += secao("Identificação e funcionamento", escolher(p,["id","identificadores_oficiais","tipos_radar_presentes","situacao_operacional","situacao_original","data_inicio_operacao","data_inativacao","motivo_inativacao"]));

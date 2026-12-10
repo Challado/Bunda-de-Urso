@@ -522,6 +522,8 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
     else:
         ponto_existente_id = None
         identificador_id = _identificador_externo_id(conn, fonte_id, d)
+    if d.get('_ponto_recoleta_id') is not None:
+        ponto_existente_id = d['_ponto_recoleta_id']
     ponto_anterior = dbmod.query_one(conn, "SELECT municipio_id, via_id, km FROM PONTO_FISCALIZACAO WHERE id=?",
                                     (ponto_existente_id,)) if ponto_existente_id is not None and d.get("complementar_cadastro_oficial") else None
     campos_ponto = {
@@ -729,18 +731,30 @@ def inserir_trecho(conn, registro_id, d, fonte_id=None):
     uf = str(d.get("uf") or "").strip().upper()
     if uf and dbmod.scalar(conn, "SELECT 1 FROM UF WHERE sigla=?", (uf,)) is None:
         uf = None
-    trecho_id = dbmod.insert(conn, "TRECHO_ELEGIVEL", {
-        "via_id": via_id,
-        "uf_sigla": uf or None,
-        "km_inicio": d.get("km_inicio"),
-        "km_fim": d.get("km_fim"),
-        "sentido_id": sentido_id,
-        "criterio_inclusao": d.get("criterio_inclusao"),
-        "vigencia_inicio": d.get("vigencia_inicio"),
-        "vigencia_fim": d.get("vigencia_fim"),
-        "situacao": d.get("situacao"),
-        "registro_fonte_id": registro_id,
-    })
-    return {"trecho_id": trecho_id,
+    campos = {
+        'via_id': via_id, 'uf_sigla': uf or None,
+        'km_inicio': d.get('km_inicio'), 'km_fim': d.get('km_fim'),
+        'sentido_id': sentido_id, 'criterio_inclusao': d.get('criterio_inclusao'),
+        'vigencia_inicio': d.get('vigencia_inicio'), 'vigencia_fim': d.get('vigencia_fim'),
+        'situacao': d.get('situacao'),
+    }
+    condicoes, valores = [], []
+    for nome, valor in campos.items():
+        condicoes.append('t.' + nome + (' IS NULL' if valor is None else '=?'))
+        if valor is not None:
+            valores.append(valor)
+    existente = None
+    if fonte_id is not None and uf and d.get('km_inicio') is not None and d.get('km_fim') is not None:
+        existente = dbmod.scalar(conn, """SELECT MIN(t.id) FROM TRECHO_ELEGIVEL t
+            JOIN REGISTRO_FONTE r ON r.id=t.registro_fonte_id
+            JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+            JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+            WHERE rf.fonte_id=? AND """ + ' AND '.join(condicoes), [fonte_id, *valores])
+    trecho_id = existente
+    if trecho_id is None:
+        trecho_id = dbmod.insert(conn, 'TRECHO_ELEGIVEL', {**campos, 'registro_fonte_id': registro_id})
+    conn.execute('INSERT OR IGNORE INTO VINCULO_REGISTRO_TRECHO(registro_id,trecho_id) VALUES (?,?)',
+                 (registro_id, trecho_id))
+    return {"trecho_id": trecho_id, "trecho_criado": existente is None,
             "indicador": d.get("indicador"),
             "radar_instalado_confirmado": d.get("radar_instalado_confirmado")}

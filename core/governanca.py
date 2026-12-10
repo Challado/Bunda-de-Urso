@@ -637,13 +637,19 @@ def registrar_alteracao(conn, ponto_id, ctx, tipo, motivo=None, campos=None,
     conn.commit()
 
 
-def historico(conn, ponto_id, publico=False):
-    garantir_esquema(conn)
+def historico(conn, ponto_id, publico=False, *, preparar=True):
+    if preparar:
+        garantir_esquema(conn)
+    if not dbmod.tabela_existe(conn, 'RADAR_ALTERACAO'):
+        return []
     out = []
-    for r in conn.execute(
+    from .identidade import VisaoCanonica
+    membros = VisaoCanonica(conn).membros('ponto', ponto_id)
+    linhas = dbmod.consultar_ids(conn,
             "SELECT id, ponto_id, quem_usuario_id, quem_token_id, quem_rotulo, "
             "quando, tipo, motivo, campos_json, ip FROM RADAR_ALTERACAO "
-            "WHERE ponto_id=? ORDER BY id", (ponto_id,)):
+            "WHERE ponto_id IN ({ids})", membros)
+    for r in sorted(linhas, key=lambda r: (r['quando'], r['id'])):
         item = {"id": r["id"], "quando": r["quando"], "tipo": r["tipo"],
                 "quem": r["quem_rotulo"] or "(sistema)", "motivo": r["motivo"]}
         try:

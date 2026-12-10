@@ -123,7 +123,7 @@ def _executar(cmd, **kwargs):
     atualizacoes.evento("comando.inicio", comando=cmd)
     try:
         r = subprocess.run(cmd, check=True, capture_output=True, text=True,
-                           timeout=120, **kwargs)
+                           timeout=kwargs.pop('timeout', 120), **kwargs)
     except (OSError, subprocess.SubprocessError) as exc:
         ocultar = "configuracao" in cmd and "mostrar" in cmd
         atualizacoes.evento("comando.erro", comando=cmd, erro=str(exc),
@@ -351,7 +351,7 @@ def _aplicar(origem, dirs, usuario_web, laboratorio, cron, origem_http=None, obs
                 atualizacoes.evento("instalar.logrotate", arquivo_logrotate=str(logrotate), conteudo=conteudo)
                 api = dirs["web"] / "api.pse"
                 # Inicializacao/migracoes continuam passando pela mesma entrada.
-                _executar([sys.executable, str(api), "ferramenta", "inicializar_banco"],
+                _executar([sys.executable, str(api), "ferramenta", "inicializar_banco"], timeout=1800,
                           env=_ambiente(dirs["conf"]))
                 if not sem_reprocessamento:
                     reconciliacao = _executar([sys.executable, str(api), "ferramenta", "reconciliar_equipamentos", "--aplicar"],

@@ -897,6 +897,8 @@ def buscar_ponto_por_id(conn, pid_str, *, incluir_ocultos=False):
         registro["conflitos"] = _unicos(registro["conflitos"] + correspondencia["divergencias"])
         if correspondencia["divergencias"]:
             registro["confianca"] = "conflitante"
+        from .governanca import historico
+        registro['historico_atualizacoes'] = historico(conn, pid, publico=True, preparar=False)
         registro["dados_por_fonte"] = _dados_por_fonte(
             conn, pid, visao, [v["fonte_registro_id"] for v in origens], correspondencia["registros_relacionados"])
         registro["fontes"] = _unicos(registro["fontes"] + [v["fonte"] for v in origens if v["fonte"]])
@@ -1006,7 +1008,8 @@ LEFT JOIN SENTIDO s ON s.id = t.sentido_id
 
 
 def _filtros_trecho(filtros):
-    clauses, params = [], []
+    clauses, params = ["NOT EXISTS (SELECT 1 FROM VINCULO_REGISTRO_TRECHO vt "
+                       "WHERE vt.registro_id=t.registro_fonte_id AND vt.trecho_id<t.id)"], []
     if filtros.get("uf"):
         clauses.append(
             "(t.uf_sigla = ? OR t.id IN (SELECT tm.trecho_id FROM TRECHO_MUNICIPIO tm "
@@ -1113,7 +1116,10 @@ def montar_trecho(conn, r):
         "vigencia_fim": r["vigencia_fim"],
         "documento_url": _primeira_url(documentos),
         "documentos": documentos,
-        "fontes": _fontes_por_registro(conn, r["registro_fonte_id"]),
+        "fontes": [fonte for fontes in _fontes_dos_registros(conn, {
+            r["registro_fonte_id"], *(v[0] for v in conn.execute(
+                "SELECT registro_id FROM VINCULO_REGISTRO_TRECHO WHERE trecho_id=?", (tid,)))
+        }).values() for fonte in fontes],
         "indicador": "pode_haver_fiscalizacao",
         "radar_instalado_confirmado": None,
     }

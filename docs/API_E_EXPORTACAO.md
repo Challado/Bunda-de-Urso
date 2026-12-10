@@ -429,3 +429,13 @@ para fontes documentais e nunca lidas. Local vazio não elimina o leitor.
 Esses metadados organizam a fonte; não comprovam cobertura integral nem mudam
 a esfera de um radar. Uma fonte com várias abrangências pode aparecer em
 vários lugares da árvore; contagens gerais de leitores não a duplicam.
+
+
+### Histórico de atualizações do ponto
+
+O detalhe `/api/v1/radares/{id}` inclui `historico_atualizacoes`. A rota
+`/api/v1/radares/{id}/historico` retorna os eventos com data, fonte e campos
+`antes` e `depois`. Atualizações de coleta incluem `registro_fonte_id` para
+rastrear a publicação original. O histórico reúne os eventos dos aliases do
+ponto e preserva as mudanças de localização, situação, velocidade e aferição
+que constam nos registros conservados pela instância.

@@ -95,11 +95,12 @@ class TestDERRJ(unittest.TestCase):
         try:
             res = c.sincronizar(fx("der_rj_portateis_fixture.html"))
             self.assertEqual(res["linhas_recebidas"], 41)
-            self.assertEqual(res["criados"], 41)
+            self.assertEqual(res["criados"], 40)
+            self.assertEqual(res["atualizados"], 1)
             self.assertEqual(res["rejeitados"], 0)
             self.assertEqual(
                 dbmod.scalar(c.conn, "SELECT COUNT(*) FROM TRECHO_ELEGIVEL"),
-                41)
+                40)
             # trecho elegivel NAO cria ponto de fiscalizacao
             self.assertEqual(
                 dbmod.scalar(c.conn,

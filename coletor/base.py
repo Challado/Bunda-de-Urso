@@ -369,9 +369,9 @@ class ColetorBase(object):
                 continue
             if dbmod.query_one(
                     self.conn,
-                    "SELECT 1 AS x FROM TRECHO_ELEGIVEL "
-                    "WHERE registro_fonte_id=? LIMIT 1",
-                    (reg_id,)) is not None:
+                    "SELECT 1 AS x FROM TRECHO_ELEGIVEL WHERE registro_fonte_id=? "
+                    "UNION ALL SELECT 1 FROM VINCULO_REGISTRO_TRECHO WHERE registro_id=? LIMIT 1",
+                    (reg_id, reg_id)) is not None:
                 ignorados += 1
                 continue
             try:
@@ -397,24 +397,42 @@ class ColetorBase(object):
         # evidencia — assim como nos casos em que o (fonte, tipo, valor) ja
         # aponta para mais de um ponto de coletas anteriores.
         ambiguos = self._identidades_ambiguas(pendentes)
+        from core import identidade_coleta
+        from core.identidade import VisaoCanonica
+        if dbmod.e_postgres(self.conn):
+            self.conn.execute('SELECT pg_advisory_xact_lock(1919247471, ?)', (fonte_id,))
+        visao_coleta = VisaoCanonica(self.conn)
         for idx, reg_id, d in pendentes:
             # um registro ruim nao pode derrubar a fonte inteira:
             # cada registro entra num savepoint proprio.
             self.conn.execute("SAVEPOINT reg")
             try:
                 if d.get("tipo_registro") == "trecho_elegivel":
-                    nz.inserir_trecho(self.conn, reg_id, d, fonte_id)
-                    criados += 1
+                    trecho = nz.inserir_trecho(self.conn, reg_id, d, fonte_id)
+                    if trecho and trecho['trecho_criado']:
+                        criados += 1
+                    else:
+                        atualizados += 1
                     detalhes.append({"indice": idx, "registro_id": reg_id,
                                      "ponto_id": None,
                                      "ponto_criado": False,
                                      "trecho": True})
                 else:
                     chave = _chave_identidade(d)
+                    valor = identidade_coleta.chave(self.FONTE['nome'], registros[idx], d)
+                    iid = None
+                    if valor:
+                        pid, iid = identidade_coleta.ponto(self.conn, fonte_id, valor, visao_coleta)
+                        d['_ponto_recoleta_id'] = pid
                     res = nz.inserir_normalizado(
                         self.conn, reg_id, d, fonte_id,
                         reutilizar_identidade=(chave is None
                                                or chave not in ambiguos))
+                    if iid is not None:
+                        identidade_coleta.vincular(self.conn, iid, res['ponto_id'])
+                    if self.FONTE.get('natureza') == 'oficial':
+                        identidade_coleta.registrar_atualizacao(
+                            self.conn,res['ponto_id'],self.FONTE['nome'],reg_id,d)
                     if res.get("ponto_criado"):
                         criados += 1
                     else:

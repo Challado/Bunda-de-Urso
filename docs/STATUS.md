@@ -123,3 +123,31 @@ não recria pontos já vinculados. Repetir é idempotente. Se o cache estiver
 inexistente ou inválido, informa a pendência/erro no JSON e no log; não inventa
 uma coleta bem-sucedida. A coleta normal também pode reaproveitar o mesmo
 arquivo para recuperar as rejeições da PRF, após a correção do parser.
+
+
+## Recoletas e histórico de atualizações
+
+`IDENTIDADE_COLETA_PONTO` tem chave primária composta por fonte e chave da
+observação e aponta para um único ponto. No Inmetro, a observação é reconhecida
+pela série, UF, município e endereço. Na ANTT, a identificação usa UF,
+município, rodovia, km, coordenadas, pista e sentido publicado. As velocidades,
+certificados e concessionárias ficam no histórico de alterações.
+
+A inicialização executada pelo instalador recupera as repetições antigas uma
+vez, mesmo com `--sem-reprocessamento`. A operação usa uma transação e mantém
+os registros de origem. As unificações são registradas na governança com a
+regra `recoleta-exata-1`. Decisões de separação e coordenadas divergentes
+impedem a consolidação automática. Uma chave histórica com destinos ainda
+conflitantes exige revisão e a próxima coleta registra a pendência.
+
+O detalhe do ponto inclui `historico_atualizacoes`. O histórico público também
+está em `/api/v1/radares/{id}/historico`. Cada atualização contém data, fonte,
+valores anteriores e novos e referência ao registro que trouxe a mudança.
+A recuperação recompõe o histórico disponível nos registros antigos do
+Inmetro e da ANTT. Os aliases reúnem os eventos de seus pontos de origem.
+O histórico começa nas publicações conservadas na base.
+
+Trechos elegíveis usam UF, rodovia, limites de km, sentido, critério, vigências,
+situação e fonte para reconhecer recoletas. Os vínculos em
+`VINCULO_REGISTRO_TRECHO` conservam as publicações de cada trecho. As consultas
+contam o cadastro canônico e mantêm as fontes de todas as versões vinculadas.

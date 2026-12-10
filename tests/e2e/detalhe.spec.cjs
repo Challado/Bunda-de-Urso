@@ -9,7 +9,9 @@ test('detalhe usa equipamento comum às fontes e preserva suas publicações',as
   const p=(await response.json()).resultado.pontos[0];
   expect(p.id).toBe('P-1');
   expect(p.localizacao.latitude).toBe(-24.9556);
-  expect(p.velocidade_leves_kmh).toBe(80);
+  expect(p.velocidade_leves_kmh).toBeNull();
+  expect(p.limites_velocidade.map(v=>v.velocidade_kmh)).toEqual(expect.arrayContaining([80,40]));
+  expect(p.aliases).toContain('P-2');
   const equipamento=p.equipamentos[0];
   expect(equipamento.id).toBe('E-1');
   expect(equipamento.instalacoes).toHaveLength(2);
@@ -17,6 +19,7 @@ test('detalhe usa equipamento comum às fontes e preserva suas publicações',as
   expect(equipamento.verificacoes_metrologicas).toHaveLength(1);
   expect(equipamento.verificacoes_metrologicas[0].validade_ate).toBe('2027-06-24');
   const original=(await (await request.get('api.pse?rota=/api/v1/radares/P-2')).json()).resultado.pontos[0];
+  expect(original.ponto_canonico_id).toBe('P-1');
   expect(original.localizacao.latitude).toBeNull();
   expect(original.equipamentos[0].id).toBe(equipamento.id);
   expect(original.equipamentos[0].verificacoes_metrologicas).toHaveLength(1);
@@ -25,8 +28,12 @@ test('detalhe usa equipamento comum às fontes e preserva suas publicações',as
   await expect(page.locator('#metrologia')).toContainText('Há publicação do Inmetro/PSIE');
   await expect(page.locator('#metrologia')).toContainText('24/06/2027');
   await expect(page.locator('details.fonte')).toHaveCount(2);
+  const historico=page.locator('details.secao').filter({has:page.locator('summary',{hasText:'Histórico de atualizações'})});
+  await historico.locator('summary').click();
+  await expect(historico).toContainText('ANTT');
+  await expect(historico).toContainText('INMETRO');
   const inmetro=page.locator('details.fonte').filter({has:page.locator('summary h3',{hasText:'INMETRO'})});
-  await expect(inmetro).toContainText('Dados publicados para este aparelho');
+  await expect(inmetro).toContainText('Dados publicados');
   await expect(inmetro).toContainText('24/06/2027');
   expect(await inmetro.evaluate(e=>e.open)).toBe(true);
   await page.getByRole('button',{name:'Recolher fontes',exact:true}).click();

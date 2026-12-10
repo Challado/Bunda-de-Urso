@@ -729,6 +729,13 @@ add(T(77, "RECURSO_LICENCA", [
     checks=["vigencia_fim IS NULL OR vigencia_inicio IS NULL OR vigencia_fim >= vigencia_inicio"]))
 
 
+add(T(78, "IDENTIDADE_COLETA_PONTO", [
+    C("fonte_id", "ID", nn=True, fk=("FONTE", "id")),
+    C("chave", "TEXT", nn=True),
+    C("ponto_id", "ID", fk=("PONTO_FISCALIZACAO", "id")),
+], pk=("fonte_id", "chave")))
+
+
 # ---------------------------------------------------------------------------
 # Ordenacao topologica (FK < tabela)
 # ---------------------------------------------------------------------------
@@ -783,6 +790,7 @@ PG_TYPES = {
     "NUM10_7": "NUMERIC", "NUM10_3": "NUMERIC", "NUM12_3": "NUMERIC",
     "NUM6_2": "NUMERIC", "NUM5_4": "NUMERIC",
 }
+
 
 
 def _is_surrogate(c):

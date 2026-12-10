@@ -1,0 +1,242 @@
+"""Identidade de recoletas e recuperação conservadora de repetições históricas."""
+import hashlib
+import json
+from collections import defaultdict
+from datetime import datetime, timezone
+
+from . import db, dedup, identidade
+
+VERSAO = 'recoleta-exata-1'
+
+
+def chave(nome, raw, d):
+    """Chave da mesma observação, independente de certificado ou concessionária."""
+    if nome.startswith('INMETRO / PSIE'):
+        serie = dedup.normalizar_serie(d.get('numero_serie'))
+        local = dedup.normalizar_texto(raw.get('LocalVerificacao'))
+        municipio = dedup.normalizar_texto(d.get('municipio_nome'))
+        if not serie or dedup.serie_generica(serie) or not local or not municipio or not d.get('uf'):
+            return None
+        campos = [d['uf'], municipio, local, serie]
+    elif nome == 'ANTT - Dados dos radares em rodovias concedidas':
+        obrigatorios = ('uf', 'municipio_nome', 'via_codigo', 'km', 'latitude', 'longitude', 'sentido_original')
+        if any(d.get(k) in (None, '') for k in obrigatorios):
+            return None
+        campos = [d.get(k) for k in (*obrigatorios, 'tipo_pista')]
+    else:
+        return None
+    texto = json.dumps(campos, ensure_ascii=False, separators=(',', ':'), default=str)
+    return hashlib.sha256(texto.encode()).hexdigest()
+
+
+def ponto(conn, fonte_id, valor, visao):
+    row = db.query_one(conn, 'SELECT ponto_id FROM IDENTIDADE_COLETA_PONTO WHERE fonte_id=? AND chave=?',
+                       (fonte_id, valor))
+    if row is not None and row[0] is None:
+        raise ValueError('Identidade de recoleta exige revisão dos pontos já cadastrados.')
+    pid = row[0] if row is not None else None
+    return (visao.canonico('ponto', pid) if pid is not None else None), (fonte_id, valor)
+
+
+def vincular(conn, chave_fonte, pid):
+    fonte_id, valor = chave_fonte
+    conn.execute('INSERT INTO IDENTIDADE_COLETA_PONTO (fonte_id,chave,ponto_id) VALUES (?,?,?) '
+                 'ON CONFLICT(fonte_id,chave) DO NOTHING', (fonte_id, valor, pid))
+
+
+def _lote(conn, tabela, colunas, linhas, conflito='', retorno=''):
+    """Agrupa escritas para evitar uma viagem ao PostgreSQL por registro."""
+    resultados = []
+    for inicio in range(0, len(linhas), 100):
+        lote = linhas[inicio:inicio + 100]
+        sql = 'INSERT INTO ' + tabela + ' (' + ','.join(colunas) + ') VALUES '
+        sql += ','.join('(' + ','.join('?' for _ in colunas) + ')' for _ in lote)
+        cur = conn.execute(sql + conflito + retorno, [v for linha in lote for v in linha])
+        if retorno:
+            resultados.extend(cur.fetchall())
+    return resultados
+
+
+CAMPOS_HISTORICO = ('uf','municipio_nome','municipio_ibge','via_codigo','km','latitude','longitude',
+                    'tipo_pista','situacao','tipo_radar','numero_serie','modelo','fabricante',
+                    'velocidade_leves','velocidade_pesados','sentido','sentido_original','observacoes')
+MOTIVO_HISTORICO = 'Atualização pela coleta'
+
+
+def snapshot(dados):
+    return {k: dados.get(k) for k in CAMPOS_HISTORICO}
+
+
+def registrar_atualizacao(conn, pid, fonte, registro_id, dados):
+    if not db.tabela_existe(conn, 'RADAR_ALTERACAO'):
+        return
+    anterior = db.scalar(conn, 'SELECT campos_json FROM RADAR_ALTERACAO '
+                         'WHERE ponto_id=? AND quem_rotulo=? AND motivo=? ORDER BY id DESC LIMIT 1',
+                         (pid,fonte,MOTIVO_HISTORICO))
+    antes = json.loads(anterior).get('depois') if anterior else None
+    depois = snapshot(dados)
+    if antes == depois:
+        return
+    db.insert(conn,'RADAR_ALTERACAO', {
+        'ponto_id':pid, 'quem_rotulo':fonte, 'quando':datetime.now(timezone.utc).isoformat(),
+        'tipo':'editado' if antes else 'criado', 'motivo':MOTIVO_HISTORICO,
+        'campos_json':json.dumps({'antes':antes,'depois':depois,'registro_fonte_id':registro_id},
+                                 ensure_ascii=False, default=str)})
+
+
+def recuperar(conn):
+    """Consolida somente provas exatas, em transação, mantendo os IDs de origem."""
+    if db.scalar(conn, 'SELECT 1 FROM REGRA_DEDUPLICACAO WHERE versao=?', (VERSAO,)):
+        return {'pontos': 0, 'trechos': 0, 'ja_aplicado': True}
+    from coletor.fontes.antt import ColetorANTT
+    from coletor.fontes.inmetro import ColetorINMETRO
+    coletores = {c.FONTE['nome']: c(conn=conn) for c in (ColetorANTT, ColetorINMETRO)}
+    with db.transacao(conn):
+        # Mesma trava da ingestão, inclusive em sincronizações manuais concorrentes.
+        if db.e_postgres(conn):
+            for fid, in conn.execute('SELECT id FROM FONTE ORDER BY id'):
+                conn.execute('SELECT pg_advisory_xact_lock(1919247471, ?)', (fid,))
+        visao = identidade.VisaoCanonica(conn)
+        grupos = defaultdict(dict)
+        historico = []
+        for r in db.query_all(conn, '''
+            SELECT r.id, r.payload_original, vp.ponto_id, f.id AS fonte_id, f.nome, a.baixado_em
+            FROM REGISTRO_FONTE_DETALHE r
+            JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+            JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+            JOIN FONTE f ON f.id=rf.fonte_id
+            JOIN VINCULO_REGISTRO_PONTO vp ON vp.registro_id=r.id AND vp.decisao_id IS NULL
+            WHERE f.nome IN (?,?) AND r.status_validacao='ok'
+            ORDER BY r.id
+        ''', tuple(coletores)):
+            raw = json.loads(r['payload_original'])
+            d = coletores[r['nome']].normalizar(0, raw)
+            if d:
+                historico.append((r['ponto_id'],r['nome'],r['id'],r['baixado_em'],snapshot(d)))
+            valor = chave(r['nome'], raw, d) if d else None
+            if valor:
+                grupos[(r['fonte_id'], valor)].setdefault(r['ponto_id'], r['id'])
+        regra = dedup.registrar_regra(conn, versao=VERSAO,
+                                      descricao='Mesma fonte, instrumento/local ou observação ANTT exata')
+        agora = datetime.now(timezone.utc).isoformat()
+        # Um instrumento já reconhecido nas duas fontes e no mesmo local
+        # também comprova a identidade do ponto cadastral/metrológico.
+        sitios = defaultdict(dict)
+        for r in conn.execute("""SELECT i.equipamento_id, p.id, p.municipio_id,p.via_id,p.km,
+                MIN(v.registro_id) AS registro_id
+            FROM INSTALACAO i JOIN PONTO_FISCALIZACAO p ON p.id=i.ponto_id
+            JOIN EQUIPAMENTO e ON e.id=i.equipamento_id
+            JOIN TIPO_RADAR t ON t.id=e.tipo_radar_id
+            JOIN VINCULO_REGISTRO_PONTO v ON v.ponto_id=p.id AND v.decisao_id IS NULL
+            JOIN REGISTRO_FONTE r ON r.id=v.registro_id
+            JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+            JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+            JOIN FONTE f ON f.id=rf.fonte_id
+            JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
+            WHERE p.municipio_id IS NOT NULL AND p.via_id IS NOT NULL AND p.km IS NOT NULL
+              AND n.codigo='oficial' AND t.codigo NOT IN ('portatil','movel')
+            GROUP BY i.equipamento_id,p.id,p.municipio_id,p.via_id,p.km"""):
+            k = tuple(str(r[x]) for x in ('equipamento_id','municipio_id','via_id','km'))
+            sitios[k][r['id']] = r['registro_id']
+        grupos.update({(None, json.dumps(k)): v for k,v in sitios.items() if len(v)>1})
+        coordenadas = {r[0]: (r[1],r[2]) for r in conn.execute(
+            'SELECT p.id,g.latitude,g.longitude FROM PONTO_FISCALIZACAO p '
+            'JOIN POSICAO_GEOGRAFICA g ON g.id=p.posicao_id')}
+        humanos = {tuple(r) for r in conn.execute("""SELECT c.registro_a_id,c.registro_b_id
+            FROM DECISAO_DUPLICIDADE d JOIN CANDIDATO_DUPLICIDADE c ON c.id=d.candidato_id
+            WHERE d.revertida_em IS NULL""")}
+        instrumentos = defaultdict(dict)
+        for r in conn.execute('SELECT v.registro_id,e.id,e.numero_serie,e.modelo_id,e.tipo_radar_id '
+                              'FROM VINCULO_REGISTRO_EQUIPAMENTO v JOIN EQUIPAMENTO e ON e.id=v.equipamento_id '
+                              'WHERE v.decisao_id IS NULL'):
+            instrumentos[r[0]][r[1]] = (dedup.normalizar_serie(r[2]),r[3],r[4])
+        propostas = {}
+        for (fid, valor), membros in grupos.items():
+            ids = sorted(membros)
+            if len({coordenadas[p] for p in ids if p in coordenadas}) > 1:
+                continue
+            if any(visao.separados('ponto', a, b) for a in ids for b in ids if a < b):
+                continue
+            raiz = ids[0]
+            for pid in ids[1:]:
+                if visao.canonico('ponto', raiz) == visao.canonico('ponto', pid):
+                    continue
+                a, b = sorted((membros[raiz], membros[pid]))
+                # Decisões humanas de qualquer regra prevalecem sobre a recuperação.
+                if (a,b) in humanos:
+                    continue
+                obs = {'escopo': 'ponto', 'aplicada_em': agora,
+                       'entidades': {'ponto': {str(membros[raiz]): [raiz], str(membros[pid]): [pid]}}}
+                ea, eb = instrumentos[a], instrumentos[b]
+                if len(ea) == len(eb) == 1:
+                    ia, ib = next(iter(ea)), next(iter(eb))
+                    if (ea[ia] == eb[ib] and ea[ia][0] and not dedup.serie_generica(ea[ia][0])
+                            and not visao.separados('equipamento', ia, ib)):
+                        obs['escopo'] = 'ambos'
+                        obs['entidades']['equipamento'] = {str(a): [ia], str(b): [ib]}
+                propostas.setdefault((a,b), (valor, fid, obs))
+        candidatos = [(a,b,regra,1,'consolidado',agora,
+                       json.dumps({'regra':VERSAO,'chave':valor,'fonte_id':fid}))
+                      for (a,b),(valor,fid,obs) in propostas.items()]
+        criados = _lote(conn, 'CANDIDATO_DUPLICIDADE',
+                       ('registro_a_id','registro_b_id','regra_id','score','estado','gerado_em','evidencias_resumo'),
+                       candidatos, retorno=' RETURNING id,registro_a_id,registro_b_id')
+        decisoes = [(r[0],'unificar',VERSAO,
+                     'Identidade e local exatos na recoleta ou instrumento já reconhecido no mesmo local.',
+                     agora,json.dumps(propostas[(r[1],r[2])][2])) for r in criados]
+        _lote(conn,'DECISAO_DUPLICIDADE',
+              ('candidato_id','decisao','ator','fundamentacao','decidida_em','observacoes'),decisoes)
+        visao_final = identidade.VisaoCanonica(conn)
+        # Todos os vínculos originais ficam intactos. A projeção canônica
+        # usa as decisões e os membros completos de cada grupo.
+        for tipo, (tabela, coluna) in identidade.TIPOS.items():
+            vinculos = []
+            for decisao in visao_final.decisoes:
+                for rid, ids in decisao['entidades'].get(tipo,{}).items():
+                    vinculos.extend((int(rid),visao_final.canonico(tipo,pid),decisao['id']) for pid in ids)
+            _lote(conn,tabela,('registro_id',coluna,'decisao_id'),vinculos,
+                  conflito=' ON CONFLICT DO NOTHING')
+        chaves = []
+        for (fid, valor), membros in grupos.items():
+            canonicos = {visao_final.canonico('ponto', pid) for pid in membros}
+            if fid is not None:
+                chaves.append((fid,valor,next(iter(canonicos)) if len(canonicos) == 1 else None))
+        _lote(conn,'IDENTIDADE_COLETA_PONTO',('fonte_id','chave','ponto_id'),chaves,
+              conflito=' ON CONFLICT DO NOTHING')
+        anteriores = {}
+        eventos = []
+        for pid, fonte, rid, quando, dados in historico:
+            pid = visao_final.canonico('ponto',pid)
+            k = (pid,fonte)
+            antes = anteriores.get(k)
+            if antes == dados:
+                continue
+            campos = json.dumps({'antes':antes,'depois':dados,'registro_fonte_id':rid},
+                                ensure_ascii=False, default=str)
+            eventos.append((pid,fonte,quando,'editado' if antes else 'criado',MOTIVO_HISTORICO,campos))
+            anteriores[k] = dados
+        _lote(conn,'RADAR_ALTERACAO',('ponto_id','quem_rotulo','quando','tipo','motivo','campos_json'),eventos)
+        quantidade = len(criados)
+        trechos = recuperar_trechos(conn)
+    return {'pontos': quantidade, 'trechos': trechos, 'ja_aplicado': False}
+
+
+def recuperar_trechos(conn):
+    grupos = defaultdict(list)
+    for r in conn.execute('''SELECT t.*, rf.fonte_id FROM TRECHO_ELEGIVEL t
+        JOIN REGISTRO_FONTE r ON r.id=t.registro_fonte_id
+        JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+        JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+        WHERE t.uf_sigla IS NOT NULL AND t.km_inicio IS NOT NULL AND t.km_fim IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM TRECHO_VERTICE v WHERE v.trecho_id=t.id)
+        ORDER BY t.id'''):
+        k = tuple(r[x] for x in ('fonte_id','via_id','uf_sigla','km_inicio','km_fim',
+                                 'sentido_id','criterio_inclusao','vigencia_inicio','vigencia_fim','situacao'))
+        grupos[k].append((r['id'], r['registro_fonte_id']))
+    total = 0
+    for membros in grupos.values():
+        for tid, rid in membros:
+            conn.execute('INSERT OR IGNORE INTO VINCULO_REGISTRO_TRECHO(registro_id,trecho_id) VALUES (?,?)',
+                         (rid, membros[0][0]))
+            total += tid != membros[0][0]
+    return total

@@ -80,6 +80,28 @@ class MigrarPostgresTest(unittest.TestCase):
         self.assertTrue(self.pg.execute(sql.SQL("SELECT 1 FROM {} WHERE ponto_id=%s")
                                         .format(self.tabela("traseiro_ponto_pendente")), novo).fetchone())
 
+    def test_recupera_recoletas_no_postgres_e_reutiliza_chave(self):
+        from psycopg.conninfo import conninfo_to_dict
+        from core import identidade_coleta, postgres_runtime
+        from core.identidade import VisaoCanonica
+        from tests.test_recoletas import TestRecoletas
+        from coletor.fontes.inmetro import ColetorINMETRO
+        with closing(db.connect_sqlite(self.copia)) as origem:
+            caso = TestRecoletas()
+            caso.conn = origem
+            caso.raw = dict(SiglaUf='AC', Municipio='Rio Branco', LocalVerificacao='BR 364 KM 124,4',
+                            NumeroSerie='FLICD2106A00575', NumeroInmetro=None, TipoMedidor='Fixo',
+                            Faixas=[], Historico=[])
+            ids = caso.legado()
+            importar(origem, self.pg, self.esquema)
+        opcoes = {**conninfo_to_dict(os.environ['RADAR_TESTE_POSTGRES']), 'esquema':self.esquema}
+        with closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as conn:
+            self.assertEqual(identidade_coleta.recuperar(conn)['pontos'],1)
+            visao = VisaoCanonica(conn)
+            self.assertEqual(visao.canonico('ponto',ids[0]),visao.canonico('ponto',ids[1]))
+            r = ColetorINMETRO(conn=conn).ingerir_registros([dict(caso.raw, DataValidade='15/12/2028')])
+            self.assertEqual((r['criados'],r['atualizados']),(0,1))
+
     def test_migracao_de_trechos_recupera_uf_sem_municipio(self):
         from coletor.fontes.prf import ColetorPRFTrechos
         from coletor.fontes.normalizacao import inserir_trecho
