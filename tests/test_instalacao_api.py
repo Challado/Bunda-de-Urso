@@ -322,7 +322,7 @@ class TestInstalacaoAPI(unittest.TestCase):
         alvo = self.web / "gestao.html"
         alvo.write_text("corrompido")
         cmd = [sys.executable, str(ROOT / "web" / "api.pse"), "instalacao", "--conf", str(self.conf),
-               "--laboratorio", str(self.lab), "--verificar"]
+               "--laboratorio", str(self.lab), "--usuario-web", getpass.getuser(), "--verificar"]
         r = subprocess.run(cmd, env=self.env, text=True, capture_output=True, timeout=30)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn(str(alvo), r.stdout)
