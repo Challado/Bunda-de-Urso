@@ -81,6 +81,40 @@ class TestRecoletas(unittest.TestCase):
         self.assertEqual((r['criados'],r['rejeitados']),(0,1))
         self.assertEqual(db.scalar(self.conn,'SELECT COUNT(*) FROM PONTO_FISCALIZACAO'),1)
 
+    def test_reparo_do_inmetro_unifica_recoletas_com_uf_incorreta_no_arquivo(self):
+        outra_linha = dict(self.raw, SiglaUf='RO', LocalVerificacao='BR 364 KM124,4 - RIO BRANCO ACRE',
+                           DataUltimaVerificacao='20/07/2022', DataValidade='19/07/2023')
+        mais_recente = dict(self.raw, DataUltimaVerificacao='03/07/2025', DataValidade='02/07/2026')
+        with (patch('core.local_cadastral.local_explicito', return_value=None),
+              patch('core.identidade_coleta.chave', return_value=None)):
+            for rodada in range(3):
+                self.ing([dict(mais_recente, rodada=rodada), dict(outra_linha, rodada=rodada)])
+        with patch('core.local_cadastral.local_explicito', return_value=None):
+            self.assertEqual(identidade_coleta.recuperar(self.conn)['pontos'], 4)
+        self.assertEqual(consultas.status_base(self.conn)['total_pontos'], 2)
+
+        resultado = identidade_coleta.recuperar(self.conn, somente_local_inmetro=True)
+        self.assertEqual(consultas.status_base(self.conn)['total_pontos'], 1)
+        self.assertGreaterEqual(resultado['pontos'], 1)
+        for alias in ('P-1', 'P-2', 'P-6'):
+            detalhe = consultas.buscar_ponto_por_id(self.conn, alias)
+            self.assertEqual(detalhe['ponto_canonico_id'], 'P-1')
+            self.assertEqual(detalhe['localizacao']['uf'], 'AC')
+            self.assertEqual(detalhe['localizacao']['km'], 124.4)
+        publicados = [r['dados_publicados'] for fonte in detalhe['dados_por_fonte'] for r in fonte['registros']]
+        self.assertEqual({r['SiglaUf'] for r in publicados}, {'AC', 'RO'})
+        self.assertEqual({r['DataValidade'] for r in publicados}, {'19/07/2023', '02/07/2026'})
+        self.assertTrue(identidade_coleta.recuperar(self.conn, somente_local_inmetro=True)['ja_aplicado'])
+        self.assertEqual(self.ing([dict(outra_linha, rodada=4)])['criados'], 0)
+
+    def test_inmetro_endereco_com_municipio_homonimo_exige_revisao(self):
+        coletor = ColetorINMETRO(conn=self.conn)
+        homonimo = dict(self.raw, SiglaUf='MT')
+        self.assertEqual(coletor.normalizar(0, homonimo)['uf'], 'MT')
+        km_diferente = dict(self.raw, LocalVerificacao='BR 364 KM 125,4 - RIO BRANCO/ACRE')
+        self.assertEqual(self.ing([self.raw])['criados'], 1)
+        self.assertEqual(self.ing([km_diferente])['criados'], 1)
+
     def test_falha_na_recuperacao_reverte_marcador_e_decisoes(self):
         self.legado()
         with patch('core.identidade_coleta.recuperar_trechos', side_effect=RuntimeError('falha')):

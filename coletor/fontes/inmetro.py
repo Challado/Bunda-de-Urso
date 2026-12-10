@@ -376,8 +376,9 @@ class ColetorINMETRO(ColetorBase):
         numero_serie = (raw.get("NumeroSerie") or "").strip() or None
         num_inmetro = (raw.get("NumeroInmetro") or "").strip() or None
         local = raw.get("LocalVerificacao")
-        from core.local_cadastral import extrair
+        from core.local_cadastral import extrair, local_explicito
         local_estruturado = extrair(local)
+        local_confirmado = local_explicito(local, raw.get('Municipio'), raw.get('SiglaUf'))
         if not numero_serie and not num_inmetro and not local:
             return None   # registro vazio/irrelevante
 
@@ -429,6 +430,7 @@ class ColetorINMETRO(ColetorBase):
             "sentido": sentido,
             "sentido_original": sentido_original,
             "observacoes": obs,
+            **(local_confirmado or {}),
         }
 
     @staticmethod

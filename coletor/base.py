@@ -419,15 +419,19 @@ class ColetorBase(object):
                                      "trecho": True})
                 else:
                     chave = _chave_identidade(d)
+                    local_inmetro = identidade_coleta.tem_identidade_local_inmetro(self.FONTE['nome'], d)
                     valor = identidade_coleta.chave(self.FONTE['nome'], registros[idx], d)
                     iid = None
                     if valor:
                         pid, iid = identidade_coleta.ponto(self.conn, fonte_id, valor, visao_coleta)
+                        if pid is None and local_inmetro:
+                            anterior = identidade_coleta.chave(self.FONTE['nome'], registros[idx], d, legado=True)
+                            if anterior is not None:
+                                pid, _ = identidade_coleta.ponto(self.conn, fonte_id, anterior, visao_coleta)
                         d['_ponto_recoleta_id'] = pid
                     res = nz.inserir_normalizado(
                         self.conn, reg_id, d, fonte_id,
-                        reutilizar_identidade=(chave is None
-                                               or chave not in ambiguos))
+                        reutilizar_identidade=(not local_inmetro and (chave is None or chave not in ambiguos)))
                     if iid is not None:
                         identidade_coleta.vincular(self.conn, iid, res['ponto_id'])
                     if self.FONTE.get('natureza') == 'oficial':

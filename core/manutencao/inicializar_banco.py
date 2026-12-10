@@ -18,6 +18,13 @@ def _atualizar_exportacao(resultado, banco):
             os.utime(dump_radares.arquivo(), (1, 1))
 
 
+def _recuperar_recoletas(conn, banco):
+    for somente_local_inmetro in (False, True):
+        resultado = identidade_coleta.recuperar(conn, somente_local_inmetro=somente_local_inmetro)
+        print('Locais do Inmetro:' if somente_local_inmetro else 'Recoletas:', resultado)
+        _atualizar_exportacao(resultado, banco)
+
+
 @operacao_local
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -29,9 +36,7 @@ def main(argv=None):
             parser.error("Use o migrador PostgreSQL para copiar um SQLite.")
         with closing(db.connect_existing(args.db)) as conn:
             governanca.atualizar_esquema_postgres(conn)
-            recuperacao = identidade_coleta.recuperar(conn)
-            print("Recoletas:", recuperacao)
-            _atualizar_exportacao(recuperacao, args.db)
+            _recuperar_recoletas(conn, args.db)
             municipios = ColetorDERES(conn=conn).completar_municipios()
             if municipios:
                 print(f"DER-ES: {municipios} município(s) recuperado(s) nos pontos existentes.")
@@ -53,9 +58,7 @@ def main(argv=None):
             temporario.unlink(missing_ok=True)
     with closing(db.connect(destino)) as conn:
         governanca.garantir_esquema(conn)
-        recuperacao = identidade_coleta.recuperar(conn)
-        print("Recoletas:", recuperacao)
-        _atualizar_exportacao(recuperacao, args.db)
+        _recuperar_recoletas(conn, args.db)
         municipios = ColetorDERES(conn=conn).completar_municipios()
         if municipios:
             print(f"DER-ES: {municipios} município(s) recuperado(s) nos pontos existentes.")

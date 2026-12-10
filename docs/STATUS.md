@@ -130,7 +130,10 @@ arquivo para recuperar as rejeições da PRF, após a correção do parser.
 `IDENTIDADE_COLETA_PONTO` tem chave primária composta por fonte e chave da
 observação e aponta para um único ponto. No Inmetro, a observação é reconhecida
 pela série, UF, município e endereço. Na ANTT, a identificação usa UF,
-município, rodovia, km, coordenadas, pista e sentido publicado. As velocidades,
+município, rodovia, km, coordenadas, pista e sentido publicado. No Inmetro, um
+endereço que publica rodovia, km, município e estado por extenso pode confirmar
+o município no IBGE. Nesses casos, o número Inmetro, a série e o local
+confirmado identificam o ponto mesmo com grafias diferentes do endereço. As velocidades,
 certificados e concessionárias ficam no histórico de alterações.
 
 A inicialização executada pelo instalador recupera as repetições antigas uma
@@ -139,6 +142,9 @@ os registros de origem. As unificações são registradas na governança com a
 regra `recoleta-exata-1`. Decisões de separação e coordenadas divergentes
 impedem a consolidação automática. Uma chave histórica com destinos ainda
 conflitantes exige revisão e a próxima coleta registra a pendência.
+Em bases atualizadas anteriormente, o instalador aplica a regra
+`recoleta-local-inmetro-1` aos locais confirmados pelo endereço. O campo de
+UF do documento original continua disponível na publicação de origem.
 
 O detalhe do ponto inclui `historico_atualizacoes`. O histórico público também
 está em `/api/v1/radares/{id}/historico`. Cada atualização contém data, fonte,
