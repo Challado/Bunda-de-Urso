@@ -9,8 +9,9 @@
 - Nos testes da árvore de leitores, acione o título para recolher o Ceará.
   O toque no centro do cabeçalho atingia o botão de filtrar pendentes em
   algumas larguras. Verifique o fechamento do grupo e que o filtro segue desmarcado.
-- Confira a suíte Python, os testes de navegador e os três workflows de cada
-  commit publicado antes de concluir.
+- Confira a suíte Python e os testes de navegador. Aprove o mesmo SHA nos três
+  workflows em uma branch de validação antes de publicar na `main`, e confira
+  novamente as execuções após o push.
 
 ## Consultas em SQL e normalização da deduplicação
 

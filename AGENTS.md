@@ -54,9 +54,16 @@ Veja [Normalização relacional](docs/NORMALIZACAO_RELACIONAL.md).
   npx playwright test --config=playwright.layouts.config.cjs --project="firefox-*" --project="webkit-*"
   ```
 
-- Depois do push, confira os workflows **Validação**, **Navegadores** e
-  **Layouts e interacoes** para o commit publicado. Só declare o trabalho
-  concluído com os três verdes. Corrija qualquer falha antes da próxima tarefa.
+- Antes de publicar na `main`, envie o commit candidato para uma branch de
+  validação e execute nela os workflows **Validação**, **Navegadores** e
+  **Layouts e interacoes**. Confirme que os três passaram para o mesmo SHA.
+  Corrija qualquer falha na branch de validação e confira novamente os três
+  workflows para o novo SHA.
+- Publique na `main` exatamente o SHA aprovado, por fast-forward. Se a `main`
+  avançar e o candidato já não puder entrar por fast-forward, integre a nova
+  base sem reescrever o histórico e valide o SHA resultante antes de publicar.
+- Após a publicação, confira também as execuções disparadas na `main` e só
+  declare o trabalho concluído quando os três workflows estiverem verdes.
 - Nunca pule, desative, marque como `skip` ou afrouxe um teste para deixá-lo
   verde. Se uma mudança intencional tornar um teste desatualizado, atualize-o
   no mesmo commit e explique o motivo no `CHANGELOG.md`.
