@@ -20,6 +20,12 @@ o detalhe reutiliza a mesma resolução no histórico. Views compartilhadas,
 subconsultas, junções e índices devem ser avaliados pelo plano de execução e
 por medições, conforme a [política de consultas](../AGENTS.md#consultas-e-desempenho).
 
+A vistoria do Bundita deriva a origem pelo vínculo direto de cada registro.
+`VINCULO_REGISTRO_PONTO(registro_id, ponto_id)` identifica a evidência. A fonte é
+obtida pelas FKs que ligam registro, artefato e recurso. A migração 0028 altera o
+estado de verificação do ponto do MapaRadar com base nessa evidência, sem adicionar
+colunas, tabelas ou uma cópia da origem.
+
 ## Dependências corrigidas
 
 | Relação | Dependência e problema anterior | Representação atual |

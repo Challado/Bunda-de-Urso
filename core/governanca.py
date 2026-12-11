@@ -1113,6 +1113,21 @@ def submeter(conn, dados, procedencia=None, *, checar_limite=True, hash_artefato
 # ---------------------------------------------------------------------------
 # Gestao — leitura
 # ---------------------------------------------------------------------------
+# O vínculo direto distingue envios do formulário de fontes externas e
+# evidências anexadas por decisões de identidade.
+_ORIGEM_BUNDITA_SQL = """
+    EXISTS (
+        SELECT 1
+        FROM VINCULO_REGISTRO_PONTO vp
+        JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
+        JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+        JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+        JOIN FONTE f ON f.id=rf.fonte_id
+        WHERE vp.ponto_id=p.id AND vp.decisao_id IS NULL
+          AND f.nome='Contribuicoes publicas do Bunda de Urso'
+    )
+"""
+
 _RESUMO_PONTO_SQL = """
     SELECT p.id, p.procedencia, p.verificacao_status, p.removido_em,
            p.motivo_remocao, p.km, p.tipo_pista, p.observacoes, pos.latitude,
@@ -1136,11 +1151,11 @@ def _resumo_ponto(conn, ponto_id):
 
 
 def listar_pendentes(conn, limite=100, cursor=None, status=None):
-    """Fila de colaborativos (nao removidos). status filtra verificacao."""
+    """Fila de envios do Bundita. status filtra a verificação."""
     from . import consultas
 
     garantir_esquema(conn)
-    where = ["p.procedencia='colaborativo'", "p.removido_em IS NULL"]
+    where = ["p.procedencia='colaborativo'", "p.removido_em IS NULL", _ORIGEM_BUNDITA_SQL]
     params = []
     if status:
         where.append("p.verificacao_status=?")

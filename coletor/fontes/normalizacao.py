@@ -470,7 +470,8 @@ def _equipamento_do_ponto(conn, ponto_id, tipo_radar_id, numero_serie, modelo_id
 
 
 def inserir_normalizado(conn, registro_id, d, fonte_id=None,
-                        reutilizar_identidade=True, *, execucao_id=None):
+                        reutilizar_identidade=True, *, execucao_id=None,
+                        verificar_ao_criar=False):
     """Insere OU atualiza o ponto normalizado (dict `d`), preservando evidencia.
 
     Identidade externa (spec 8.2): quando o registro traz `identificador` e uma
@@ -487,6 +488,9 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
     artefato: o mesmo valor aparece em >1 registro que sao pontos diferentes)
     forca o comportamento de fonte sem identificador confiavel: cada registro
     cria o seu ponto. O identificador continua sendo gravado como evidencia.
+
+    ``verificar_ao_criar`` é uma política do coletor para liberar novos pontos.
+    A procedência continua sendo determinada pela fonte e pelo normalizador.
 
     Devolve dict com ids e ``ponto_criado``/``atualizado``.
     """
@@ -557,8 +561,8 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
                                        else d.get("procedencia") or "cadastro_proprio")
         # Nao sobrescrever revisao/moderacao numa atualizacao do mesmo ponto.
         if ponto_existente_id is None:
-            campos_ponto["verificacao_status"] = ("verificado" if natureza == "oficial"
-                                                  else "nao_verificado")
+            campos_ponto["verificacao_status"] = (
+                "verificado" if natureza == "oficial" or verificar_ao_criar else "nao_verificado")
     if ponto_existente_id is None:
         ponto_id = dbmod.insert(conn, "PONTO_FISCALIZACAO", campos_ponto)
         ponto_criado = True

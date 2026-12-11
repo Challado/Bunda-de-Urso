@@ -5,6 +5,7 @@ from core.manutencao.extrair_maparadar import ORIGEM, TERMOS, TIPOS_RADAR
 
 
 class ColetorMapaRadar(ColetorBase):
+    VERIFICAR_AO_CRIAR = True
     FONTE = {
         'nome': 'MapaRadar',
         'organizacao': 'MapaRadar',

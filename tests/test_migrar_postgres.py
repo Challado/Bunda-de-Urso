@@ -56,6 +56,34 @@ class MigrarPostgresTest(unittest.TestCase):
     def esquema_existe(self):
         return self.pg.execute("SELECT to_regnamespace(%s) IS NOT NULL", (self.esquema,)).fetchone()[0]
 
+    def test_atualizacao_libera_maparadar_sem_incluir_na_vistoria_do_bundita(self):
+        from psycopg.conninfo import conninfo_to_dict
+        from coletor.fontes.maparadar import ColetorMapaRadar
+        from core import config, postgres_runtime
+
+        with closing(db.connect_sqlite_readonly(self.copia)) as origem:
+            importar(origem, self.pg, self.esquema)
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        with (closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as conn,
+              patch.object(config, "RAW_DIR", self.origem.parent / "raw")):
+            coleta = ColetorMapaRadar("PR", conn=conn).ingerir_registros([{
+                "id_maparadar": 42, "tipo_codigo": 1, "latitude": -24.9555, "longitude": -53.4552,
+            }], publicar=False)
+            ponto_id = coleta["detalhes"][0]["ponto_id"]
+            bundita = governanca.submeter(conn, {"latitude": -23.55, "longitude": -46.63})
+            conn.execute("UPDATE PONTO_FISCALIZACAO SET verificacao_status='nao_verificado' WHERE id=?", (ponto_id,))
+            conn.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0028'")
+            conn.commit()
+
+            governanca.atualizar_esquema_postgres(conn)
+            ponto = db.query_one(conn, "SELECT procedencia,verificacao_status FROM PONTO_FISCALIZACAO WHERE id=?",
+                                 (ponto_id,))
+            self.assertEqual(tuple(ponto), ("colaborativo", "verificado"))
+            fila, meta = governanca.listar_pendentes(conn)
+            self.assertEqual(meta["total"], 1)
+            self.assertEqual([(p["id"], p["verificacao_status"]) for p in fila],
+                             [(bundita["cadastros"][0]["id"], "nao_verificado")])
+
     def test_detalhe_de_ponto_equipamentos_em_lote_no_postgres(self):
         from psycopg.conninfo import conninfo_to_dict
         from core import postgres_runtime

@@ -98,7 +98,7 @@ def cruzar(conn, ponto_id, ctx, ip=None, *, auditar=True):
 
 
 def cruzar_lote(conn, dados, ctx, ip=None):
-    """Paginação por ID com corte estável, inclusive quando limite=0."""
+    """Recruza envios do Bundita com paginação por ID e corte estável."""
     gov.garantir_esquema(conn)
     if not isinstance(dados, dict) or set(dados) - {"cursor", "ate_id", "limite"}:
         raise gov.GovernancaError(422, "parametro_invalido", "Envie cursor, ate_id e limite, se necessários.")
@@ -114,10 +114,10 @@ def cruzar_lote(conn, dados, ctx, ip=None):
         teto = db.scalar(conn, "SELECT COALESCE(MAX(id),0) FROM PONTO_FISCALIZACAO")
     teto_pagina = db.limite_sql(conn, limite + 1 if limite else 0)
     ids = [r[0] for r in conn.execute(
-        "SELECT id FROM PONTO_FISCALIZACAO WHERE id>? AND id<=? "
-        "AND procedencia='colaborativo' AND removido_em IS NULL "
-        "AND (verificacao_status IS NULL OR verificacao_status<>'desabilitado') "
-        "ORDER BY id LIMIT ?", (cursor, teto, teto_pagina))]
+        "SELECT p.id FROM PONTO_FISCALIZACAO p WHERE p.id>? AND p.id<=? "
+        "AND p.procedencia='colaborativo' AND p.removido_em IS NULL "
+        "AND (p.verificacao_status IS NULL OR p.verificacao_status<>'desabilitado') "
+        "AND " + gov._ORIGEM_BUNDITA_SQL + " ORDER BY p.id LIMIT ?", (cursor, teto, teto_pagina))]
     resultados = [cruzar(conn, pid, ctx, ip) for pid in ids[:limite or None]]
     return {"resultados": resultados, "processados": len(resultados), "ate_id": teto,
             "proximo_cursor": ids[limite - 1] if limite and len(ids) > limite else None}

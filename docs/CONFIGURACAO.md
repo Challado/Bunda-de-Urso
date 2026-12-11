@@ -385,7 +385,12 @@ consulta uma UF, em rodízio. A rodada de 27 UFs leva 23 h 51 min. Em
 resultado aceito e `estado.json` guarda a agenda, o histórico e a quantidade
 de rejeições. Uma leitura parcial é aceita com até 5% de marcadores rejeitados.
 Acima desse limite, a coleta registra o motivo e preserva o resultado anterior.
-A ferramenta manual retorna o resultado na saída do comando. [MapaRadar](https://maparadar.com/) · [Termos do MapaRadar](https://maparadar.com/termos.html)
+
+Com `[maparadar] habilitado = 1` (padrão), radares fixos, móveis e semáforos
+com radar são liberados automaticamente como pontos colaborativos de fonte
+externa. A fila de vistoria do painel recebe os envios do Bundita de Urso.
+Use `habilitado = 0` para desligar a coleta e a ingestão. A atualização
+preserva o valor já configurado. [MapaRadar](https://maparadar.com/) · [Termos do MapaRadar](https://maparadar.com/termos.html)
 
 ## Radares e trechos de fontes governamentais
 
@@ -443,9 +448,6 @@ Minas Gerais também confere o município pela malha do IBGE. As posições e
 os traçados calculados ficam identificados como inferidos, com referência à
 malha usada. Os vértices de um trecho elegível indicam onde pode haver
 fiscalização portátil, sem afirmar que há um equipamento instalado.
-
-
-Em `[maparadar]`, o padrão `habilitado = 1` importa radares fixos, móveis e semáforos com radar como contribuições não verificadas. Use `habilitado = 0` para desligar a coleta e a ingestão. A atualização preserva o valor já configurado.
 
 
 ### Sinalização e referências de endereço

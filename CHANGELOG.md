@@ -1,5 +1,14 @@
 # Histórico de alterações
 
+## MapaRadar e fila de vistoria
+
+- Libere automaticamente os pontos do MapaRadar como colaborativos de fonte
+  externa. A migração 0028 aplica a regra aos pontos ativos que aguardavam
+  verificação. A origem, as remoções e os bloqueios de moderação são preservados.
+- Restrinja Pendentes e o cruzamento em lote do painel aos envios do formulário
+  do Bundita de Urso. O MapaRadar conserva as sugestões do cruzamento automático
+  no detalhe. Os testes agora verificam a liberação e a separação das origens.
+
 ## Validação dos navegadores e layouts
 
 - Prepare o banco dos testes de navegador pelo inicializador do instalador e

@@ -98,6 +98,7 @@ class ColetorBase(object):
     """Classe-base parametrizada por FONTE/RECURSO (dicts canonicos)."""
 
     MODO_COLETA = "cadastro"
+    VERIFICAR_AO_CRIAR = False
 
     FONTE = None      # dict com nome, url_institucional, esfera, natureza, organizacao, tipo_organizacao
     RECURSO = None    # dict com nome, url_recurso, formato_origem, dicionario_url, periodicidade_segundos
@@ -424,7 +425,7 @@ class ColetorBase(object):
                     res = nz.inserir_normalizado(
                         self.conn, reg_id, d, fonte_id,
                         reutilizar_identidade=(not local_inmetro and (chave is None or chave not in ambiguos)),
-                        execucao_id=exec_id)
+                        execucao_id=exec_id, verificar_ao_criar=self.VERIFICAR_AO_CRIAR)
                     if iid is not None:
                         identidade_coleta.vincular(self.conn, iid, res['ponto_id'])
                     if self.FONTE.get('natureza') == 'oficial':

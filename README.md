@@ -111,7 +111,9 @@ OpenStreetMap não é fonte oficial para afirmar que um equipamento existe, est�
 
 Os arquivos de origem são preservados com hash SHA-256, URL, data de coleta e, quando disponível, data de publicação. Registros conflitantes permanecem rastreáveis; o sistema não escolhe arbitrariamente um valor.
 
-A coleta do MapaRadar vem habilitada e cadastra radares comunitários não verificados, identificados pela fonte. [Configuração](docs/CONFIGURACAO.md#coleta-e-conferência-com-o-maparadar)
+A coleta do MapaRadar vem habilitada e libera automaticamente seus pontos como
+colaborativos de fonte externa. A vistoria no painel do Bundita de Urso é para
+os cadastros enviados pelo formulário público. [Configuração](docs/CONFIGURACAO.md#coleta-e-conferência-com-o-maparadar)
 
 ## Arquitetura
 

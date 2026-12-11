@@ -208,10 +208,11 @@
 
     <!-- ================= PENDENTES ================= -->
     <section id="aba-pendentes" class="aba">
+      <p>Envios do formulário público do Bundita de Urso.</p>
       <div class="linha" style="margin-bottom:10px">
         <label style="margin:0;min-width:190px">Status
           <select id="filtroStatus">
-            <option value="">todos os colaborativos</option>
+            <option value="">todos os envios</option>
             <option value="nao_verificado">não verificado</option>
             <option value="verificado">verificado</option>
             <option value="desabilitado">desabilitado</option>
@@ -224,7 +225,7 @@
 
     <section id="aba-cruzamentos" class="aba" hidden>
       <h2>Cruzar novamente com fontes oficiais</h2>
-      <p>Confere todas as contribuições ativas, inclusive as já verificadas, com as fontes que já foram
+      <p>Confere todos os envios ativos do Bundita de Urso, inclusive os já verificados, com as fontes que já foram
       importadas para o sistema. Atualize a coleta antes para aproveitar publicações novas.</p>
       <p>Os resultados são sugestões para revisão. A verificação atual e as decisões anteriores são preservadas.
       Sem coordenadas, o cadastro fica indicado para revisão manual. Esta ação funciona sem IA.</p>
@@ -718,7 +719,7 @@
       var meta = o.body.resultado || {};
       var html = "";
       if (!pts.length){
-        html = "<div class='vazio'>Nenhum cadastro colaborativo nessa condição.</div>";
+        html = "<div class='vazio'>Nenhum envio nessa condição.</div>";
       } else {
         html += "<div class='tabWrap'><table><thead><tr><th>ID</th><th>Município/UF</th><th>Via</th><th>km</th><th>Status</th><th></th></tr></thead><tbody>";
         pts.forEach(function(p){

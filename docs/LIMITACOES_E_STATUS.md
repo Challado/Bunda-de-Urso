@@ -14,7 +14,8 @@ varia por órgão, município e período.
   estaduais e municipais, como Curitiba, Recife e Teresina. Para ver
   as fontes da instalação, execute `./api.pse sync --help`.
 - O MapaRadar tem ingestão comunitária habilitada por padrão. Os pontos são
-  não verificados e podem gerar sugestões em Cruzamentos. [Configuração](CONFIGURACAO.md)
+  liberados automaticamente com procedência própria. Sugestões de correspondência
+  com fontes oficiais ficam disponíveis no detalhe. [Configuração](CONFIGURACAO.md)
 - Os pontos publicados usam o último snapshot disponível. A consulta informa
   sua idade e fontes indisponíveis quando há evidências de falha. O JSON
   compactado da base aceita requisições HTTP condicionais. Os coletores

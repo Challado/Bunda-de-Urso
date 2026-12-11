@@ -10,9 +10,10 @@ from unittest.mock import patch
 
 from coletor.fontes.antt import ColetorANTT
 from coletor.fontes.base_lwb import ColetorBaseLWB
+from coletor.fontes.maparadar import ColetorMapaRadar
 from coletor.fontes.submissao_publica import ColetorSubmissaoPublica
 from coletor import tick
-from core import config, consultas, db, fontes_auxiliares, governanca
+from core import config, consultas, cruzamentos, db, fontes_auxiliares, governanca
 from tests.common import ANTT_FIXTURE
 from web import nucleo
 from core.manutencao.auditar_deduplicacao import auditar
@@ -187,8 +188,7 @@ class TestOperacao(unittest.TestCase):
         self.assertEqual(db.scalar(self.con, "SELECT velocidade_kmh FROM LIMITE_VELOCIDADE"), 120)
         self.assertIsNone(self.con.execute("PRAGMA foreign_key_check").fetchone())
 
-    ##-- BUNDITA DE URSO #{12} -- IP fornecido pelo cliente nao pode alterar sua quota sem proxy confiavel. ##
-    def test_maparadar_publica_sem_sobrescrever_oficial(self):
+    def test_maparadar_publica_sem_vistoria_e_sem_sobrescrever_oficial(self):
         self.coletar()
         oficial = self.con.execute("SELECT id FROM PONTO_FISCALIZACAO WHERE procedencia='oficial' ORDER BY id").fetchone()[0]
         ponto = {"id_maparadar": 42, "tipo_codigo": 1, "latitude": -24.9555,
@@ -197,9 +197,22 @@ class TestOperacao(unittest.TestCase):
         primeiro = fontes_auxiliares._ingerir("PR", [ponto, dict(ponto, id_maparadar=43, tipo_codigo=3)], bruto)
         self.assertEqual(primeiro["criados"], 1)
         colaborativo = self.con.execute("SELECT id,verificacao_status FROM PONTO_FISCALIZACAO WHERE procedencia='colaborativo'").fetchone()
-        self.assertEqual(colaborativo[1], "nao_verificado")
+        self.assertEqual(colaborativo[1], "verificado")
         self.assertNotEqual(colaborativo[0], oficial)
         self.assertTrue(db.scalar(self.con, "SELECT COUNT(*) FROM CORRESPONDENCIA_PONTO"))
+        pontos, _ = consultas.buscar_pontos(self.con, ponto["latitude"], ponto["longitude"], 100)
+        self.assertTrue({f"P-{colaborativo[0]}", f"P-{oficial}"} <= {p["id"] for p in pontos})
+        detalhe = consultas.buscar_ponto_por_id(self.con, f"P-{colaborativo[0]}")
+        self.assertEqual(detalhe["procedencia"], "colaborativo")
+        self.assertEqual([f["nome"] for f in detalhe["fontes"]], ["MapaRadar"])
+        bundita = governanca.submeter(self.con, {"latitude": -23.55, "longitude": -46.63})
+        bundita_id = bundita["cadastros"][0]["id"]
+        for status in (None, "nao_verificado"):
+            fila, meta = governanca.listar_pendentes(self.con, status=status)
+            self.assertEqual([p["id"] for p in fila], [bundita_id])
+            self.assertEqual(meta["total"], 1)
+        lote = cruzamentos.cruzar_lote(self.con, {"limite": 0}, {"rotulo": "moderador"})
+        self.assertEqual([p["id"] for p in lote["resultados"]], [bundita_id])
         self.assertEqual(db.scalar(self.con, "SELECT COUNT(*) FROM ARTEFATO_COLETA WHERE hash_sha256=?",
                                   (hashlib.sha256(bruto).hexdigest(),)), 1)
         self.assertEqual(db.scalar(self.con, "SELECT COUNT(*) FROM LIMITE_VELOCIDADE WHERE ponto_id=?",
@@ -207,9 +220,39 @@ class TestOperacao(unittest.TestCase):
         novo = dict(ponto, latitude=-24.9557)
         segundo = fontes_auxiliares._ingerir("PR", [novo], json.dumps([novo]).encode())
         self.assertEqual(segundo["atualizados"], 1)
-        self.assertEqual(db.scalar(self.con, "SELECT id FROM PONTO_FISCALIZACAO WHERE procedencia='colaborativo'"),
-                         colaborativo[0])
+        self.assertEqual(db.scalar(self.con, "SELECT COUNT(*) FROM PONTO_FISCALIZACAO WHERE procedencia='colaborativo'"), 2)
+        self.assertEqual(db.scalar(self.con, "SELECT verificacao_status FROM PONTO_FISCALIZACAO WHERE id=?",
+                                   (colaborativo[0],)), "verificado")
 
+    def test_migracao_libera_maparadar_antigo_preservando_vistorias_e_moderacao(self):
+        ponto = {"tipo_codigo": 1, "latitude": -24.9555, "longitude": -53.4552}
+        coleta = ColetorMapaRadar("PR", conn=self.con).ingerir_registros(
+            [dict(ponto, id_maparadar=i) for i in range(4)], publicar=False)
+        liberado, desabilitado, removido, misto = [d["ponto_id"] for d in coleta["detalhes"]]
+        self.con.execute("UPDATE PONTO_FISCALIZACAO SET verificacao_status='nao_verificado'")
+        governanca.desabilitar_radar(self.con, desabilitado, {}, "teste")
+        governanca.remover_radar(self.con, removido, {}, "teste")
+        bundita = ColetorSubmissaoPublica(conn=self.con).ingerir_registros(
+            [{"latitude": -23.55, "longitude": -46.63}], publicar=False)["detalhes"][0]
+        self.con.execute("INSERT INTO VINCULO_REGISTRO_PONTO (registro_id,ponto_id) VALUES (?,?)",
+                         (bundita["registro_id"], misto))
+        self.con.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0028'")
+        self.con.commit()
+
+        governanca.aplicar_migracoes(self.con)
+        self.assertEqual(
+            [tuple(p) for p in self.con.execute(
+                "SELECT id,procedencia,verificacao_status FROM PONTO_FISCALIZACAO ORDER BY id")],
+            [(liberado, "colaborativo", "verificado"),
+             (desabilitado, "colaborativo", "desabilitado"),
+             (removido, "colaborativo", "nao_verificado"),
+             (misto, "colaborativo", "nao_verificado"),
+             (bundita["ponto_id"], "colaborativo", "nao_verificado")])
+        fila, _ = governanca.listar_pendentes(self.con, status="nao_verificado")
+        self.assertEqual({p["id"] for p in fila}, {f"P-{misto}", f'P-{bundita["ponto_id"]}'})
+        self.assertIsNone(self.con.execute("PRAGMA foreign_key_check").fetchone())
+
+    ##-- BUNDITA DE URSO #{12} -- IP fornecido pelo cliente nao pode alterar sua quota sem proxy confiavel. ##
     def test_xff_nao_contorna_rate_limit(self):
         with patch.object(config, "TRUSTED_PROXIES", ()), patch.object(config, "SUBMISSAO_LIMITE", 2):
             for i in range(2):

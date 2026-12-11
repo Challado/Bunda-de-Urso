@@ -167,7 +167,7 @@ ENDPOINTS_DESC = {
     "/api/v1/status/coletores": "Diagnóstico dos leitores; exige sessão ou token de moderador.",
     "/api/v1/radares/download": "Arquivo diário radares.json.gz com ETag e Last-Modified.",
     "/api/v1/gestao/radar/{id}/cruzar": "Recruza contribuicao ativa, inclusive verificada, com fontes oficiais locais; gera sugestoes auditadas.",
-    "/api/v1/gestao/cruzamentos": "Recruza contribuições ativas em lotes de até 20 ou todas com limite=0; exige moderador.",
+    "/api/v1/gestao/cruzamentos": "Recruza envios ativos do Bundita em lotes de até 20 ou todos com limite=0. Exige moderador.",
     "/api/v1/radares": "Pontos de fiscalizacao (radar instalado) num raio.",
     "/api/v1/radares/submeter": ("Submissao PUBLICA de radar (sem token): "
                                   "entra como colaborativo/nao verificado e "

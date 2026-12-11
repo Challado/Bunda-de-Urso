@@ -5,6 +5,10 @@ moderador ou administrador. Abra **Cruzamentos → Cruzar todos os cadastros ati
 ou abra uma contribuição em **Radar → Cruzar com fontes oficiais**. Não precisa
 reenviar o cadastro nem desfazer sua verificação manual.
 
+O cruzamento em lote do painel percorre os envios do formulário público
+do Bundita de Urso. As coletas do MapaRadar fazem seu próprio cruzamento
+automático e registram as sugestões no detalhe dos pontos.
+
 A busca usa as fontes oficiais já importadas no banco local e o raio configurado
 em `radar.conf`, seção `governanca`, chave `raio_correspondencia_m`. Não consulta a
 internet nem exige IA. Somente registros com cadeia documental de fonte oficial
@@ -35,7 +39,7 @@ As operações passam por `web/api.pse` e exigem sessão ou token com escopo
 - `POST /api/v1/gestao/radar/{id}/cruzar`, corpo `{}`: recruza uma contribuição
   ativa, verificada ou não, e retorna `resultado` e `radar` atualizado.
 - `POST /api/v1/gestao/cruzamentos`, corpo `{}`: inicia uma passagem pelas
-  contribuições ativas, em lotes de até 20. Retorna `resultado.resultados`,
+  contribuições ativas do Bundita de Urso, em lotes de até 20. Retorna `resultado.resultados`,
   `processados`, `ate_id` e `proximo_cursor`. Enquanto houver cursor, envie
   `{"cursor": <proximo_cursor>, "ate_id": <ate_id>}`. Valores positivos de
   `limite` vão de 1 a 20. Use `limite=0` para cruzar todos os itens restantes
