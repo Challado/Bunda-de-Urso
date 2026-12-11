@@ -50,3 +50,31 @@ test('contribuição pública do Bundita aparece em roxo na home e no detalhe',a
   await expect(page.locator('.pill.nosso')).toHaveText('Bundita de Urso · contribuição pública');
   await expect(page.locator('#mapa path[stroke="#6d28d9"]')).toHaveAttribute('fill','#c4b5fd');
 });
+
+test('uma leitura do MapaRadar conserva sua origem no mapa e no detalhe',async({page,request})=>{
+  const modelo=await (await request.get('api.pse?rota=/api/v1/radares/P-1')).json();
+  const fonte={nome:'MapaRadar',natureza:'comunitaria',registros:[]};
+  const ponto={...modelo.resultado.pontos[0],id:'P-82290',procedencia:'colaborativo',
+    verificacao_status:'nao_verificado',fontes:[fonte],dados_por_fonte:[fonte],
+    localizacao:{latitude:-24.9533,longitude:-53.4552,qualidade:'nao_confirmada'}};
+  await carregarLeafletLocal(page);
+  await page.route('**/api.pse?**',async rota=>{
+    const caminho=new URL(rota.request().url()).searchParams.get('rota');
+    if(caminho==='/api/v1/radares' || caminho==='/api/v1/radares/P-82290'){
+      await rota.fulfill({json:{...modelo,resultado:{...modelo.resultado,pontos:[ponto]}}});
+    }else await rota.continue();
+  });
+  await page.goto('./?lat=-24.9556&lon=-53.4552&raio=500');
+  const marcador=page.locator('#mapa path[stroke="#075985"]');
+  await expect(marcador).toHaveAttribute('fill','#7dd3fc');
+  const aviso=page.locator('#problema');
+  if(await aviso.isVisible()) await aviso.click({position:{x:5,y:5}});
+  await marcador.click();
+  await expect(page.locator('.leaflet-popup-content .selo-origem')).toHaveText('MapaRadar');
+  await expect(page.locator('.leaflet-popup-content .selo-nosso')).toHaveCount(0);
+
+  await page.goto('detalhe.html?id=P-82290');
+  await expect(page.locator('.resumo .pill.origem')).toHaveText('MapaRadar');
+  await expect(page.locator('.pill.nosso')).toHaveCount(0);
+  await expect(page.locator('details.fonte summary')).toContainText('Fonte comunitária externa');
+});

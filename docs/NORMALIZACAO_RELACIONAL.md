@@ -5,6 +5,21 @@ arquivos ou criar FKs não demonstra, por si só, essas formas normais. Esta
 revisão corrige dependências redundantes identificadas no núcleo da coleta e
 corrige, separadamente, a resolução de identidade na escrita.
 
+## Política para alterações
+
+Toda alteração no banco deve revisar a granularidade das linhas, as chaves
+candidatas e as dependências funcionais afetadas. Grupos repetidos ocupam
+relações próprias. Cada atributo depende da chave inteira e os atributos
+transitivos são obtidos por JOIN ou view. Mantenha o LEFT JOIN quando a
+evidência complementar for opcional. Verifique as restrições e a migração
+nos dois motores.
+
+A resolução de duplicidades usa a view `DECISAO_DUPLICIDADE_VIGENTE` para
+obter a última decisão ativa de cada candidato. Um índice atende à busca, e
+o detalhe reutiliza a mesma resolução no histórico. Views compartilhadas,
+subconsultas, junções e índices devem ser avaliados pelo plano de execução e
+por medições, conforme a [política de consultas](../AGENTS.md#consultas-e-desempenho).
+
 ## Dependências corrigidas
 
 | Relação | Dependência e problema anterior | Representação atual |

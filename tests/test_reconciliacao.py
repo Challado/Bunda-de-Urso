@@ -64,6 +64,23 @@ class TestReconciliacao(BaseDedup):
         self.assertEqual(self.contar("EQUIPAMENTO"), 2)
         self.assertEqual(self.contar("DECISAO_DUPLICIDADE"), 1)
 
+    def test_view_escolhe_decisao_ativa_mais_recente_do_candidato(self):
+        self.preparar()
+        anterior = self.unificar()
+        candidato = self.candidato()
+        posterior = db.insert(self.con, "DECISAO_DUPLICIDADE", {
+            "candidato_id": candidato, "decisao": "manter_separados",
+            "fundamentacao": "Revisão mais recente", "ator": "revisor",
+            "decidida_em": "2026-12-11T12:00:00+00:00",
+        })
+        vigente = "SELECT id FROM DECISAO_DUPLICIDADE_VIGENTE WHERE candidato_id=?"
+        self.assertEqual(db.scalar(self.con, vigente, (candidato,)), posterior)
+        self.assertEqual(VisaoCanonica(self.con).aliases("ponto"), [])
+        self.con.execute("UPDATE DECISAO_DUPLICIDADE SET revertida_em=? WHERE id=?",
+                         ("2026-12-11T12:05:00+00:00", posterior))
+        self.assertEqual(db.scalar(self.con, vigente, (candidato,)), anterior)
+        self.assertEqual(VisaoCanonica(self.con).aliases("ponto"), [self.pontos[1]])
+
     def test_identidade_fisica_nao_funde_pontos(self):
         self.preparar()
         self.unificar(escopo="equipamento")

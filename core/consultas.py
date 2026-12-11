@@ -140,19 +140,19 @@ def _pontos_inferidos_dentro(conn, lat, lon, raio, extra, params):
 
     Devolve lista de ``(distancia_m, row)`` no mesmo formato de ``_PONTO_SQL``.
     """
+    calibracao = georesolver.calibracao()
+    vias_calibradas = [via for via, ancoras in calibracao.items() if len(ancoras) >= 2]
+    if not vias_calibradas:
+        return []
     sql = ("SELECT p.id AS ponto_id, v.codigo AS via_codigo, p.km AS km "
            "FROM PONTO_FISCALIZACAO p JOIN VIA v ON v.id=p.via_id "
            "LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id "
            "LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id "
-           "WHERE p.posicao_id IS NULL AND p.km IS NOT NULL")
+           "WHERE v.codigo IN ({ids}) AND p.posicao_id IS NULL AND p.km IS NOT NULL")
     if extra:
         sql += " AND " + " AND ".join(extra)
-    candidatos = dbmod.query_all(conn, sql, params)
-    if not candidatos:
-        return []
-    calibracao = georesolver.calibracao()
     dentro = {}
-    for c in candidatos:
+    for c in dbmod.consultar_ids(conn, sql, vias_calibradas, params):
         try:
             res = georesolver.resolver(c["via_codigo"], c["km"],
                                        calibracao=calibracao)
@@ -902,7 +902,7 @@ def buscar_ponto_por_id(conn, pid_str, *, incluir_ocultos=False):
         if correspondencia["divergencias"]:
             registro["confianca"] = "conflitante"
         from .governanca import historico
-        registro['historico_atualizacoes'] = historico(conn, pid, publico=True, preparar=False)
+        registro['historico_atualizacoes'] = historico(conn, pid, publico=True, preparar=False, visao=visao)
         registro["dados_por_fonte"] = _dados_por_fonte(
             conn, pid, visao, [v["fonte_registro_id"] for v in origens], correspondencia["registros_relacionados"])
         registro["fontes"] = _unicos(registro["fontes"] + [v["fonte"] for v in origens if v["fonte"]])

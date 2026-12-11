@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## Origem dos marcadores e tempo de consulta
+
+- Reserve o rótulo Bundita de Urso aos envios da interface. Mostre as fontes externas, como MapaRadar, com identidade própria no mapa e no detalhe.
+- Consulte decisões vigentes de duplicidade numa view indexada pela relação de origem e reutilize a resolução de identidade no histórico do detalhe. Consulte apenas vias calibradas ao procurar posições inferidas.
+- Registre a revisão de 1FN, 2FN e 3FN como política para alterações no banco.
+
 ## Pendências da auditoria de 10/12/2026
 
 - Habilite o MapaRadar no padrão da instalação, preserve a opção de desligar e aceite leituras parciais com até 5% de rejeitados.

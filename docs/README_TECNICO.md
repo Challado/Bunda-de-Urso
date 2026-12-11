@@ -168,9 +168,9 @@ não são copiadas. A origem do complemento fica na auditoria e na proveniência
 do detalhe; o novo ponto continua não verificado. Vários candidatos geram
 sugestões de correspondência, sem complementação automática.
 
-O Bundita de Urso usa a ingestão autenticada do cadastro próprio.
-Contribuições públicas e registros recebidos do Traseiro de Urso têm fontes
-e fluxos de revisão próprios no mesmo banco. O motor e os caminhos vêm
+O Bundita de Urso reúne os cadastros do formulário público. A importação
+autenticada, o MapaRadar e os registros do Traseiro de Urso têm procedência
+própria no mesmo banco. O motor e os caminhos vêm
 do `radar.conf` instalado. [Bundita de Urso](BUNDITA_DE_URSO.md) · [Traseiro de Urso](TRASEIRO_DE_URSO.md)
 
 ### 5. Serialização

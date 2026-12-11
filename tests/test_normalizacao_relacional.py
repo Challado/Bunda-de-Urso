@@ -38,6 +38,14 @@ class TestNormalizacaoRelacional(apoio.BaseDedup):
             y, ry = self.observar(self.b, **campos)
         return x, rx, y, ry
 
+    def test_detalhe_reaproveita_a_resolucao_de_identidade_no_historico(self):
+        x, _ = self.observar(self.a)
+        with patch("core.consultas.VisaoCanonica", wraps=consultas.VisaoCanonica) as construir:
+            with patch("core.identidade.VisaoCanonica", side_effect=AssertionError("histórico refez o grafo")):
+                detalhe = consultas.buscar_ponto_por_id(self.con, x["ponto_id"])
+        construir.assert_called_once_with(self.con)
+        self.assertEqual(detalhe["historico_atualizacoes"], [])
+
     def test_reusa_equipamento_entre_fontes_sem_fundir_pontos(self):
         x, rx = self.observar(self.a)
         y, ry = self.observar(self.b)

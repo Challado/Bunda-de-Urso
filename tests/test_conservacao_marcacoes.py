@@ -100,9 +100,11 @@ class TestConservacaoMarcacoes(unittest.TestCase):
     def test_coordenada_inferida_valida_tambem_e_preservada(self):
         self.con.execute("UPDATE PONTO_FISCALIZACAO SET posicao_id=NULL WHERE id=2")
         resolucao = {"status": "ok", "lat": -25.01, "lon": -54}
-        with patch("core.georesolver.calibracao", return_value={}), \
+        via = db.scalar(self.con, "SELECT v.codigo FROM VIA v JOIN PONTO_FISCALIZACAO p ON p.via_id=v.id WHERE p.id=2")
+        with patch("core.georesolver.calibracao", return_value={via: [{}, {}]}), \
                 patch("core.georesolver.resolver", return_value=resolucao):
             antes = self.marcacoes(lat=-25.01)
+            self.assertTrue(antes)
             self.cenario.unificar()
             self.assertEqual(self.marcacoes(lat=-25.01), antes)
 

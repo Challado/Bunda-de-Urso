@@ -41,18 +41,19 @@ class VisaoCanonica:
         self.grupos = {tipo: {} for tipo in TIPOS}
         self.separacoes = {tipo: set() for tipo in TIPOS}
         self.decisoes = []
-        rows = db.query_all(conn, """
-            SELECT d.*, c.registro_a_id, c.registro_b_id, c.estado,
-                   c.evidencias_resumo
-            FROM DECISAO_DUPLICIDADE d
+        separacoes = []
+        for row in conn.execute("""
+            SELECT d.id, d.candidato_id, d.decisao, d.observacoes, c.registro_a_id,
+                   c.registro_b_id, c.estado,
+                   CASE WHEN d.decisao='unificar' THEN c.evidencias_resumo END AS evidencias_resumo
+            FROM DECISAO_DUPLICIDADE_VIGENTE d
             JOIN CANDIDATO_DUPLICIDADE c ON c.id=d.candidato_id
-            WHERE d.revertida_em IS NULL AND d.decisao='unificar'
-              AND NOT EXISTS (
-                SELECT 1 FROM DECISAO_DUPLICIDADE posterior
-                WHERE posterior.candidato_id=d.candidato_id
-                  AND posterior.revertida_em IS NULL AND posterior.id>d.id)
-            ORDER BY d.id""")
-        for row in rows:
+            WHERE d.decisao IN ('unificar', 'manter_separados')
+            ORDER BY d.id
+        """):
+            if row["decisao"] == "manter_separados":
+                separacoes.append(row)
+                continue
             obs = objeto(row["observacoes"])
             # Compatibilidade com decisoes aplicadas antes de existir escopo.
             legado = ("escopo" not in obs and row["estado"] == "consolidado"
@@ -92,15 +93,22 @@ class VisaoCanonica:
                     raiz(ids[0])
             if not parents:
                 continue
-            oficiais = {r[0] for r in conn.execute("""
-                SELECT DISTINCT v.%s FROM %s v
+            consulta = """
+                SELECT DISTINCT v.{coluna} FROM {tabela} v
                 JOIN REGISTRO_FONTE r ON r.id=v.registro_id
                 JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
                 JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
                 JOIN FONTE f ON f.id=rf.fonte_id
                 JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
-                WHERE v.decisao_id IS NULL AND n.codigo='oficial'
-                """ % (coluna, tabela))}
+                WHERE v.{coluna} {filtro} AND v.decisao_id IS NULL AND n.codigo='oficial'
+            """
+            if db.e_postgres(conn):
+                linhas = conn.execute(consulta.format(coluna=coluna, tabela=tabela, filtro="= ANY(?)"),
+                                      (list(parents),))
+            else:
+                linhas = db.consultar_ids(conn, consulta.format(coluna=coluna, tabela=tabela, filtro="IN ({ids})"),
+                                          parents)
+            oficiais = {r[0] for r in linhas}
             componentes = {}
             for item in parents:
                 componentes.setdefault(raiz(item), []).append(item)
@@ -108,28 +116,20 @@ class VisaoCanonica:
                 canonico = min(membros, key=lambda i: (i not in oficiais, i))
                 self.grupos[tipo][canonico] = sorted(membros)
                 self.mapas[tipo].update({item: canonico for item in membros})
-        self._validar_separacoes(conn)
+        self._validar_separacoes(conn, separacoes)
         if db.tabela_existe(conn, "EQUIPAMENTO_ALIAS"):
             for alias, eid in conn.execute("SELECT alias_id, equipamento_id FROM EQUIPAMENTO_ALIAS"):
                 self.mapas["equipamento"][alias] = self.canonico("equipamento", eid)
 
 
     ##-- BUNDITA DE URSO #{3} -- Unificacoes transitivas nao podem contrariar uma decisao ativa de manter separados. ##
-    def _validar_separacoes(self, conn):
-        for row in conn.execute("""
-                SELECT d.*, c.registro_a_id, c.registro_b_id
-                FROM DECISAO_DUPLICIDADE d
-                JOIN CANDIDATO_DUPLICIDADE c ON c.id=d.candidato_id
-                WHERE d.decisao='manter_separados' AND d.revertida_em IS NULL
-                  AND NOT EXISTS (SELECT 1 FROM DECISAO_DUPLICIDADE posterior
-                    WHERE posterior.candidato_id=d.candidato_id
-                      AND posterior.revertida_em IS NULL AND posterior.id>d.id)
-                """):
+    def _validar_separacoes(self, conn, decisoes):
+        for row in decisoes:
             obs = objeto(row["observacoes"])
             for tipo in ESCOPOS.get(obs.get("escopo") or "ambos", ()):
                 entidades = obs.get("entidades", {}).get(tipo, {})
-                a, b = (entidades.get(str(row[chave]), originais(conn, tipo, row[chave]))
-                        for chave in ("registro_a_id", "registro_b_id"))
+                a, b = (entidades[str(rid)] if str(rid) in entidades else originais(conn, tipo, rid)
+                        for rid in (row["registro_a_id"], row["registro_b_id"]))
                 if {self.canonico(tipo, i) for i in a} & {self.canonico(tipo, i) for i in b}:
                     raise ValueError("unificacao conflita com decisao ativa de manter separados (%s)" % row["id"])
                 self.separacoes[tipo].update(

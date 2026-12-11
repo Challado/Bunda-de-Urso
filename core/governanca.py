@@ -638,14 +638,14 @@ def registrar_alteracao(conn, ponto_id, ctx, tipo, motivo=None, campos=None,
     dbmod.confirmar(conn)
 
 
-def historico(conn, ponto_id, publico=False, *, preparar=True):
+def historico(conn, ponto_id, publico=False, *, preparar=True, visao=None):
     if preparar:
         garantir_esquema(conn)
     if not dbmod.tabela_existe(conn, 'RADAR_ALTERACAO'):
         return []
     out = []
     from .identidade import VisaoCanonica
-    membros = VisaoCanonica(conn).membros('ponto', ponto_id)
+    membros = (visao or VisaoCanonica(conn)).membros('ponto', ponto_id)
     linhas = dbmod.consultar_ids(conn,
             "SELECT id, ponto_id, quem_usuario_id, quem_token_id, quem_rotulo, "
             "quando, tipo, motivo, campos_json, ip FROM RADAR_ALTERACAO "

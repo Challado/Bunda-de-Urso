@@ -33,16 +33,14 @@ ao Bunda de Urso e respeito às condições das fontes originais.
 
 ## Bundita de Urso
 
-O **Bundita de Urso** é o cadastro próprio de uma instalação. O operador
-usa a API de escrita autenticada para incluir dados, como uma vistoria da
-equipe em um ponto de fiscalização. O Radar guarda esses registros com
-origem de cadastro próprio, no mesmo banco que armazena as coletas oficiais.
+O **Bundita de Urso** recebe cadastros feitos por pessoas no formulário
+**Cadastrar radar**. O formulário entrega um protocolo. Após o processamento,
+os pontos aceitos aparecem como contribuições não verificadas, com fonte e
+histórico próprios. A equipe pode revisar os envios e cruzá-los com publicações
+oficiais. Importações autenticadas, MapaRadar e outras fontes têm procedência
+própria no mapa e no detalhe.
+[Cadastrar radar](https://servidor3.lucas.inf.br/openclaw/radar/cadastro.html) · [Guia do Bundita](docs/BUNDITA_DE_URSO.md)
 
-O formulário público também usa o nome Bundita de Urso. Ele recebe sugestões
-em uma fila e devolve um protocolo. Após o processamento, os cadastros
-aceitos entram como **colaborativos não verificados**, com fonte e histórico
-próprios. No painel, a equipe pode revisar a contribuição e cruzá-la com
-publicações oficiais. [Cadastrar radar](https://servidor3.lucas.inf.br/openclaw/radar/cadastro.html) · [Guia do Bundita](docs/BUNDITA_DE_URSO.md)
 
 ## Traseiro de Urso
 
