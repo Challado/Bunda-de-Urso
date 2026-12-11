@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## Links de mapas
+
+- Acrescente Google Satélite, Waze, Apple Mapas e Mapillary aos destinos
+  compartilhados da consulta e dos detalhes. Os testes conferem a nova ordem,
+  as coordenadas enviadas e o encaixe dos nove links no popup.
+
 ## MapaRadar e fila de vistoria
 
 - Libere automaticamente os pontos do MapaRadar como colaborativos de fonte

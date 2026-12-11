@@ -6,8 +6,10 @@ acionamento manual. A matriz é definida em `tests/e2e/resolucoes.cjs`:
 jobs (navegador × celular/tablet/PC). Cada grupo continua mesmo se outro falhar.
 Não usa dados, credenciais, nginx ou banco da produção.
 
-A matriz também confere o snapshot sem resumo redundante, os cinco links de mapas
+A matriz também confere o snapshot sem resumo redundante, os nove links de mapas
 do local consultado e do seu marcador, e o retorno à home pelo ícone do urso.
+A lista começa com OpenStreetMap, Google Maps, Google Satélite, Street View,
+Waze, Apple Mapas, Bing Mapas e Bing Streetside, e termina com Mapillary.
 Os links da lista e do mapa abrem os detalhes em outra aba: os botões do topo
 e do fim fecham os detalhes sem perder coordenadas, raio, resultados ou rolagem
 da consulta original, por clique no PC e toque nas telas móveis.
@@ -65,7 +67,9 @@ No PC, permanece o ajuste para caber na tela e a lista recolhível quando necess
   aqui, envio simplificado, links de detalhes ou estados do status.
 - Cadastro sem HTTP 202/protocolo, fila sem processamento, detalhes inacessíveis
   ou popup do estado que não abre.
-- Links de Bing Mapas e Bing Streetside nos detalhes fora da área acessível da tela.
+- Popup de radar que ultrapassa a largura da tela ou cujo botão de fechar fica
+  inacessível. Links de Bing Mapas, Bing Streetside e Mapillary nos detalhes
+  devem ficar acessíveis depois de rolar.
 - Aviso que não muda ao passar de radares para nenhum radar e de volta, ou aviso
   repetido quando a categoria da busca permanece a mesma.
 - Lista que perde a posição de leitura ao recalcular o tamanho.

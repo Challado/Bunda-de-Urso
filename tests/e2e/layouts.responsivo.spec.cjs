@@ -85,9 +85,22 @@ test('um radar, controles e links cabem na largura e preservam mapa legivel',asy
   const radar=page.locator('.leaflet-overlay-pane path[stroke="#c0392b"]').first();
   await radar.scrollIntoViewIfNeeded();
   await acionar(radar,info);
-  await conferirMapas(page.locator('.leaflet-popup-content .links-mapas'),-24.9556,-53.4552);
+  const popup=page.locator('.leaflet-popup');
+  const mapas=popup.locator('.links-mapas');
+  await conferirMapas(mapas,-24.9556,-53.4552);
+  await expect.poll(()=>popup.evaluate(el=>{
+    const caixa=el.getBoundingClientRect();
+    const conteudo=el.querySelector('.leaflet-popup-content');
+    return caixa.left>=-1&&caixa.right<=innerWidth+1&&conteudo.scrollWidth<=conteudo.clientWidth+1;
+  })).toBe(true);
+  const mapillary=mapas.getByRole('link',{name:'Mapillary',exact:true});
+  await mapillary.scrollIntoViewIfNeeded();
+  await expect(mapillary).toBeInViewport();
   await abrirEVoltar(page,page.locator('.leaflet-popup-content a.detalhe'),'topo',el=>acionar(el,info));
-  await page.locator('.leaflet-popup-close-button').click();
+  const fechar=popup.locator('.leaflet-popup-close-button');
+  await expect(fechar).toBeInViewport({ratio:1});
+  await acionar(fechar,info);
+  await expect(popup).toBeHidden();
   await semOverflowHorizontal(page);
   if(tela(info).width>=768&&tela(info).height>=720)await expect(page.locator('#painelResultados')).not.toHaveClass(/recolhivel/);
   const m=await medidas(page);
@@ -255,11 +268,12 @@ test('cadastro simplificado recebe protocolo e permite abrir os detalhes em cada
   const atual=await (await page.request.get('api.pse?rota=/api/v1/radares/envios/'+protocolo)).json();
   await page.goto('detalhe.html?id='+atual.resultado.resultado.cadastros[0].id);
   await expect(page.locator('h1')).toContainText('Radar');
-  for(const nome of ['Bing Mapas','Bing Streetside']){
+  for(const nome of ['Bing Mapas','Bing Streetside','Mapillary']){
     const link=page.locator('.mapas-principais').getByRole('link',{name:nome,exact:true});
     await link.scrollIntoViewIfNeeded();
     await expect(link).toBeInViewport();
   }
+  await semOverflowHorizontal(page);
   await semOverflowHorizontal(page);
   await acionar(page.getByRole('link',{name:'Voltar à home',exact:true}),info);
   await expect(page).toHaveURL(/\/openclaw\/radar\/$/);

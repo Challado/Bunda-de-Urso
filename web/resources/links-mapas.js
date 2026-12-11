@@ -20,9 +20,13 @@
     var links = [
       ["https://www.openstreetmap.org/?mlat=" + lat + "&mlon=" + lon + "#map=18/" + lat + "/" + lon, "OpenStreetMap"],
       ["https://www.google.com/maps/search/?api=1&query=" + posicao, "Google Maps"],
+      ["https://www.google.com/maps/@?api=1&map_action=map&center=" + posicao + "&zoom=19&basemap=satellite", "Google Satélite"],
       ["https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=" + posicao, "Street View"],
+      ["https://www.waze.com/ul?ll=" + posicao + "&zoom=17", "Waze"],
+      ["https://maps.apple.com/?ll=" + posicao + "&q=Radar", "Apple Mapas"],
       ["https://www.bing.com/maps?cp=" + lat + "~" + lon + "&lvl=18&style=r", "Bing Mapas"],
-      ["https://www.bing.com/maps?cp=" + lat + "~" + lon + "&lvl=18&style=x", "Bing Streetside"]
+      ["https://www.bing.com/maps?cp=" + lat + "~" + lon + "&lvl=18&style=x", "Bing Streetside"],
+      ["https://www.mapillary.com/app/?lat=" + lat + "&lng=" + lon + "&z=17", "Mapillary"]
     ];
     return "<span class='links-mapas'>" + links.map(function(link){
       return "<a href='" + esc(link[0]) + "' target='_blank' rel='noopener noreferrer'>" + link[1] + "</a>";
