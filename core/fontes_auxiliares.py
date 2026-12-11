@@ -68,6 +68,7 @@ def status():
             "pagina": f"{extrair_maparadar.ORIGEM}/{uf.lower()}/",
             "estado": ultima.get("estado", "nunca_coletado") if erro is None else "indisponivel",
             "proxima_coleta": proxima,
+            "total_rejeitados": ultima.get("total_rejeitados"),
             "ultima_tentativa": ultima or None,
             "ultimo_sucesso": salvo.get("ultimo_sucesso"),
             "historico": salvo.get("historico", []),
@@ -79,7 +80,7 @@ def _concluir(estado, uf, tentativa):
     local = estado["ufs"][uf]
     local["ultima_tentativa"] = tentativa
     local["historico"] = [tentativa, *local.get("historico", [])][:TENTATIVAS_NO_PAINEL]
-    if tentativa["estado"] == "ok":
+    if tentativa["estado"] == "ok" or (tentativa["estado"] == "parcial" and "ingestao" in tentativa):
         local["ultimo_sucesso"] = tentativa
 
 
@@ -135,15 +136,18 @@ def _coletar(arquivo_estado, estado, inicio):
             total_por_tipo=resultado["total_por_tipo"],
             total_rejeitados=len(resultado["rejeitados"]),
         )
-        if tentativa["estado"] == "ok":
+        leitura_parcial = tentativa["estado"] == "parcial"
+        # O total anunciado inclui os rejeitados. Compare inteiros para incluir exatamente 5%.
+        toleravel = tentativa["total_rejeitados"] * 20 <= tentativa["total_marcadores"]
+        if tentativa["estado"] == "ok" or (leitura_parcial and toleravel):
             atualizacoes._atomico(_arquivo(uf + ".json"), {
                 **resultado, "coletado_em": atualizacoes.agora(),
             })
             tentativa["ingestao"] = _ingerir(uf, resultado["pontos"], bruto[0])
             if tentativa["ingestao"]["estado"] == "erro":
                 tentativa.update(estado="erro", erro="A ingestão auxiliar rejeitou o lote.")
-        elif tentativa["estado"] == "parcial":
-            tentativa["erro"] = "O arquivo contém marcadores inválidos."
+        elif leitura_parcial:
+            tentativa["erro"] = "Ingestão suspensa: mais de 5% dos marcadores da UF foram rejeitados."
         else:
             tentativa["erro"] = "O arquivo não trouxe marcadores."
     except Exception as exc:

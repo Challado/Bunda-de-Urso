@@ -4,7 +4,7 @@ Este adendo registra as decisões da revisão de 10/10/2026. Consulte os
 guias atuais para operação, cobertura, contribuições e integração.
 [Configuração](CONFIGURACAO.md) · [Status das fontes](STATUS.md) · [API](API_E_EXPORTACAO.md) · [Bundita de Urso](BUNDITA_DE_URSO.md) · [Traseiro de Urso](TRASEIRO_DE_URSO.md)
 
-1. FONTES: o cadastro oficial usa publicações de órgãos competentes. O MapaRadar é uma fonte colaborativa opcional, com cadastro separado e revisão no painel Cruzamentos. Sua ativação depende de autorização da fonte para a coleta e a publicação.
+1. FONTES: o cadastro oficial usa publicações de órgãos competentes. O MapaRadar é uma fonte colaborativa habilitada por padrão, com cadastro separado e revisão no painel Cruzamentos.
 2. INVENTÁRIO: `config/fontes_nacionais_27ufs.json` contém pelo menos uma referência por UF, mas NÃO demonstra cobertura estadual; as fontes municipais não podem ser extrapoladas para todos os municípios. `config/fontes_oficiais_prioritarias_2026-10-10.json` traz links oficiais com formatos e ressalvas específicos.
 3. AUDITORIA: executar `python3 tools/auditar_fontes_estaduais.py --online --saida /tmp/radar_auditoria_ufs.json` em Debian com internet; revisar candidatos e efetuar a coleta em conectores reais. O auditor somente testa páginas e extrai links; não baixa bases integrais nem altera banco.
 4. IMPORTADORES PENDENTES: cada fonte exige confirmar URLs definitivas, data de publicação, MIME/magic, nomes de colunas, EPSG/CRS, histórico, licenciamento, tipo de equipamento, limites de velocidade, distâncias, múltiplas faixas, status, número de série e registros publicados. Não habilitar automaticamente uma fonte só por existir URL.

@@ -86,7 +86,7 @@ max_paginas_grandes = 12
 pagina_grande_min = 150
 
 [maparadar]
-habilitado = 0
+habilitado = 1
 
 [coleta]
 # Validação de certificados HTTPS dos coletores: 0 desliga, 1 liga.

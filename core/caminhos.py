@@ -109,7 +109,7 @@ PADROES = {
     ("abuso", "janela_segundos"): "600",
     ("abuso", "max_paginas_grandes"): "12",
     ("abuso", "pagina_grande_min"): "150",
-    ("maparadar", "habilitado"): "0",
+    ("maparadar", "habilitado"): "1",
     ("coleta", "max_bytes"): "52428800",
     ("coleta", "timeout"): "30",
     ("coleta", "tentativas"): "3",

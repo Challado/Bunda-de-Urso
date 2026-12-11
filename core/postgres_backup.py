@@ -109,15 +109,21 @@ def _definicao_coluna(coluna, identidades):
     return definicao
 
 
-def _dados(conn, arquivo, tabela, colunas, *, espelho=False):
+def _dados(conn, arquivo, tabela, colunas, *, esquema, espelho=False):
     nomes = [c[1] for c in colunas if not c[5]]
     projeccoes = {}
+    anonimizar_documentos = False
     if espelho:
-        from .db import CAMPOS_PRIVADOS_ESPELHO, SEM_LINHAS_ESPELHO
+        from .db import CAMPOS_PRIVADOS_ESPELHO, PAYLOAD_PRIVADO_ESPELHO, SEM_LINHAS_ESPELHO
+        from .privacidade import anonimizar_payload
         nome_tabela = tabela.as_string().rsplit(".", 1)[-1].strip('"')
         if nome_tabela in SEM_LINHAS_ESPELHO:
             return
         projeccoes = CAMPOS_PRIVADOS_ESPELHO.get(nome_tabela, {})
+        anonimizar_documentos = nome_tabela == "payload_fonte"
+        if anonimizar_documentos:
+            documento = sql.Identifier("payload_original")
+            nomes.remove(documento)
     if not nomes:
         # PostgreSQL permite tabelas sem colunas e tabelas só com colunas geradas.
         total = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(tabela)).fetchone()[0]
@@ -136,13 +142,24 @@ def _dados(conn, arquivo, tabela, colunas, *, espelho=False):
         literal.format(coluna=sql.SQL("(" + projeccoes[nome.as_string().strip('"')] + ")")
                        if nome.as_string().strip('"') in projeccoes else nome) for nome in nomes)
     consulta = sql.SQL("SELECT concat_ws(', ', {}) FROM {}").format(campos, tabela)
+    if anonimizar_documentos:
+        consulta = sql.SQL("SELECT concat_ws(', ', {}), payload_original, {} FROM {} AS p").format(
+            campos, sql.SQL(PAYLOAD_PRIVADO_ESPELHO).format(
+                prefixo=sql.SQL("{}.").format(sql.Identifier(esquema))), tabela)
+        nomes.append(documento)
     colunas_sql = sql.SQL(", ").join(nomes).as_string()
     sobrescrever = " OVERRIDING SYSTEM VALUE" if any(c[4] for c in colunas) else ""
     prefixo = f"INSERT INTO {tabela.as_string()} ({colunas_sql}){sobrescrever} VALUES\n"
     with conn.cursor(name="radar_backup_dados") as cur:
         cur.execute(consulta)
         while linhas := cur.fetchmany(256):
-            arquivo.write(prefixo + ",\n".join(f"({linha[0]})" for linha in linhas) + ";\n")
+            if anonimizar_documentos:
+                valores = (campos_sql + ", " + sql.Literal(
+                    anonimizar_payload(texto) if privado else texto).as_string(conn)
+                           for campos_sql, texto, privado in linhas)
+            else:
+                valores = (linha[0] for linha in linhas)
+            arquivo.write(prefixo + ",\n".join(f"({linha})" for linha in valores) + ";\n")
 
 
 def _vistas(conn, vistas):
@@ -248,7 +265,7 @@ def exportar(conn, esquema, temporario, *, espelho=False):
                 escrever(f"ALTER SEQUENCE {nome} OWNED BY {tabela}.{coluna}")
 
         for oid, (tabela, _) in tabelas.items():
-            _dados(conn, arquivo, tabela, colunas[oid], espelho=espelho)
+            _dados(conn, arquivo, tabela, colunas[oid], esquema=esquema, espelho=espelho)
         _restricoes_e_indices(conn, escrever, tabelas)
         for definicao in _vistas(conn, vistas):
             escrever(definicao)

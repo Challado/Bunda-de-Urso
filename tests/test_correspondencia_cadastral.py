@@ -51,12 +51,12 @@ class TestCorrespondenciaCadastral(apoio.BaseDedup):
         self.assertEqual(d['velocidade_leves'],60)
         self.assertEqual(d['velocidade_pesados'],60)
 
-    def test_antt_preserva_a_linha_e_suprime_velocidade_suspeita(self):
+    def test_antt_encaminha_valor_publicado_ao_normalizador_central(self):
         for velocidade in (10, 39, 59, 61):
             with self.subTest(velocidade=velocidade):
                 raw = dict(self.raw["antt"], velocidade_leve=str(velocidade))
                 normalizado = self.adaptadores["antt"].normalizar(0, raw)
-                self.assertIsNone(normalizado["velocidade_leves"])
+                self.assertEqual(normalizado["velocidade_leves"], velocidade)
                 self.assertEqual(normalizado["velocidade_pesados"], 60)
                 self.assertEqual(raw["velocidade_leve"], str(velocidade))
 

@@ -10,6 +10,24 @@ VERSAO = 'recoleta-exata-1'
 VERSAO_LOCAL_INMETRO = 'recoleta-local-inmetro-1'
 
 
+def hash_artefato_envio(registros, *, ordenar=False):
+    bruto = json.dumps(registros, ensure_ascii=False, separators=(",", ":"), sort_keys=ordenar)
+    return hashlib.sha256(bruto.encode("utf-8")).hexdigest()
+
+
+def reenvio_legado(conn, fonte, recurso, digest, total):
+    """Recupera o mesmo cadastro quando o bruto antigo ainda continha contato."""
+    return db.scalar(conn, """
+        SELECT a.id FROM ARTEFATO_COLETA_DETALHE a
+        JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+        JOIN FONTE f ON f.id=rf.fonte_id
+        JOIN REGISTRO_FONTE r ON r.artefato_id=a.id
+        JOIN VINCULO_REGISTRO_PONTO vp ON vp.registro_id=r.id AND vp.decisao_id IS NULL
+        WHERE f.nome=? AND rf.nome=? AND a.hash_sha256=?
+        GROUP BY a.id HAVING COUNT(DISTINCT r.id)=?
+    """, (fonte, recurso, digest, total))
+
+
 def chave(nome, raw, d, *, legado=False):
     """Chave da mesma observação, independente de certificado ou concessionária."""
     if nome.startswith('INMETRO / PSIE'):

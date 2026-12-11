@@ -93,6 +93,10 @@ def to_float(v):
         return None
 
 
+def velocidade_regulamentada(valor):
+    return valor is not None and 20 <= valor <= 120 and valor % 10 == 0
+
+
 def to_velocidade(v):
     """Converte velocidade publicada em texto livre para float.
 
@@ -103,7 +107,7 @@ def to_velocidade(v):
         return None
     if isinstance(v, (int, float)):
         return float(v)
-    m = re.search(r"\d+(?:[.,]\d+)?", str(v))
+    m = re.search(r"-?\d+(?:[.,]\d+)?", str(v))
     if not m:
         return None
     s = m.group(0)
@@ -466,7 +470,7 @@ def _equipamento_do_ponto(conn, ponto_id, tipo_radar_id, numero_serie, modelo_id
 
 
 def inserir_normalizado(conn, registro_id, d, fonte_id=None,
-                        reutilizar_identidade=True):
+                        reutilizar_identidade=True, *, execucao_id=None):
     """Insere OU atualiza o ponto normalizado (dict `d`), preservando evidencia.
 
     Identidade externa (spec 8.2): quando o registro traz `identificador` e uma
@@ -594,29 +598,34 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
                              ("pesados", "velocidade_pesados"),
                              ("geral", "velocidade_geral")):
         val = d.get(chave)
-        # velocidade publicada fora da faixa plausivel (0..350) fica so no
-        # payload bruto, nunca num LIMITE_VELOCIDADE invalido.
-        if val is not None and 0 < val <= 350:
-            cat_id = dbmod.domain_id(conn, "CATEGORIA_VEICULO", categoria)
-            limite = {
-                "categoria_veiculo_id": cat_id,
-                "velocidade_kmh": val,
-                "registro_fonte_id": registro_id,
-            }
-            # exatamente um entre ponto_id/faixa_id (CHECK T28)
-            if faixa_id is not None:
-                limite["faixa_id"] = faixa_id
-                campos = {"faixa_id": faixa_id,
-                          "categoria_veiculo_id": cat_id,
-                          "velocidade_kmh": val}
-            else:
-                limite["ponto_id"] = ponto_id
-                campos = {"ponto_id": ponto_id,
-                          "categoria_veiculo_id": cat_id,
-                          "velocidade_kmh": val}
-            lid, _ = _obter_ou_inserir(conn, "LIMITE_VELOCIDADE", campos,
-                                       limite)
-            limites.append(lid)
+        if val is None:
+            continue
+        if not velocidade_regulamentada(val):
+            dbmod.registrar_erro_validacao(
+                conn, registro_id, execucao_id, "limite_velocidade_invalido",
+                f"Limite de {val} km/h fora dos múltiplos de 10 entre 20 e 120 km/h.",
+                campo=chave, severidade="aviso")
+            continue
+        cat_id = dbmod.domain_id(conn, "CATEGORIA_VEICULO", categoria)
+        limite = {
+            "categoria_veiculo_id": cat_id,
+            "velocidade_kmh": val,
+            "registro_fonte_id": registro_id,
+        }
+        # exatamente um entre ponto_id/faixa_id (CHECK T28)
+        if faixa_id is not None:
+            limite["faixa_id"] = faixa_id
+            campos = {"faixa_id": faixa_id,
+                      "categoria_veiculo_id": cat_id,
+                      "velocidade_kmh": val}
+        else:
+            limite["ponto_id"] = ponto_id
+            campos = {"ponto_id": ponto_id,
+                      "categoria_veiculo_id": cat_id,
+                      "velocidade_kmh": val}
+        lid, _ = _obter_ou_inserir(conn, "LIMITE_VELOCIDADE", campos,
+                                   limite)
+        limites.append(lid)
 
     # regime de fiscalizacao
     modalidade = d.get("modalidade")

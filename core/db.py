@@ -301,8 +301,28 @@ CAMPOS_PRIVADOS_ESPELHO = {
 SEM_LINHAS_ESPELHO = frozenset({"sessao"})
 
 
+# Alias p identifica o documento corrente nos dois motores. Se houver
+# qualquer vínculo não oficial, proteja o documento compartilhado também.
+PAYLOAD_PRIVADO_ESPELHO = """
+EXISTS (
+    SELECT 1 FROM {prefixo}registro_fonte r
+    JOIN {prefixo}artefato_coleta a ON a.id=r.artefato_id
+    JOIN {prefixo}recurso_fonte rf ON rf.id=a.recurso_id
+    JOIN {prefixo}fonte f ON f.id=rf.fonte_id
+    JOIN {prefixo}natureza_fonte n ON n.id=f.natureza_id
+    WHERE r.hash_registro=p.hash_registro AND n.codigo<>'oficial'
+)
+"""
+
+
 def anonimizar_espelho_sqlite(conn):
+    from .privacidade import anonimizar_payload
+
+    conn.create_function("anonimizar_payload", 1, anonimizar_payload, deterministic=True)
     with transacao(conn):
+        if tabela_existe(conn, "PAYLOAD_FONTE"):
+            conn.execute("UPDATE PAYLOAD_FONTE AS p SET payload_original=anonimizar_payload(payload_original) WHERE "
+                         + PAYLOAD_PRIVADO_ESPELHO.format(prefixo=""))
         for tabela in SEM_LINHAS_ESPELHO:
             if tabela_existe(conn, tabela):
                 conn.execute(f"DELETE FROM {tabela}")
@@ -392,6 +412,16 @@ def inserir_registro_fonte(conn, dados):
                                   (hash_registro,)) != texto:
         raise ErroIntegridade("Um hash de registro aponta para dois documentos diferentes.")
     return insert(conn, "REGISTRO_FONTE", dados)
+
+
+def registrar_erro_validacao(conn, registro_id, execucao_id, codigo, descricao, *, campo=None, severidade="erro"):
+    from datetime import datetime, timezone
+
+    insert(conn, "ERRO_VALIDACAO", {
+        "registro_id": registro_id, "execucao_id": execucao_id, "campo_origem": campo,
+        "codigo_erro": codigo, "descricao": descricao[:500], "severidade": severidade,
+        "registrado_em": datetime.now(timezone.utc).isoformat(),
+    })
 
 
 def registrar_velocidades_nominais(conn, registro_id, velocidades):

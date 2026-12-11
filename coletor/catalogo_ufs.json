@@ -63,22 +63,7 @@
           "esfera": "estadual"
         }
       ],
-      "modulos_municipais": [
-        {
-          "modulo": "agetran_ms",
-          "nome": "Agetran Campo Grande - Radares de fiscalizacao eletronica",
-          "url": "https://www.campogrande.ms.gov.br/",
-          "esfera": "municipal",
-          "municipio_ibge": "2701506"
-        },
-        {
-          "modulo": "segbell_pa",
-          "nome": "SEGBEL Belem - Portarias de ativacao e desativacao de radares",
-          "url": "https://seguranca.belem.pa.gov.br/",
-          "esfera": "municipal",
-          "municipio_ibge": "2700805"
-        }
-      ],
+      "modulos_municipais": [],
       "cobertura_municipal_confirmada": false
     },
     {
@@ -368,7 +353,8 @@
           "municipio_ibge": "5103403"
         }
       ],
-      "cobertura_municipal_confirmada": false
+      "cobertura_municipal_confirmada": false,
+      "modulo_diagnostico": "cuiaba_mt"
     },
     {
       "uf": "PA",
@@ -415,20 +401,6 @@
           "url": "https://www.joaopessoa.pb.gov.br/noticias/secretarias-e-orgaos/semob/semobjp-orienta-populacao-sobre-novos-locais-com-radares-medidores-de-velocidade/",
           "esfera": "municipal",
           "municipio_ibge": "2507507"
-        },
-        {
-          "modulo": "segbell_pa",
-          "nome": "SEGBEL Belem - Portarias de ativacao e desativacao de radares",
-          "url": "https://seguranca.belem.pa.gov.br/",
-          "esfera": "municipal",
-          "municipio_ibge": "2501906"
-        },
-        {
-          "modulo": "boavista_rr",
-          "nome": "Boa Vista SMST - Locais de radares (noticia 2024)",
-          "url": "https://boavista.rr.gov.br/",
-          "esfera": "municipal",
-          "municipio_ibge": "2502151"
         }
       ],
       "cobertura_municipal_confirmada": false
@@ -572,13 +544,6 @@
       "fontes_estaduais": [],
       "modulos_municipais": [
         {
-          "modulo": "agetran_ms",
-          "nome": "Agetran Campo Grande - Radares de fiscalizacao eletronica",
-          "url": "https://www.campogrande.ms.gov.br/",
-          "esfera": "municipal",
-          "municipio_ibge": "2401305"
-        },
-        {
           "modulo": "natal_rn",
           "nome": "STTU Natal - portal institucional (sem cadastro estadual)",
           "url": "https://www.natal.rn.gov.br/sttu",
@@ -677,7 +642,8 @@
           "municipio_ibge": "1400100"
         }
       ],
-      "cobertura_municipal_confirmada": false
+      "cobertura_municipal_confirmada": false,
+      "modulo_diagnostico": "boavista_rr"
     },
     {
       "uf": "SC",

@@ -271,9 +271,6 @@ class ColetorANTT(ColetorBase):
             "observacoes": nz.pick(raw, "Observacao", "Observação",
                                    "Concessionaria", "concessionaria"),
         }
-        for campo in ("velocidade_leves", "velocidade_pesados"):
-            if d[campo] in (10, 39, 59, 61):
-                d[campo] = None
         return d
 
     @staticmethod

@@ -155,6 +155,16 @@ class CatalogoUFsTest(unittest.TestCase):
                     cls = AGENDA_PADRAO[fonte["modulo"]]["conector"]
                     self.assertIn(cls.FONTE["esfera"], esferas)
 
+    def test_fontes_municipais_tem_uma_uf_e_codigo_ibge_coerentes(self):
+        from core.painel_status import _catalogo_localidades
+
+        modulos = [fonte["modulo"] for uf in self.ufs for fonte in uf["modulos_municipais"]]
+        self.assertEqual(len(modulos), len(set(modulos)))
+        locais = _catalogo_localidades()
+        self.assertEqual(locais["agetran_ms"]["uf"], "MS")
+        self.assertEqual(locais["segbell_pa"]["uf"], "PA")
+        self.assertEqual(locais["boavista_rr"]["uf"], "RR")
+
     def test_diagnosticos_sem_cadastro(self):
         # AC/AL/RN: conector diagnostico que DOCUMENTA a ausencia de
         # cadastro (nao ha conector consumivel -> nosso_modulo null).

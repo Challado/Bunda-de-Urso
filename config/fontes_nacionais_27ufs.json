@@ -88,15 +88,18 @@
     },
     {
       "uf": "ES",
-      "codigo_fonte": "CARIACICA",
-      "nome": "Cariacica - mapa, estudos e faixas monitoradas",
-      "url": "https://cariacica.es.gov.br/pagina/ler/861/mapa-radares",
-      "classificacao_evidencia": "lista_documentos",
+      "codigo_fonte": "DER_ES",
+      "nome": "DER-ES - Equipamentos de fiscalizacao",
+      "url": "https://servicos.der.es.gov.br/Radares.aspx",
+      "classificacao_evidencia": "cadastro_equipamento",
       "estado_integracao": "parcial",
-      "estado_recurso": "recurso_para_descobrir",
-      "nota_tecnica": "Publica mapa, estudos técnicos e PDF de faixas; município não cobre todo o Espírito Santo.",
+      "estado_recurso": "publicacao_real_testada",
+      "nota_tecnica": "Leitura e carga pela API testadas com publicacao obtida em 22/10/2026; exige coleta no servidor para refletir na base publicada.",
       "cobertura_estadual_confirmada": false,
-      "integracao_automatica_validada": false
+      "integracao_automatica_validada": true,
+      "modulo": "der_es",
+      "esfera": "estadual",
+      "url_recurso": "https://servicos.der.es.gov.br/Radares.aspx"
     },
     {
       "uf": "GO",
@@ -196,15 +199,18 @@
     },
     {
       "uf": "PE",
-      "codigo_fonte": "CTTU_RECIFE",
-      "nome": "Recife - equipamentos de fiscalização (CSV/dicionário)",
-      "url": "https://dados.recife.pe.gov.br/dataset/equipamentos-de-monitoramento-e-fiscalizacao-de-transito",
-      "classificacao_evidencia": "conjunto_dados",
+      "codigo_fonte": "DER_PE_LOMBADAS",
+      "nome": "DER-PE - Lombadas eletronicas",
+      "url": "https://www.der.pe.gov.br/transito-menu/lombadas-eletronicas/lista-de-trechos-monitorados-2/1382-lista-de-trechos-monitorados-lombadas",
+      "classificacao_evidencia": "cadastro_equipamento",
       "estado_integracao": "parcial",
-      "estado_recurso": "recurso_para_descobrir",
-      "nota_tecnica": "CSV e dicionário JSON, licença ODbL; separar radares de câmeras de monitoramento.",
+      "estado_recurso": "publicacao_real_testada",
+      "nota_tecnica": "Leitura e carga pela API testadas com publicacao obtida em 22/10/2026; exige coleta no servidor para refletir na base publicada.",
       "cobertura_estadual_confirmada": false,
-      "integracao_automatica_validada": false
+      "integracao_automatica_validada": true,
+      "modulo": "der_pe_lombadas",
+      "esfera": "estadual",
+      "url_recurso": "https://www.der.pe.gov.br/transito-menu/lombadas-eletronicas/lista-de-trechos-monitorados-2/1382-lista-de-trechos-monitorados-lombadas"
     },
     {
       "uf": "PI",
@@ -280,15 +286,18 @@
     },
     {
       "uf": "SC",
-      "codigo_fonte": "JOINVILLE_DETRANS",
-      "nome": "Joinville DETRANS - estudos técnicos 2026",
-      "url": "https://www.joinville.sc.gov.br/publicacoes/estudos-tecnicos-equipamentos-de-fiscalizacao-eletronica-radares-e-lombadas/",
-      "classificacao_evidencia": "lista_documentos",
+      "codigo_fonte": "SIE_SC_PORTATEIS",
+      "nome": "SIE-SC/PMRv - Inventario de radares portateis",
+      "url": "https://www.sie.sc.gov.br/",
+      "classificacao_evidencia": "cadastro_equipamento",
       "estado_integracao": "parcial",
-      "estado_recurso": "recurso_para_descobrir",
-      "nota_tecnica": "Atualização agosto/2026 e PDFs por equipamento; não representa todos municípios SC.",
+      "estado_recurso": "publicacao_real_testada",
+      "nota_tecnica": "Leitura e carga pela API testadas com publicacao obtida em 22/10/2026; exige coleta no servidor para refletir na base publicada.",
       "cobertura_estadual_confirmada": false,
-      "integracao_automatica_validada": false
+      "integracao_automatica_validada": true,
+      "modulo": "sie_sc_portateis",
+      "esfera": "estadual",
+      "url_recurso": "https://www.sie.sc.gov.br/webdocs/sie/consultamultas/radares/Relacao_medidores_velocidade_portateis_em_operacao_na_SIE_PMRv_ATUALIZADO_EM_02-09-2025.pdf"
     },
     {
       "uf": "SP",
@@ -316,15 +325,17 @@
     },
     {
       "uf": "TO",
-      "codigo_fonte": "ASTT_ARAGUAINA",
-      "nome": "Araguaína ASTT - relação de radares 2026",
-      "url": "https://www.araguaina.to.gov.br/servicos/medidores-de-velocidade-lista-de-enderecos",
+      "codigo_fonte": "AGETO_TO",
+      "nome": "AGETO-TO - relacao estadual de radares fixos",
+      "url": "https://www.to.gov.br/ageto/lista-de-radares/l3d43475lu1",
       "classificacao_evidencia": "lista_localizacao",
       "estado_integracao": "implementado",
-      "estado_recurso": "recurso_para_descobrir",
-      "nota_tecnica": "Página atualizada jan/2026, oferece download de endereços; não cobre todas rodovias estaduais.",
+      "estado_recurso": "conector_disponivel",
+      "nota_tecnica": "Cadastro estadual da AGETO. Araguaína tem uma fonte municipal complementar.",
       "cobertura_estadual_confirmada": false,
-      "integracao_automatica_validada": false
+      "integracao_automatica_validada": false,
+      "modulo": "ageto_to",
+      "esfera": "estadual"
     }
   ],
   "fontes_federais": [
@@ -409,36 +420,6 @@
       "nome": "DER-DF - pardais 2011 (histórico)",
       "url": "https://www.der.df.gov.br/wp-content/uploads/2018/01/Pardais_2011.pdf",
       "estado_integracao": "nao_implementada"
-    },
-    {
-      "uf": "ES",
-      "codigo_fonte": "DER_ES",
-      "nome": "DER-ES - Equipamentos de fiscalizacao",
-      "url": "https://servicos.der.es.gov.br/Radares.aspx",
-      "url_recurso": "https://servicos.der.es.gov.br/Radares.aspx",
-      "modulo": "der_es",
-      "esfera": "estadual",
-      "classificacao_evidencia": "cadastro_equipamento",
-      "estado_integracao": "implementada",
-      "estado_recurso": "publicacao_real_testada",
-      "integracao_automatica_validada": true,
-      "cobertura_estadual_confirmada": false,
-      "nota_tecnica": "Leitura e carga pela API testadas com publicacao obtida em 22/10/2026; exige coleta no servidor para refletir na base publicada."
-    },
-    {
-      "uf": "PE",
-      "codigo_fonte": "DER_PE_LOMBADAS",
-      "nome": "DER-PE - Lombadas eletronicas",
-      "url": "https://www.der.pe.gov.br/transito-menu/lombadas-eletronicas/lista-de-trechos-monitorados-2/1382-lista-de-trechos-monitorados-lombadas",
-      "url_recurso": "https://www.der.pe.gov.br/transito-menu/lombadas-eletronicas/lista-de-trechos-monitorados-2/1382-lista-de-trechos-monitorados-lombadas",
-      "modulo": "der_pe_lombadas",
-      "esfera": "estadual",
-      "classificacao_evidencia": "cadastro_equipamento",
-      "estado_integracao": "implementada",
-      "estado_recurso": "publicacao_real_testada",
-      "integracao_automatica_validada": true,
-      "cobertura_estadual_confirmada": false,
-      "nota_tecnica": "Leitura e carga pela API testadas com publicacao obtida em 22/10/2026; exige coleta no servidor para refletir na base publicada."
     },
     {
       "uf": "PE",
@@ -562,21 +543,6 @@
     },
     {
       "uf": "SC",
-      "codigo_fonte": "SIE_SC_PORTATEIS",
-      "nome": "SIE-SC/PMRv - Inventario de radares portateis",
-      "url": "https://www.sie.sc.gov.br/",
-      "url_recurso": "https://www.sie.sc.gov.br/webdocs/sie/consultamultas/radares/Relacao_medidores_velocidade_portateis_em_operacao_na_SIE_PMRv_ATUALIZADO_EM_02-09-2025.pdf",
-      "modulo": "sie_sc_portateis",
-      "esfera": "estadual",
-      "classificacao_evidencia": "cadastro_equipamento",
-      "estado_integracao": "implementada",
-      "estado_recurso": "publicacao_real_testada",
-      "integracao_automatica_validada": true,
-      "cobertura_estadual_confirmada": false,
-      "nota_tecnica": "Leitura e carga pela API testadas com publicacao obtida em 22/10/2026; exige coleta no servidor para refletir na base publicada."
-    },
-    {
-      "uf": "SC",
       "codigo_fonte": "SIE_SC_LOCAIS",
       "nome": "SIE-SC/PMRv - Locais elegiveis de fiscalizacao portatil",
       "url": "https://www.sie.sc.gov.br/",
@@ -589,6 +555,62 @@
       "integracao_automatica_validada": true,
       "cobertura_estadual_confirmada": false,
       "nota_tecnica": "Leitura e carga pela API testadas com publicacao obtida em 22/10/2026; exige coleta no servidor para refletir na base publicada."
+    },
+    {
+      "uf": "ES",
+      "codigo_fonte": "CARIACICA",
+      "nome": "Cariacica - mapa, estudos e faixas monitoradas",
+      "url": "https://cariacica.es.gov.br/pagina/ler/861/mapa-radares",
+      "classificacao_evidencia": "lista_documentos",
+      "estado_integracao": "parcial",
+      "estado_recurso": "recurso_para_descobrir",
+      "nota_tecnica": "Publica mapa, estudos técnicos e PDF de faixas; município não cobre todo o Espírito Santo.",
+      "cobertura_estadual_confirmada": false,
+      "integracao_automatica_validada": false,
+      "modulo": "cariacica_es",
+      "esfera": "municipal"
+    },
+    {
+      "uf": "PE",
+      "codigo_fonte": "CTTU_RECIFE",
+      "nome": "Recife - equipamentos de fiscalização (CSV/dicionário)",
+      "url": "https://dados.recife.pe.gov.br/dataset/equipamentos-de-monitoramento-e-fiscalizacao-de-transito",
+      "classificacao_evidencia": "conjunto_dados",
+      "estado_integracao": "parcial",
+      "estado_recurso": "recurso_para_descobrir",
+      "nota_tecnica": "CSV e dicionário JSON, licença ODbL; separar radares de câmeras de monitoramento.",
+      "cobertura_estadual_confirmada": false,
+      "integracao_automatica_validada": false,
+      "modulo": "recife",
+      "esfera": "municipal"
+    },
+    {
+      "uf": "SC",
+      "codigo_fonte": "JOINVILLE_DETRANS",
+      "nome": "Joinville DETRANS - estudos técnicos 2026",
+      "url": "https://www.joinville.sc.gov.br/publicacoes/estudos-tecnicos-equipamentos-de-fiscalizacao-eletronica-radares-e-lombadas/",
+      "classificacao_evidencia": "lista_documentos",
+      "estado_integracao": "parcial",
+      "estado_recurso": "recurso_para_descobrir",
+      "nota_tecnica": "Atualização agosto/2026 e PDFs por equipamento; não representa todos municípios SC.",
+      "cobertura_estadual_confirmada": false,
+      "integracao_automatica_validada": false,
+      "modulo": "joinville_sc",
+      "esfera": "municipal"
+    },
+    {
+      "uf": "TO",
+      "codigo_fonte": "ASTT_ARAGUAINA",
+      "nome": "Araguaína ASTT - relação de radares 2026",
+      "url": "https://www.araguaina.to.gov.br/servicos/medidores-de-velocidade-lista-de-enderecos",
+      "classificacao_evidencia": "lista_localizacao",
+      "estado_integracao": "implementado",
+      "estado_recurso": "recurso_para_descobrir",
+      "nota_tecnica": "Página atualizada jan/2026, oferece download de endereços; não cobre todas rodovias estaduais.",
+      "cobertura_estadual_confirmada": false,
+      "integracao_automatica_validada": false,
+      "modulo": "araguaiana_to",
+      "esfera": "municipal"
     }
   ]
 }

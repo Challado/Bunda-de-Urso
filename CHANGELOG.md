@@ -1,5 +1,12 @@
 # Histórico de alterações
 
+## Pendências da auditoria de 10/12/2026
+
+- Habilite o MapaRadar no padrão da instalação, preserve a opção de desligar e aceite leituras parciais com até 5% de rejeitados.
+- Remova campos pessoais dos documentos do espelho SQLite e PostgreSQL e evite gravá-los no bruto dos novos envios públicos.
+- Valide os limites regulamentados de todas as fontes, archive valores legados inválidos na migração 0022 e preserve a evidência bruta.
+- Corrija fontes municipais atribuídas a UFs incorretas e alinhe os inventários estaduais.
+
 ## Correções da auditoria de 10/12/2026
 
 - Integre o MapaRadar como fonte colaborativa opcional, com arquivo bruto, identidade por fonte e sugestões de cruzamento. Preserve o rodízio de 53 minutos.

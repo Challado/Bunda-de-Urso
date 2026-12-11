@@ -42,7 +42,9 @@ class TestFilaCadastros(suporte.BaseGov):
         for segredo in ('contato-privado','192.0.2.21','Agente privado','procedencia','dados'):
             self.assertNotIn(segredo,texto)
         arquivo=fila.pasta()/'pendentes'/(r['protocolo']+'.json')
-        self.assertEqual(json.loads(arquivo.read_text())['dados']['contato'],'contato-privado@example.invalid')
+        documento = json.loads(arquivo.read_text())
+        self.assertNotIn('contato', documento['dados'])
+        self.assertEqual(documento['procedencia']['contato'], 'contato-privado@example.invalid')
         self.assertEqual(arquivo.stat().st_mode & 0o777,0o660)
         self.assertEqual(arquivo.parent.stat().st_mode & 0o7777,0o2770)
         with closing(db.connect_readonly(config.DB_PATH)) as conn:
@@ -96,6 +98,24 @@ class TestFilaCadastros(suporte.BaseGov):
         self.assertEqual(fila.processar()['processados'],0)
         with closing(db.connect_readonly(config.DB_PATH)) as conn:
             self.assertEqual(db.scalar(conn,'SELECT count(*) FROM PONTO_FISCALIZACAO'),1)
+
+    def test_reenvio_de_bruto_legado_preserva_ponto_e_contato_na_gestao(self):
+        from coletor.fontes.submissao_publica import ColetorSubmissaoPublica
+
+        legado = dict(self.dados, contato="legado@local")
+        # A fila antiga serializava os campos em ordem antes de processar.
+        legado = dict(sorted(legado.items()))
+        with closing(db.connect(config.DB_PATH)) as conn:
+            resumo = ColetorSubmissaoPublica(conn=conn).ingerir_registros([legado])
+            ponto_id = resumo["detalhes"][0]["ponto_id"]
+        resultado = self.receber(legado)
+        self.assertEqual(fila.processar()["processados"], 1)
+        final = fila.consultar(resultado["protocolo"])["resultado"]
+        self.assertEqual(final["cadastros"][0]["id"], f"P-{ponto_id}")
+        self.assertEqual(final["ja_cadastrados"], 1)
+        with closing(db.connect_readonly(config.DB_PATH)) as conn:
+            self.assertEqual(db.scalar(conn, "SELECT COUNT(*) FROM PONTO_FISCALIZACAO"), 1)
+            self.assertEqual(db.scalar(conn, "SELECT contato FROM SUBMISSAO_PUBLICA"), "legado@local")
 
     def test_reinicio_apos_commit_antes_de_finalizar_nao_duplica_radar(self):
         r=self.receber()

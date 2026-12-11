@@ -113,7 +113,7 @@ OpenStreetMap não é fonte oficial para afirmar que um equipamento existe, est�
 
 Os arquivos de origem são preservados com hash SHA-256, URL, data de coleta e, quando disponível, data de publicação. Registros conflitantes permanecem rastreáveis; o sistema não escolhe arbitrariamente um valor.
 
-A integração opcional do MapaRadar publica radares como contribuições comunitárias identificadas pela fonte. A coleta fica desativada por padrão. [Configuração](docs/CONFIGURACAO.md#coleta-e-conferência-com-o-maparadar)
+A coleta do MapaRadar vem habilitada e cadastra radares comunitários não verificados, identificados pela fonte. [Configuração](docs/CONFIGURACAO.md#coleta-e-conferência-com-o-maparadar)
 
 ## Arquitetura
 

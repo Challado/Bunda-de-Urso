@@ -332,10 +332,7 @@ class ColetorBase(object):
                 "registro_id": registro_id, "execucao_id": exec_id, "codigo": codigo, "descricao": descricao})
         self.conn.execute("UPDATE REGISTRO_FONTE SET status_validacao='rejeitado' WHERE id=?",
                           (registro_id,))
-        dbmod.insert(self.conn, "ERRO_VALIDACAO", {
-            "registro_id": registro_id, "execucao_id": exec_id,
-            "codigo_erro": codigo, "descricao": descricao[:500],
-            "severidade": "erro", "registrado_em": agora_utc()})
+        dbmod.registrar_erro_validacao(self.conn, registro_id, exec_id, codigo, descricao)
 
     def _ingerir_registros(self, conteudo, ext, mime, registros, exec_id,
                            recurso_id, publicar=True, fonte_id=None):
@@ -431,7 +428,8 @@ class ColetorBase(object):
                         d['_ponto_recoleta_id'] = pid
                     res = nz.inserir_normalizado(
                         self.conn, reg_id, d, fonte_id,
-                        reutilizar_identidade=(not local_inmetro and (chave is None or chave not in ambiguos)))
+                        reutilizar_identidade=(not local_inmetro and (chave is None or chave not in ambiguos)),
+                        execucao_id=exec_id)
                     if iid is not None:
                         identidade_coleta.vincular(self.conn, iid, res['ponto_id'])
                     if self.FONTE.get('natureza') == 'oficial':

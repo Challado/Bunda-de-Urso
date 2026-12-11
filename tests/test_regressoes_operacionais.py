@@ -2,6 +2,7 @@
 """Regressoes de coleta, governanca e prontidao em banco temporario."""
 import json
 import hashlib
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 from coletor.fontes.antt import ColetorANTT
 from coletor.fontes.base_lwb import ColetorBaseLWB
+from coletor.fontes.submissao_publica import ColetorSubmissaoPublica
 from coletor import tick
 from core import config, consultas, db, fontes_auxiliares, governanca
 from tests.common import ANTT_FIXTURE
@@ -136,6 +138,11 @@ class TestOperacao(unittest.TestCase):
         governanca.submeter(self.con, {"latitude": -23.55, "longitude": -46.63},
                             {"ip": "192.0.2.15", "user_agent": "cliente privativo",
                              "contato": "operador@example.test"})
+        legado = {"latitude": -23.50, "longitude": -46.63, "contato": "legado@local",
+                  "metadados": [{"email": "outro@example.test", "IP": "192.0.2.30", "user_agent": "teste"}]}
+        resumo = ColetorSubmissaoPublica(conn=self.con).ingerir_registros([legado])
+        registro = resumo["detalhes"][0]["registro_id"]
+        hash_original = db.scalar(self.con, "SELECT hash_registro FROM REGISTRO_FONTE WHERE id=?", (registro,))
         destino = db.backup_operacional(Path(self.tmp.name), "espelho", origem=config.DB_PATH, espelho=True)
         copia = db.connect_sqlite(destino)
         self.addCleanup(copia.close)
@@ -144,9 +151,41 @@ class TestOperacao(unittest.TestCase):
                          (f"usuario-{uid}", None, "anonimizado", 0))
         self.assertEqual(tuple(copia.execute("SELECT ip,user_agent,contato FROM SUBMISSAO_PUBLICA").fetchone()),
                          (None, None, None))
-        self.assertNotIn(b"operador@example.test", destino.read_bytes())
+        self.assertIsNone(re.search(rb"[\w.-]+@(?:[\w.-]+\.[a-z]{2,}|local)\b|192\.0\.2\.\d+", destino.read_bytes()))
+        payload = db.scalar(copia, "SELECT payload_original FROM PAYLOAD_FONTE WHERE hash_registro=?", (hash_original,))
+        self.assertEqual(json.loads(payload), {"latitude": -23.50, "longitude": -46.63, "metadados": [{}]})
+        payload_ativo = db.scalar(self.con, "SELECT payload_original FROM PAYLOAD_FONTE WHERE hash_registro=?", (hash_original,))
+        self.assertEqual(json.loads(payload_ativo), legado)
         self.assertEqual(db.scalar(self.con, "SELECT contato FROM SUBMISSAO_PUBLICA"), "operador@example.test")
 
+
+    def test_limites_invalidos_de_qualquer_fonte_ficam_em_revisao(self):
+        bruto = {"latitude": -23.50, "longitude": -46.63, "velocidade_geral": 39,
+                 "velocidade_leves": 50.5, "velocidade_pesados": 120}
+        resumo = ColetorBaseLWB(conn=self.con).ingerir_registros([bruto])
+        self.assertEqual(resumo["criados"], 1)
+        detalhe = resumo["detalhes"][0]
+        registro = detalhe["registro_id"]
+        erros = self.con.execute("SELECT campo_origem, severidade, execucao_id FROM ERRO_VALIDACAO WHERE registro_id=?",
+                                 (registro,)).fetchall()
+        self.assertEqual({tuple(e) for e in erros}, {
+            ("velocidade_geral", "aviso", resumo["execucao_id"]),
+            ("velocidade_leves", "aviso", resumo["execucao_id"])})
+        self.assertEqual(db.scalar(self.con, "SELECT velocidade_kmh FROM LIMITE_VELOCIDADE"), 120)
+        self.assertEqual(json.loads(db.scalar(self.con, "SELECT payload_original FROM REGISTRO_FONTE_DETALHE WHERE id=?",
+                                              (registro,))), bruto)
+
+        for valor in (10, 39, 59, 61, 50.5, 260):
+            db.insert(self.con, "LIMITE_VELOCIDADE", {
+                "ponto_id": detalhe["ponto_id"], "categoria_veiculo_id": db.domain_id(self.con, "CATEGORIA_VEICULO", "geral"),
+                "velocidade_kmh": valor, "registro_fonte_id": registro})
+        self.con.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0022'")
+        self.con.commit()
+        governanca.aplicar_migracoes(self.con)
+        self.assertEqual(db.scalar(self.con, "SELECT COUNT(*) FROM LIMITE_VELOCIDADE_REVISAO"), 6)
+        self.assertEqual(db.scalar(self.con, "SELECT COUNT(*) FROM ERRO_VALIDACAO WHERE codigo_erro='limite_velocidade_legado_invalido'"), 6)
+        self.assertEqual(db.scalar(self.con, "SELECT velocidade_kmh FROM LIMITE_VELOCIDADE"), 120)
+        self.assertIsNone(self.con.execute("PRAGMA foreign_key_check").fetchone())
 
     ##-- BUNDITA DE URSO #{12} -- IP fornecido pelo cliente nao pode alterar sua quota sem proxy confiavel. ##
     def test_maparadar_publica_sem_sobrescrever_oficial(self):

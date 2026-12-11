@@ -382,10 +382,10 @@ polícia rodoviária e pedágios.
 O `cron tick` existente também roda a extração auxiliar. A cada 53 minutos
 consulta uma UF, em rodízio. A rodada de 27 UFs leva 23 h 51 min. Em
 `[dados] dir/fontes-auxiliares/maparadar`, cada `UF.json` guarda o último
-resultado completo e `estado.json` guarda agenda e histórico recente. Leituras
-com falha, sem marcadores ou com rejeições preservam o último resultado completo.
-A ferramenta manual escreve na saída do comando. Ambas servem para conferência
-na origem colaborativa quando a integração estiver habilitada. [MapaRadar](https://maparadar.com/) · [Termos do MapaRadar](https://maparadar.com/termos.html)
+resultado aceito e `estado.json` guarda a agenda, o histórico e a quantidade
+de rejeições. Uma leitura parcial é aceita com até 5% de marcadores rejeitados.
+Acima desse limite, a coleta registra o motivo e preserva o resultado anterior.
+A ferramenta manual retorna o resultado na saída do comando. [MapaRadar](https://maparadar.com/) · [Termos do MapaRadar](https://maparadar.com/termos.html)
 
 ## Radares e trechos de fontes governamentais
 
@@ -445,5 +445,4 @@ malha usada. Os vértices de um trecho elegível indicam onde pode haver
 fiscalização portátil, sem afirmar que há um equipamento instalado.
 
 
-Em `[maparadar]`, `habilitado = 0` desativa a coleta agendada e a ingestão.
-Com autorização para coletar e publicar, use `habilitado = 1` para importar radares fixos, móveis e semáforos com radar como contribuições não verificadas. O rodízio consulta uma UF a cada 53 minutos.
+Em `[maparadar]`, o padrão `habilitado = 1` importa radares fixos, móveis e semáforos com radar como contribuições não verificadas. Use `habilitado = 0` para desligar a coleta e a ingestão. A atualização preserva o valor já configurado.

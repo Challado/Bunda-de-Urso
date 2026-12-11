@@ -25,7 +25,7 @@ class TestFontesAuxiliares(unittest.TestCase):
         self.habilitado = habilitado.start()
         self.addCleanup(habilitado.stop)
         ingestao = patch.object(aux, "_ingerir", return_value={"estado": "ok"})
-        ingestao.start()
+        self.ingestao = ingestao.start()
         self.addCleanup(ingestao.stop)
         self.inicio = 1_800_000_000
 
@@ -107,6 +107,31 @@ class TestFontesAuxiliares(unittest.TestCase):
         self.assertEqual(self.estados()["AC"]["estado"], "em_andamento")
         self.assertEqual(aux.executar(self.inicio + 60)["estado"], "aguardando")
         self.assertEqual(self.estados()["AC"]["estado"], "interrompido")
+
+    def test_ingere_ate_cinco_por_cento_de_rejeitados(self):
+        bruto = b'{"points": []}'
+        for total, uf in ((20, "AC"), (19, "AL")):
+            with self.subTest(total=total):
+                pontos = [dict(id_maparadar=n, tipo_codigo=1) for n in range(total - 1)]
+
+                def parcial(sigla, *, ao_descobrir, ao_baixar):
+                    ao_baixar(bruto)
+                    return {"estado": "parcial", "url_dados": "https://example.test/marcadores",
+                            "total_marcadores": total, "total_por_tipo": {"fixo": len(pontos)},
+                            "rejeitados": [{"linha": total}], "pontos": pontos}
+
+                with patch.object(aux.extrair_maparadar, "extrair", side_effect=parcial):
+                    resultado = aux.executar(self.inicio + (0 if uf == "AC" else aux.INTERVALO))
+                self.assertEqual(resultado["estado"], "parcial")
+                self.assertEqual(self.estados()[uf]["total_rejeitados"], 1)
+                self.assertEqual(self.estados()[uf]["historico"][0]["total_rejeitados"], 1)
+                if uf == "AC":
+                    self.ingestao.assert_called_once_with(uf, pontos, bruto)
+                    self.assertTrue((self.raiz / aux.PASTA / "AC.json").exists())
+                else:
+                    self.assertEqual(self.ingestao.call_count, 1)
+                    self.assertIn("mais de 5%", resultado["erro"])
+                    self.assertFalse((self.raiz / aux.PASTA / "AL.json").exists())
 
     def test_tick_agendado_roda_auxiliares_e_simulacao_pula(self):
         with (atendimento_local(),

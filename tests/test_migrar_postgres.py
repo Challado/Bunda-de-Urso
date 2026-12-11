@@ -289,8 +289,29 @@ class MigrarPostgresTest(unittest.TestCase):
         self.assertTrue(self.pg.execute("SELECT 1 FROM traseiro_ponto_pendente WHERE ponto_id=3000000011").fetchone())
         self.pg.execute("RESET search_path")
 
+    def test_migracao_0022_recolhe_velocidades_invalidas_no_postgres(self):
+        from core import postgres_runtime
+        from psycopg.conninfo import conninfo_to_dict
+
+        with closing(db.connect_readonly(self.copia)) as origem:
+            importar(origem, self.pg, self.esquema)
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        with closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as conn:
+            categoria = db.domain_id(conn, "CATEGORIA_VEICULO", "geral")
+            for velocidade in (39, 50.5, 120, 130):
+                db.insert(conn, "LIMITE_VELOCIDADE", {
+                    "ponto_id": 3000000000, "categoria_veiculo_id": categoria, "velocidade_kmh": velocidade})
+            conn.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0022'")
+            conn.commit()
+            governanca.atualizar_esquema_postgres(conn)
+            self.assertEqual([r[0] for r in conn.execute(
+                "SELECT velocidade_kmh FROM LIMITE_VELOCIDADE_REVISAO ORDER BY velocidade_kmh"
+            )], [39, 50.5, 130])
+            self.assertEqual(db.scalar(conn, "SELECT velocidade_kmh FROM LIMITE_VELOCIDADE"), 120)
+
     def test_backup_espelho_postgres_remove_dados_pessoais(self):
         import gzip
+        from coletor.fontes.submissao_publica import ColetorSubmissaoPublica
         from unittest.mock import patch
         from psycopg import sql
         from psycopg.conninfo import conninfo_to_dict
@@ -306,11 +327,17 @@ class MigrarPostgresTest(unittest.TestCase):
                 uid = governanca.criar_usuario(conn, "auditor", "senha de teste longa",
                                                email="auditor@example.test")
                 governanca.criar_sessao(conn, uid, ip="192.0.2.15", user_agent="cliente privativo")
+                ColetorSubmissaoPublica(conn=conn).ingerir_registros([
+                    {"latitude": -23.50, "longitude": -46.63,
+                     "contato": "pessoa@local", "metadados": {"ip": "192.0.2.30",
+                                                          "email": "privado@example.test"}}
+                ])
             backup = db.backup_operacional(self.origem.parent, "espelho", espelho=True)
         with gzip.open(backup, "rt", encoding="utf-8") as arquivo:
             comandos = arquivo.read()
         self.assertNotIn("auditor@example.test", comandos)
-        self.assertNotIn("192.0.2.15", comandos)
+        self.assertNotRegex(comandos, r"[\w.-]+@[\w.-]+|192\.0\.2\.\d+")
+        self.assertIn('"metadados": {}', comandos)
         self.pg.execute(comandos)
         self.assertEqual(self.pg.execute(sql.SQL("SELECT login,ativo FROM {}").format(
             self.tabela("usuario"))).fetchall(), [(f"usuario-{uid}", 0)])

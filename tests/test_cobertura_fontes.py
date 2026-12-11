@@ -24,6 +24,16 @@ TOLERANCIA = 1.0
 
 class TestPisos(unittest.TestCase):
 
+    def test_inventarios_das_27_ufs_concordam_sobre_integracao(self):
+        from pathlib import Path
+
+        raiz = Path(ROOT)
+        inventario = json.loads((raiz / "config/fontes_nacionais_27ufs.json").read_text())
+        agenda = json.loads((raiz / "coletor/catalogo_ufs.json").read_text())
+        estados = {item["uf"]: item["estado_integracao"] for item in inventario["estados"]}
+        self.assertEqual(len(estados), 27)
+        self.assertEqual(estados, {item["uf"]: item["estado_integracao"] for item in agenda["ufs"] if len(item["uf"]) == 2})
+
     def test_arquivo_existe_e_e_valido(self):
         self.assertTrue(os.path.exists(MINIMOS),
                         "config/cobertura_minima.json ausente")

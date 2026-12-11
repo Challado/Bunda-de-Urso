@@ -150,8 +150,16 @@ def _limite_ip(ip):
     _gravar(arquivo, tempos + [agora])
 
 
+def _digest_payload(dados):
+    bruto = json.dumps(dados, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
+    return hashlib.sha256(bruto).hexdigest()
+
+
 def receber(dados, procedencia=None):
     """ACK somente apos fsync do JSON e seu indice. Nao abre SQLite."""
+    from .identidade_coleta import hash_artefato_envio
+    from .privacidade import sem_dados_pessoais
+
     procedencia = dict(procedencia or {})
     if isinstance(dados, dict):
         procedencia['contato'] = dados.get('contato')
@@ -171,6 +179,12 @@ def receber(dados, procedencia=None):
     if len(bruto) > caminhos.inteiro('cadastro', 'max_bytes'):
         _erro(413, 'envio_grande', 'Envio excede o tamanho configurado para a fila.')
     digest = hashlib.sha256(bruto).hexdigest()
+    dados_limpos = sem_dados_pessoais(dados)
+    digest_dados = _digest_payload(dados_limpos)
+    hash_legado = None
+    if digest_dados != digest:
+        rejeitados = {erro["indice"] for erro in erros}
+        hash_legado = hash_artefato_envio([item for i, item in enumerate(itens) if i not in rejeitados], ordenar=True)
     try:
         _preparar()
         with _trava('entrada.lock'):
@@ -194,7 +208,9 @@ def receber(dados, procedencia=None):
             protocolo = uuid.uuid4().hex
             doc = {'versao': 1, 'protocolo': protocolo, 'digest': digest, 'estado': 'recebido',
                    'recebido_em': governanca._agora(), 'tentativas': 0, 'proxima_tentativa': 0,
-                   'dados': dados, 'procedencia': procedencia}
+                   'dados': dados_limpos, 'digest_dados': digest_dados, 'procedencia': procedencia}
+            if hash_legado is not None:
+                doc['hash_artefato_legado'] = hash_legado
             _gravar(pasta() / 'pendentes' / (protocolo + '.json'), doc)
             _gravar(indice, {'protocolo': protocolo})
             return _publico(doc)
@@ -255,8 +271,9 @@ def processar(limite=None, db_path=None):
                             not isinstance(doc.get('tentativas'), int) or doc['tentativas'] < 0 or
                             ('dados' not in doc and doc.get('estado') not in TERMINAIS)):
                         raise ValueError('origem incompleta')
-                    if doc.get('estado') not in TERMINAIS and hashlib.sha256(json.dumps(doc['dados'],sort_keys=True,ensure_ascii=False,allow_nan=False).encode()).hexdigest() != doc.get('digest'):
-                        raise ValueError('conteudo divergente')
+                    if doc.get('estado') not in TERMINAIS:
+                        if _digest_payload(doc['dados']) != doc.get('digest_dados', doc.get('digest')):
+                            raise ValueError('conteudo divergente')
                 except (ValueError, KeyError, TypeError) as exc:
                     atualizacoes.evento("fila.origem_invalida", protocolo=origem.stem, erro=str(exc), traceback=traceback.format_exc())
                     _mover(origem, pasta() / 'quarentena' / origem.name)
@@ -293,7 +310,9 @@ def processar(limite=None, db_path=None):
                     with closing(db.connect_existing(db_path or config.DB_PATH)) as conn:
                         if not db.esquema_carregado(conn):
                             raise OSError('banco nao inicializado')
-                        resultado = governanca.submeter(conn, doc['dados'], doc['procedencia'], checar_limite=False)
+                        resultado = governanca.submeter(
+                            conn, doc['dados'], doc['procedencia'], checar_limite=False,
+                            hash_artefato_legado=doc.get('hash_artefato_legado'))
                     doc['resultado'] = resultado
                     doc.pop('erro', None)
                     _finalizar(arquivo, doc, 'processado')

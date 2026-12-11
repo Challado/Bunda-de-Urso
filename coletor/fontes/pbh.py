@@ -124,7 +124,7 @@ class ColetorPBH(ColetorBase):
             "via_tipo": "municipal",
             "tipo_radar": nz.normalizar_tipo_radar(tipo),
             "numero_serie": nz.pick(raw, "NUM_SERIE_ATUAL"),
-            "velocidade_leves": None if velocidade == 260 else velocidade,
+            "velocidade_leves": velocidade,
             "sentido": nz.normalizar_sentido(
                 nz.pick(raw, "SENTIDO", "SENTIDO_FISCALIZADO")),
             "sentido_original": nz.pick(raw, "SENTIDO", "SENTIDO_FISCALIZADO"),

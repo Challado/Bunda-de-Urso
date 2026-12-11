@@ -742,6 +742,19 @@ add(T(79, "VELOCIDADE_NOMINAL_INSTRUMENTO", [
 ], pk=("registro_id", "velocidade_kmh")))
 
 
+add(T(80, "LIMITE_VELOCIDADE_REVISAO", [
+    C("limite_id", "BIGINT", nn=True),
+    C("ponto_id", "ID"),
+    C("faixa_id", "ID"),
+    C("categoria_veiculo_id", "ID", nn=True),
+    C("velocidade_kmh", "NUM6_2", nn=True),
+    C("vigencia_inicio", "TS"),
+    C("vigencia_fim", "TS"),
+    C("registro_fonte_id", "ID"),
+    C("arquivado_em", "TS", nn=True),
+], pk=("limite_id",)))
+
+
 # ---------------------------------------------------------------------------
 # Ordenacao topologica (FK < tabela)
 # ---------------------------------------------------------------------------
@@ -949,6 +962,7 @@ LEFT JOIN CONTEUDO_ARTEFATO c ON c.hash_sha256=a.hash_sha256;
 CREATE VIEW IF NOT EXISTS ALERTA_OPERACIONAL_DETALHE AS
 SELECT a.*, COALESCE(e.recurso_id, a.recurso_direto_id) AS recurso_id
 FROM ALERTA_OPERACIONAL a LEFT JOIN EXECUCAO_COLETA e ON e.id=a.execucao_id;
+CREATE INDEX IF NOT EXISTS IX_REGISTRO_FONTE_PAYLOAD ON REGISTRO_FONTE(hash_registro);
 CREATE VIEW IF NOT EXISTS REGISTRO_FONTE_DETALHE AS
 SELECT r.*, p.payload_original FROM REGISTRO_FONTE r
 LEFT JOIN PAYLOAD_FONTE p ON p.hash_registro=r.hash_registro;

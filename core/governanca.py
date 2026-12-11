@@ -933,7 +933,7 @@ def _checar_rate_limit(conn, ip):
 # Submissao PUBLICA
 # ---------------------------------------------------------------------------
 ##-- BUNDITA DE URSO #{8} -- Proximidade de contribuicao publica nao comprova identidade nem verifica seus campos. ##
-def submeter(conn, dados, procedencia=None, *, checar_limite=True):
+def submeter(conn, dados, procedencia=None, *, checar_limite=True, hash_artefato_legado=None):
     """POST /api/v1/radares/submeter — criacao aberta (sem token).
 
     Publica NA HORA como ``colaborativo``/``nao_verificado``; se houver ponto
@@ -999,9 +999,21 @@ def submeter(conn, dados, procedencia=None, *, checar_limite=True):
     # Mesma normalizacao/upsert do coletor, na MESMA conexao.
     ##-- BUNDITA DE URSO #{19} -- Escrita publica nao pode compartilhar a identidade da base autenticada. ##
     from coletor.fontes.submissao_publica import ColetorSubmissaoPublica
+    from . import identidade_coleta
+    from .privacidade import sem_dados_pessoais
+
     conector = ColetorSubmissaoPublica(conn=conn)
-    resumo = conector.ingerir_registros([it for _, it in validos],
-                                        publicar=False)
+    originais = [it for _, it in validos]
+    limpos = sem_dados_pessoais(originais)
+    if hash_artefato_legado is None and originais != limpos:
+        hash_artefato_legado = identidade_coleta.hash_artefato_envio(originais)
+    if hash_artefato_legado:
+        artefato = identidade_coleta.reenvio_legado(
+            conn, conector.FONTE["nome"], conector.RECURSO["nome"], hash_artefato_legado, len(limpos))
+    else:
+        artefato = None
+    resumo = ({"artefato_id": artefato, "execucao_id": None, "ignorados": len(limpos)} if artefato
+              else conector.ingerir_registros(limpos, publicar=False))
     detalhes = resumo.get("detalhes") or []
 
     # O pipeline ignora corretamente um artefato ja ingerido. Reconstroi os
@@ -1016,7 +1028,7 @@ def submeter(conn, dados, procedencia=None, *, checar_limite=True):
     sugeridos_ids, cadastros = [], []
     for erro in conn.execute(
             "SELECT r.numero_ordem AS indice, e.descricao FROM ERRO_VALIDACAO e "
-            "JOIN REGISTRO_FONTE r ON r.id=e.registro_id WHERE e.execucao_id=?",
+            "JOIN REGISTRO_FONTE r ON r.id=e.registro_id WHERE e.execucao_id=? AND e.severidade='erro'",
             (resumo["execucao_id"],)):
         erros.append({"indice": validos[erro["indice"]][0],
                       "mensagem": erro["descricao"]})
@@ -1243,9 +1255,9 @@ def editar_radar(conn, ponto_id, campos, ctx, ip=None):
         if chave not in campos:
             continue
         val = nz.to_velocidade(campos[chave])
-        if val is not None and not (0 < val <= 350):
+        if val is not None and not nz.velocidade_regulamentada(val):
             raise GovernancaError(422, "velocidade_invalida",
-                                  "%s fora de 0..350" % chave, campo=chave)
+                                  "Informe um múltiplo de 10 entre 20 e 120 km/h.", campo=chave)
         cat_id = dbmod.domain_id(conn, "CATEGORIA_VEICULO", categoria)
         row = conn.execute(
             "SELECT id FROM LIMITE_VELOCIDADE WHERE ponto_id=? AND "
