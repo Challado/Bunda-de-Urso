@@ -138,7 +138,7 @@ class TestRecoletas(unittest.TestCase):
         self.assertEqual(historico[-1]['campos']['depois']['velocidade_leves'],50)
         self.assertEqual(db.scalar(self.conn,'SELECT COUNT(DISTINCT velocidade_kmh) FROM LIMITE_VELOCIDADE'),2)
 
-    def test_trecho_recoletado_reutiliza_cadastro_e_preserva_ambas_fontes(self):
+    def test_trecho_recoletado_preserva_vinculos_e_exibe_a_fonte_recente(self):
         a = {'UF':'AC','BR':'364','KM INICIAL':'90','KM FINAL':'100','TITULO':'Publicação'}
         self.ing([a],ColetorPRFTrechos)
         r = self.ing([dict(a, anotacao='arquivo atualizado')],ColetorPRFTrechos)
@@ -146,7 +146,9 @@ class TestRecoletas(unittest.TestCase):
         self.assertEqual(db.scalar(self.conn, 'SELECT COUNT(*) FROM VINCULO_REGISTRO_TRECHO'),2)
         trechos, meta=consultas.buscar_trechos(self.conn)
         self.assertEqual(meta['total_trechos'],1)
-        self.assertEqual(len(trechos[0]['fontes']),2)
+        [fonte] = trechos[0]['fontes']
+        hash_recente = db.scalar(self.conn, "SELECT hash_sha256 FROM ARTEFATO_COLETA ORDER BY id DESC LIMIT 1")
+        self.assertEqual(fonte['hash_artefato'], hash_recente)
 
     def test_trechos_antigos_duplicados_saem_da_contagem(self):
         a = {'UF':'AC','BR':'364','KM INICIAL':'90','KM FINAL':'100','TITULO':'Publicação'}

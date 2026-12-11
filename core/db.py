@@ -443,3 +443,55 @@ def inserir_artefato(conn, dados):
     dados = dict(dados)
     guardar_conteudo_artefato(conn, dados["hash_sha256"], dados.pop("bytes_arquivo"))
     return insert(conn, "ARTEFATO_COLETA", dados)
+
+
+def preparar_resumo_cobertura(conn):
+    # SQLite já serializa a publicação com os demais escritores. No PostgreSQL
+    # o gatilho de invalidação toma o lock compartilhado antes de cada escrita.
+    # Uma publicação concorrente deixa o resumo ausente para a leitura ao vivo.
+    if not tabela_existe(conn, "MIGRACAO_GOVERNANCA") or not scalar(conn,
+            "SELECT 1 FROM MIGRACAO_GOVERNANCA WHERE versao='0024'"):
+        return False
+    return not e_postgres(conn) or scalar(conn, "SELECT pg_try_advisory_xact_lock(792078962)")
+
+
+def gravar_resumo_cobertura(conn, snapshot_id, resumo, calculado_em):
+    conn.execute("""
+        INSERT INTO COBERTURA_RESUMO (singleton, snapshot_id, valido_ate, resumo)
+        VALUES (1, ?, (SELECT MIN(instante) FROM (
+            SELECT MIN(inicio_em) AS instante FROM PONTO_ORGANIZACAO WHERE inicio_em>?
+            UNION ALL
+            SELECT MIN(fim_em) FROM PONTO_ORGANIZACAO WHERE fim_em>?
+        ) transicoes), ?)
+        ON CONFLICT (singleton) DO UPDATE SET snapshot_id=excluded.snapshot_id,
+            valido_ate=excluded.valido_ate, resumo=excluded.resumo
+    """, (snapshot_id, calculado_em, calculado_em, json.dumps(resumo, ensure_ascii=False)))
+
+
+
+def ultimo_snapshot_cobertura(conn):
+    return scalar(conn, """SELECT id FROM SNAPSHOT_PUBLICADO WHERE status='publicado'
+                           ORDER BY publicado_em DESC,id DESC LIMIT 1""")
+
+def ler_resumo_cobertura(conn, agora):
+    resultado = query_one(conn, """
+        SELECT snapshot_id, resumo FROM COBERTURA_RESUMO
+        WHERE snapshot_id=(SELECT id FROM SNAPSHOT_PUBLICADO WHERE status='publicado'
+                           ORDER BY publicado_em DESC, id DESC LIMIT 1)
+          AND (valido_ate IS NULL OR valido_ate>?)
+    """, (agora,))
+    return (resultado[0], json.loads(resultado[1])) if resultado is not None else None
+
+
+def gravar_pontos_cobertura(conn, sql, params):
+    conn.execute("DELETE FROM COBERTURA_PONTO_RESUMO")
+    conn.execute(sql + """
+        INSERT INTO COBERTURA_PONTO_RESUMO (ponto_id, uf, municipio_id, esfera, classificacao)
+        SELECT id, uf, municipio_id, esfera, classificacao FROM pontos
+    """, params)
+
+
+def limpar_resumo_cobertura(conn):
+    conn.execute("DELETE FROM COBERTURA_RESUMO")
+    conn.execute("DELETE FROM COBERTURA_PONTO_RESUMO")
+    conn.commit()

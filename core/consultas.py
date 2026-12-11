@@ -13,7 +13,7 @@ from collections import defaultdict
 from . import db as dbmod
 from . import geo
 from . import georesolver
-from .identidade import VisaoCanonica
+from .identidade import VisaoCanonica, aliases_ponto_sql
 
 _UF_PUBLICADA_PONTO = """
     SELECT COALESCE(pf.uf_publicada_sigla, recurso.uf_publicacao_sigla)
@@ -551,7 +551,7 @@ def _montar_registro_original(r, dados, distancia_metros=None):
     reg["operacoes"] = list(dados["operacoes"].get(pid, ()))
     reg["primeira_observacao"] = None
     reg["ultima_confirmacao"] = None
-    reg["ultima_coleta"] = reg["fontes"][0]["coletado_em"] if reg["fontes"] else None
+    reg["ultima_coleta"] = _ultima_coleta(reg["fontes"])
     reg["confianca"] = ("conflitante" if conflitos_velocidade
                         else "nao_avaliada")
     reg["observacoes"] = r["observacoes"]
@@ -643,7 +643,7 @@ def _consolidar_ponto(conn, r, distancia_metros, membros, originais, dados, visa
     pid = r["ponto_id"]
     reg = _montar_registro_original(r, dados, distancia_metros)
     campos_lista = ("faixas", "limites_velocidade", "regimes", "equipamentos",
-                    "organizacoes", "documentos", "identificadores_oficiais", "fontes", "operacoes")
+                    "organizacoes", "documentos", "identificadores_oficiais", "operacoes")
     for outro in membros:
         if outro == pid:
             continue
@@ -653,6 +653,7 @@ def _consolidar_ponto(conn, r, distancia_metros, membros, originais, dados, visa
         original = _montar_registro_original(row, dados)
         for campo in campos_lista:
             reg[campo].extend(original[campo])
+        reg["fontes"].extend(original["fontes"])
         endereco = original["localizacao"]["endereco"]
         if endereco and not reg["localizacao"]["endereco"]:
             reg["localizacao"]["endereco"] = endereco
@@ -670,6 +671,9 @@ def _consolidar_ponto(conn, r, distancia_metros, membros, originais, dados, visa
                                      "valor_original": original["localizacao"]})
     for campo in campos_lista:
         reg[campo] = _unicos(reg[campo])
+    if len(membros) > 1:
+        reg["fontes"] = _fontes_por_recurso(reg["fontes"])
+        reg["ultima_coleta"] = _ultima_coleta(reg["fontes"])
     # Mesmo instrumento em duas instalacoes e uma entidade, com ambos os historicos.
     equipamentos, vistos = [], set()
     for equip in reg["equipamentos"]:
@@ -721,6 +725,7 @@ def _derivar_pontual(regimes):
 def _fmt_fonte(f):
     return {
         "id": "S-%d" % f["id"] if f["id"] is not None else None,
+        "recurso_id": f["recurso_id"], "artefato_id": f["artefato_id"],
         "nome": f["nome"], "esfera": f["esfera"],
         "organizacao": f["organizacao"], "url": f["url_institucional"],
         "recurso_url": f["url_recurso"],
@@ -734,41 +739,85 @@ def _fmt_fonte(f):
     }
 
 
+_FONTES_SQL = """
+, confirmacoes AS MATERIALIZED (
+    SELECT c.artefato_id, u.iniciada_em
+    FROM (SELECT DISTINCT artefato_id FROM selecionados) c
+    JOIN ULTIMA_CONFIRMACAO_ARTEFATO u ON u.artefato_id=c.artefato_id
+)
+SELECT s.alvo_id, rf.fonte_id AS id, rf.id AS recurso_id, fo.nome, fo.esfera,
+       org.nome AS organizacao, fo.url_institucional, rf.url_recurso, rf.status_integracao,
+       a.id AS artefato_id, a.hash_sha256, a.baixado_em, c.iniciada_em
+FROM selecionados s
+LEFT JOIN ARTEFATO_COLETA a ON a.id=s.artefato_id
+LEFT JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+LEFT JOIN FONTE fo ON fo.id=rf.fonte_id
+LEFT JOIN ORGANIZACAO org ON org.id=fo.organizacao_id
+LEFT JOIN confirmacoes c ON c.artefato_id=s.artefato_id
+ORDER BY s.alvo_id, CASE WHEN c.iniciada_em IS NULL THEN 1 ELSE 0 END,
+         c.iniciada_em DESC, rf.id
+"""
+
+
 def _fontes_dos_pontos(conn, ids):
-    out = defaultdict(list)
-    for f in dbmod.consultar_ids(
-            conn, "SELECT DISTINCT vp.ponto_id, rf.fonte_id AS id, fo.nome, fo.esfera, org.nome AS organizacao, "
-            "fo.url_institucional, rf.url_recurso, rf.status_integracao, "
-            "a.hash_sha256, a.baixado_em, ac.iniciada_em "
-            "FROM VINCULO_REGISTRO_PONTO vp "
-            "LEFT JOIN REGISTRO_FONTE r ON r.id=vp.registro_id "
-            "LEFT JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id "
-            "LEFT JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id "
-            "LEFT JOIN FONTE fo ON fo.id=rf.fonte_id "
-            "LEFT JOIN ORGANIZACAO org ON org.id=fo.organizacao_id "
-            "LEFT JOIN EXECUCAO_ARTEFATO ea ON ea.artefato_id=a.id "
-            "LEFT JOIN EXECUCAO_COLETA ac ON ac.id=ea.execucao_id "
-            "WHERE vp.ponto_id IN ({ids})", ids):
-        out[f["ponto_id"]].append(_fmt_fonte(f))
-    return out
+    sql = """
+    WITH recentes AS (
+        SELECT vp.ponto_id AS alvo_id, a.id AS artefato_id,
+               ROW_NUMBER() OVER (
+                   PARTITION BY vp.ponto_id, a.recurso_id ORDER BY a.baixado_em DESC, a.id DESC
+               ) AS ordem
+        FROM VINCULO_REGISTRO_PONTO vp
+        LEFT JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
+        LEFT JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+        WHERE vp.ponto_id IN ({ids}) AND vp.decisao_id IS NULL
+        GROUP BY vp.ponto_id, a.recurso_id, a.id, a.baixado_em
+    ), selecionados AS MATERIALIZED (
+        SELECT alvo_id, artefato_id FROM recentes WHERE ordem=1
+    )
+    """
+    return _fontes_selecionadas(conn, sql, ids)
 
 
 def _fontes_dos_registros(conn, ids):
+    sql = """
+    WITH selecionados AS MATERIALIZED (
+        SELECT id AS alvo_id, artefato_id FROM REGISTRO_FONTE WHERE id IN ({ids})
+    )
+    """
+    return _fontes_selecionadas(conn, sql, ids)
+
+
+def _fontes_selecionadas(conn, partes, ids):
     out = defaultdict(list)
-    for f in dbmod.consultar_ids(
-            conn, "SELECT r.id AS registro_id, rf.fonte_id AS id, fo.nome, fo.esfera, org.nome AS organizacao, "
-            "fo.url_institucional, rf.url_recurso, rf.status_integracao, "
-            "a.hash_sha256, a.baixado_em, ac.iniciada_em "
-            "FROM REGISTRO_FONTE r "
-            "LEFT JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id "
-            "LEFT JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id "
-            "LEFT JOIN FONTE fo ON fo.id=rf.fonte_id "
-            "LEFT JOIN ORGANIZACAO org ON org.id=fo.organizacao_id "
-            "LEFT JOIN EXECUCAO_ARTEFATO ea ON ea.artefato_id=a.id "
-            "LEFT JOIN EXECUCAO_COLETA ac ON ac.id=ea.execucao_id "
-            "WHERE r.id IN ({ids})", ids):
-        out[f["registro_id"]].append(_fmt_fonte(f))
+    for fonte in dbmod.consultar_ids(conn, partes + _FONTES_SQL, ids):
+        out[fonte["alvo_id"]].append(_fmt_fonte(fonte))
     return out
+
+
+def _chave_data(valor):
+    if valor:
+        try:
+            instante = datetime.datetime.fromisoformat(valor)
+            return instante if instante.tzinfo else instante.replace(tzinfo=datetime.timezone.utc)
+        except (TypeError, ValueError):
+            pass
+    return datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+
+
+def _fontes_por_recurso(fontes):
+    recentes = {}
+    for f in fontes:
+        chave = f["recurso_id"]
+        atual = recentes.get(chave)
+        if atual is None or (_chave_data(f["validado_em"]), f["artefato_id"] or 0) > (
+                _chave_data(atual["validado_em"]), atual["artefato_id"] or 0):
+            recentes[chave] = f
+    return sorted(recentes.values(), key=lambda f: (_chave_data(f["coletado_em"]),
+                  -(f["recurso_id"] or 0)), reverse=True)
+
+
+def _ultima_coleta(fontes):
+    return max((f["coletado_em"] for f in fontes if f["coletado_em"]), key=_chave_data, default=None)
 
 
 def _fontes_por_registro(conn, registro_id):
@@ -911,7 +960,9 @@ def buscar_ponto_por_id(conn, pid_str, *, incluir_ocultos=False):
         registro['historico_atualizacoes'] = historico(conn, pid, publico=True, preparar=False, visao=visao)
         registro["dados_por_fonte"] = _dados_por_fonte(
             conn, pid, visao, [v["fonte_registro_id"] for v in origens], correspondencia["registros_relacionados"])
-        registro["fontes"] = _unicos(registro["fontes"] + [v["fonte"] for v in origens if v["fonte"]])
+        registro["fontes"] = _fontes_por_recurso(
+            registro["fontes"] + [v["fonte"] for v in origens if v["fonte"]])
+        registro["ultima_coleta"] = _ultima_coleta(registro["fontes"])
         # Complementos sao inferencias da base, nao publicacoes da fonte do envio.
         # O detalhe expoe a origem separadamente, sem reescrever o bruto.
         try:
@@ -1145,16 +1196,16 @@ def montar_trecho(conn, r):
         "vertices": vertices,
         "geometria_confirmada": bool(vertices) and not inferida,
         "geometria_inferida": inferida,
-        "fontes_geometria": [f for fonte in fontes_geometria.values() for f in fonte],
+        "fontes_geometria": _fontes_por_recurso(f for fontes in fontes_geometria.values() for f in fontes),
         "criterio_inclusao": r["criterio_inclusao"],
         "vigencia_inicio": r["vigencia_inicio"],
         "vigencia_fim": r["vigencia_fim"],
         "documento_url": _primeira_url(documentos),
         "documentos": documentos,
-        "fontes": [fonte for fontes in _fontes_dos_registros(conn, {
+        "fontes": _fontes_por_recurso(fonte for fontes in _fontes_dos_registros(conn, {
             r["registro_fonte_id"], *(v[0] for v in conn.execute(
                 "SELECT registro_id FROM VINCULO_REGISTRO_TRECHO WHERE trecho_id=?", (tid,)))
-        }).values() for fonte in fontes],
+        }).values() for fonte in fontes),
         "indicador": "pode_haver_fiscalizacao",
         "radar_instalado_confirmado": None,
     }
@@ -1788,45 +1839,106 @@ def buscar_trafego(conn, limite=100, ponto_id=None, cursor=None):
 # Mesma projecao de /radares. Cobertura parcial: ausencia de resultado NAO
 # prova ausencia de fiscalizacao.
 ##-- BUNDITA DE URSO #{1} -- Busca cadastral tambem precisa consolidar antes de paginar. ##
+_CANDIDATOS_UF = """
+ufs_sem_municipio AS (
+    SELECT vp.ponto_id, COALESCE(pf.uf_publicada_sigla,rf.uf_publicacao_sigla) AS uf,
+           ROW_NUMBER() OVER (
+               PARTITION BY vp.ponto_id
+               ORDER BY CASE WHEN pf.uf_publicada_sigla IS NOT NULL THEN 0 ELSE 1 END, r.id
+           ) AS ordem
+    FROM PONTO_FISCALIZACAO p
+    LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
+    JOIN VINCULO_REGISTRO_PONTO vp ON vp.ponto_id=p.id AND vp.decisao_id IS NULL
+    JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
+    JOIN PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
+    JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+    JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+    WHERE m.codigo_ibge IS NULL
+      AND (pf.uf_publicada_sigla IS NOT NULL OR rf.uf_publicacao_sigla IS NOT NULL)
+),
+candidatos_uf AS (
+    SELECT p.id FROM PONTO_FISCALIZACAO p JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
+    WHERE m.uf_sigla=?
+    UNION ALL
+    SELECT ponto_id FROM ufs_sem_municipio WHERE ordem=1 AND uf=?
+),
+"""
+
+
+def _resolver_aliases_cadastrais(conn, visao):
+    if not visao.aliases("ponto"):
+        return "", (), "candidatos"
+    from .governanca import clausulas_consulta
+
+    aliases, mapa = aliases_ponto_sql(conn, visao)
+    visibilidade, params = clausulas_consulta(conn)
+    where = " WHERE " + " AND ".join(visibilidade) if visibilidade else ""
+    igual = "IS NOT DISTINCT FROM" if dbmod.e_postgres(conn) else "IS"
+    mesmos_campos = " AND ".join(f"x.{k} {igual} c.{k}"
+                                for k in ("codigo_ibge", "via_codigo", "km", "situacao_operacional", "uf"))
+    sql = f"""
+        , aliases AS MATERIALIZED ({aliases}),
+        grupo AS MATERIALIZED (
+            SELECT a.* FROM aliases a JOIN candidatos q ON q.id=a.ponto_id
+        ), ids_grupo AS (
+            SELECT ponto_id AS id FROM grupo UNION SELECT canonico_id FROM grupo
+        ), descricoes AS MATERIALIZED (
+            {_PONTO_SQL}
+            JOIN ids_grupo g ON g.id=p.id
+        ), visiveis AS (
+            SELECT p.id FROM PONTO_FISCALIZACAO p JOIN ids_grupo g ON g.id=p.id {where}
+        ), resolvidos AS (
+            SELECT q.id FROM candidatos q
+            WHERE NOT EXISTS (SELECT 1 FROM grupo g WHERE g.ponto_id=q.id)
+            UNION
+            SELECT CASE
+                WHEN c.ponto_id IS NULL OR NOT ({mesmos_campos})
+                     OR (x.latitude IS NOT NULL AND x.longitude IS NOT NULL
+                         AND NOT (x.latitude {igual} c.latitude AND x.longitude {igual} c.longitude))
+                    THEN g.ponto_id
+                WHEN v.id IS NOT NULL THEN c.ponto_id
+            END
+            FROM grupo g JOIN descricoes x ON x.ponto_id=g.ponto_id
+            LEFT JOIN descricoes c ON c.ponto_id=g.canonico_id
+            LEFT JOIN visiveis v ON v.id=g.canonico_id
+        )
+    """
+    return sql, (mapa, *params), "resolvidos"
+
+
 def buscar_cadastral(conn, filtros=None, limite=100, cursor=None):
     filtros = filtros or {}
-    clauses, params = _filtros_extra(filtros, conn)
-    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     visao = VisaoCanonica(conn)
     offset = max(0, _offset_cursor(cursor))
-    sql = _PONTO_SQL + where + " ORDER BY p.id"
-    if not visao.aliases("ponto"):
-        # Total e página saem do mesmo conjunto, com os complementos apenas
-        # para os IDs da página. O LEFT JOIN conserva o total na página vazia.
-        pagina = dbmod.query_all(conn, """
-            WITH candidatos AS (
-                SELECT p.id FROM PONTO_FISCALIZACAO p
-                LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
-                LEFT JOIN VIA v ON v.id=p.via_id
-                LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id
-        """ + where + """
-            ), pagina AS (SELECT id FROM candidatos ORDER BY id LIMIT ? OFFSET ?)
-            SELECT total.quantidade, selecionados.*
-            FROM (SELECT COUNT(*) AS quantidade FROM candidatos) total
-            LEFT JOIN (
-        """ + _PONTO_SQL + """
-                JOIN pagina ON pagina.id=p.id
-            ) selecionados ON 1=1
-            ORDER BY selecionados.ponto_id
-        """, [*params, dbmod.limite_sql(conn, limite), offset])
-        total = pagina[0]["quantidade"]
-        rows = [r for r in pagina if r["ponto_id"] is not None]
-    else:
-        rows = dbmod.query_all(conn, sql, params)
-        contexto = _contexto_canonico(conn, rows, visao)
-        canonicos = {}
-        for row in rows:
-            row = _linha_canonica(conn, row, visao, contexto)
-            if row is not None:
-                canonicos[row["ponto_id"]] = row
-        total = len(canonicos)
-        rows = [canonicos[pid] for pid in sorted(canonicos)[offset:offset + limite if limite else None]]
-    recs = _montar_pontos(conn, [(r, None) for r in rows], filtros.get("incluir_operacoes", True), visao)
+    uf = filtros["uf"].upper() if filtros.get("uf") else None
+    clauses, params = _filtros_extra({k: v for k, v in filtros.items() if k != "uf"} if uf else filtros, conn)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    # Conta e pagina IDs antes de carregar os demais campos.
+    prefixo = _CANDIDATOS_UF if uf else ""
+    recorte = "JOIN candidatos_uf u ON u.id=p.id" if uf else ""
+    selecao = _PONTO_SQL.replace(_UF_PONTO, "CAST(? AS TEXT)") if uf else _PONTO_SQL
+    resolver, params_alias, selecionados = _resolver_aliases_cadastrais(conn, visao)
+    pagina = dbmod.query_all(conn, f"""
+        WITH {prefixo} candidatos AS MATERIALIZED (
+            SELECT p.id FROM PONTO_FISCALIZACAO p {recorte}
+            LEFT JOIN VIA v ON v.id=p.via_id
+            LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id
+            {where}
+        ) {resolver}, filtrados AS MATERIALIZED (
+            SELECT id FROM {selecionados} WHERE id IS NOT NULL
+        ), pagina AS MATERIALIZED (SELECT id FROM filtrados ORDER BY id LIMIT ? OFFSET ?)
+        SELECT total.quantidade, selecionados.*
+        FROM (SELECT COUNT(*) AS quantidade FROM filtrados) total
+        LEFT JOIN (
+            {selecao}
+            JOIN pagina ON pagina.id=p.id
+        ) selecionados ON 1=1
+        ORDER BY selecionados.ponto_id
+    """, [*([uf, uf] if uf else []), *params, *params_alias,
+          dbmod.limite_sql(conn, limite), offset, *([uf] if uf else [])])
+    total = pagina[0]["quantidade"]
+    rows = [(r, None) for r in pagina if r["ponto_id"] is not None]
+    recs = _montar_pontos(conn, rows, filtros.get("incluir_operacoes", True), visao)
     return recs, {"total_pontos": total, "retornados": len(recs),
                   "proximo_cursor": str(offset + limite) if limite and offset + limite < total else None}
 

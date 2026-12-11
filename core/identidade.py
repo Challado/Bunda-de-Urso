@@ -34,6 +34,14 @@ def originais(conn, tipo, registro_id):
         "ORDER BY %s" % (coluna, tabela, coluna), (registro_id,))]
 
 
+def aliases_ponto_sql(conn, visao):
+    """Relação de aliases com uma vinculação, inclusive em SQLite com limite baixo."""
+    mapa = {item: visao.canonico("ponto", item) for item in visao.aliases("ponto")}
+    leitor = ("jsonb_each_text(CAST(? AS JSONB))" if db.e_postgres(conn) else "json_each(?)")
+    return ("SELECT CAST(key AS BIGINT) AS ponto_id, CAST(value AS BIGINT) AS canonico_id FROM " + leitor,
+            json.dumps(mapa))
+
+
 ##-- BUNDITA DE URSO #{1} -- A API ignorava os aliases e continuava exibindo pontos e instrumentos duplicados. ##
 class VisaoCanonica:
     def __init__(self, conn):

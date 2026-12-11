@@ -253,34 +253,35 @@ class ColetorBase(object):
             hs.append(sha256_bytes(texto.encode("utf-8")))
         return sha256_bytes("".join(sorted(hs)).encode("utf-8"))
 
-    def _snapshot_repetido(self, recurso_id, registros):
-        """True se o conteudo bate com o do ULTIMO artefato COM registros.
+    def _artefato_repetido(self, recurso_id, registros):
+        """ID do último artefato quando os registros confirmam a mesma versão.
 
         Evita reingerir a mesma tabela quando so mudou token/contador da
         pagina (o hash do arquivo muda e duplicaria todos os registros).
         """
         if not registros:
-            return False
+            return None
         row = dbmod.query_one(
             self.conn, "SELECT id FROM ARTEFATO_COLETA WHERE recurso_id = ? "
                        "ORDER BY id DESC LIMIT 1", (recurso_id,))
         if row is None:
-            return False
+            return None
         ##-- BUNDITA DE URSO #{9} -- Conteudo de uma tentativa rejeitada precisa poder ser reprocessado. ##
         if not dbmod.scalar(self.conn, "SELECT 1 FROM EXECUCAO_COLETA_DETALHE "
                             "WHERE artefato_id=? AND status IN ('ok','documentado') AND "
                             "(linhas_validas>0 OR registros_criados>0 OR registros_alterados>0) LIMIT 1", (row["id"],)):
-            return False
+            return None
         hs = [r[0] for r in dbmod.query_all(
             self.conn, "SELECT hash_registro FROM REGISTRO_FONTE "
                        "WHERE artefato_id = ? ORDER BY id", (row["id"],))]
         if not hs:
-            return False
+            return None
         if self.MODO_COLETA == "documental" and dbmod.scalar(self.conn,
                 "SELECT COUNT(*) FROM REGISTRO_FONTE WHERE artefato_id=? AND status_validacao<>'documental'", (row["id"],)):
-            return False
-        return sha256_bytes("".join(sorted(hs)).encode("utf-8")) == \
-            self._assinatura(registros)
+            return None
+        if sha256_bytes("".join(sorted(hs)).encode("utf-8")) == self._assinatura(registros):
+            return row["id"]
+        return None
 
     # -- snapshot ----------------------------------------------------------
     def publicar_snapshot(self, pares, resumo="ok", status="publicado"):
@@ -304,6 +305,9 @@ class ColetorBase(object):
             self.conn.execute(
                 "INSERT OR IGNORE INTO SNAPSHOT_RECURSO "
                 "(snapshot_id, artefato_id) VALUES (?,?)", (snap_id, artefato_id))
+        if status == "publicado":
+            from core.painel_status import atualizar_resumo
+            atualizar_resumo(self.conn, snap_id)
         dbmod.confirmar(self.conn)
         return snap_id, versao
 
@@ -506,9 +510,10 @@ class ColetorBase(object):
             # Snapshot repetido nao se reingere (spec 8.1-A / 17.4-3): a
             # pagina pode mudar so em token/contador, o que trocaria o hash
             # do artefato e duplicaria TODOS os registros (DER-MG 10/2026).
-            if self._snapshot_repetido(recurso_id, registros):
+            repetido = self._artefato_repetido(recurso_id, registros)
+            if repetido is not None:
                 self.encerrar_execucao(
-                    exec_id, "sem_mudanca", http_status=200,
+                    exec_id, "sem_mudanca", artefato_id=repetido, http_status=200,
                     linhas_recebidas=len(registros),
                     **({"linhas_validas": len(registros), "linhas_rejeitadas": 0,
                         "registros_criados": 0, "registros_alterados": 0}

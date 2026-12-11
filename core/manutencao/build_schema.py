@@ -758,6 +758,29 @@ add(T(80, "LIMITE_VELOCIDADE_REVISAO", [
 # ---------------------------------------------------------------------------
 # Ordenacao topologica (FK < tabela)
 # ---------------------------------------------------------------------------
+add(T(81, "COBERTURA_RESUMO", [
+    C("singleton", "INT", nn=True, pk=True, ck="singleton=1"),
+    C("snapshot_id", "ID", nn=True, fk=("SNAPSHOT_PUBLICADO", "id")),
+    C("valido_ate", "TS"),
+    C("resumo", "TEXT", nn=True),
+]))
+
+
+add(T(82, "COBERTURA_PONTO_RESUMO", [
+    C("ponto_id", "ID", nn=True, pk=True),
+    C("uf", "CHAR2"),
+    C("municipio_id", "CHAR7"),
+    C("esfera", "TEXT", nn=True),
+    C("classificacao", "TEXT", nn=True),
+]))
+
+
+add(T(83, "CONFIRMACAO_ARTEFATO_ATUAL", [
+    C("artefato_id", "ID", nn=True, pk=True, fk=("ARTEFATO_COLETA", "id")),
+    C("execucao_id", "ID", nn=True, fk=("EXECUCAO_COLETA", "id")),
+]))
+
+
 def topo_order(tables):
     by_name = {t.name: t for t in tables}
     result = []
@@ -994,6 +1017,17 @@ SELECT rf.id AS recurso_id,
        (SELECT e.id FROM EXECUCAO_COLETA e
         WHERE e.recurso_id=rf.id ORDER BY e.id DESC LIMIT 1) AS execucao_id
 FROM RECURSO_FONTE rf;
+
+CREATE INDEX IF NOT EXISTS IX_EXECUCAO_ARTEFATO ON EXECUCAO_ARTEFATO(artefato_id, execucao_id);
+CREATE INDEX IF NOT EXISTS IX_COBERTURA_PONTO_UF ON COBERTURA_PONTO_RESUMO(uf, ponto_id);
+CREATE VIEW IF NOT EXISTS ULTIMA_CONFIRMACAO_ARTEFATO AS
+SELECT a.id AS artefato_id, COALESCE(ultima.iniciada_em,
+       (SELECT MAX(e.iniciada_em) FROM EXECUCAO_ARTEFATO ea
+        JOIN EXECUCAO_COLETA e ON e.id=ea.execucao_id
+        WHERE ea.artefato_id=a.id AND e.status IN ('ok','sem_mudanca','documentado'))) AS iniciada_em
+FROM ARTEFATO_COLETA a
+LEFT JOIN CONFIRMACAO_ARTEFATO_ATUAL ca ON ca.artefato_id=a.id
+LEFT JOIN EXECUCAO_COLETA ultima ON ultima.id=ca.execucao_id;
 """
 
 

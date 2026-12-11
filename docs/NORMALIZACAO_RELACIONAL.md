@@ -169,3 +169,19 @@ de ANTT/Inmetro/PRF, dentro da transação e do backup da reconciliação. Não 
 as tabelas nem altera os originais. A [correspondência cadastral sem série](JUNCAO_METROLOGICA.md#correspondência-cadastral-quando-a-fonte-não-publica-série)
 é derivada na leitura, com origem e ambiguidades explícitas; não cria identidade
 física nem substitui os relacionamentos normalizados por cópias de atributos.
+
+
+## Projeções de leitura
+
+`CONFIRMACAO_ARTEFATO_ATUAL` tem granularidade de um artefato e guarda
+somente a chave da execução que o confirmou por último. O horário e o
+resultado continuam na execução. O histórico completo continua em
+`EXECUCAO_COLETA` e `EXECUCAO_ARTEFATO`.
+
+`COBERTURA_RESUMO` guarda um agregado derivado do snapshot vigente.
+`COBERTURA_PONTO_RESUMO` tem uma linha por ponto canônico elegível e
+permite selecionar a UF pela chave de consulta `(uf, ponto_id)`. São
+projeções descartáveis, atualizadas na publicação e invalidadas pelas
+alterações do cadastro. A UF, o município e a esfera canônicos continuam
+sendo obtidos das relações de origem. Com o resumo ausente ou vencido,
+as contagens e os detalhes são calculados ao vivo em SQL.

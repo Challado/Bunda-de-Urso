@@ -1,0 +1,226 @@
+"""Projeção relacional da cobertura, compartilhada entre o painel e a publicação."""
+
+# O grafo aplicado já é resolvido por VisaoCanonica. Seus aliases entram como
+# uma relação de dois campos, com um parâmetro em ambos os motores.
+BASE = """
+WITH aliases(ponto_id, canonico_id) AS MATERIALIZED ({aliases}),
+visiveis AS MATERIALIZED (
+    SELECT p.id, m.codigo_ibge AS municipio_id
+    FROM PONTO_FISCALIZACAO p
+    LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
+    {visibilidade}
+),
+municipios_alias AS (
+    SELECT a.canonico_id, v.municipio_id,
+           ROW_NUMBER() OVER (PARTITION BY a.canonico_id ORDER BY v.id) AS ordem
+    FROM aliases a JOIN visiveis v ON v.id=a.ponto_id
+    WHERE v.municipio_id IS NOT NULL
+),
+raizes AS MATERIALIZED (
+    SELECT v.id, COALESCE(v.municipio_id, ma.municipio_id) AS municipio_id
+    FROM visiveis v
+    LEFT JOIN municipios_alias ma ON ma.canonico_id=v.id AND ma.ordem=1
+    WHERE NOT EXISTS (SELECT 1 FROM aliases a WHERE a.ponto_id=v.id)
+),
+membros AS MATERIALIZED (
+    SELECT id AS ponto_id, id AS canonico_id FROM raizes
+    UNION ALL
+    SELECT a.ponto_id, a.canonico_id FROM aliases a JOIN raizes z ON z.id=a.canonico_id
+),
+ufs_publicadas AS (
+    SELECT mb.canonico_id,
+           MAX(CASE WHEN pf.uf_publicada_sigla IS NOT NULL THEN r.id END) AS registro_uf,
+           MAX(CASE WHEN rf.uf_publicacao_sigla IS NOT NULL THEN r.id END) AS registro_abrangencia
+    FROM raizes z JOIN membros mb ON mb.canonico_id=z.id
+    JOIN VINCULO_REGISTRO_PONTO vp ON vp.ponto_id=mb.ponto_id AND vp.decisao_id IS NULL
+    JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
+    JOIN PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
+    JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+    JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+    WHERE z.municipio_id IS NULL
+    GROUP BY mb.canonico_id
+),
+territorio AS (
+    SELECT z.id, z.municipio_id, m.nome AS municipio,
+           COALESCE(m.uf_sigla, pf.uf_publicada_sigla, rf.uf_publicacao_sigla) AS uf
+    FROM raizes z
+    LEFT JOIN MUNICIPIO m ON m.codigo_ibge=z.municipio_id
+    LEFT JOIN ufs_publicadas u ON u.canonico_id=z.id
+    LEFT JOIN REGISTRO_FONTE r ON r.id=u.registro_uf
+    LEFT JOIN PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
+    LEFT JOIN REGISTRO_FONTE ra ON ra.id=u.registro_abrangencia
+    LEFT JOIN ARTEFATO_COLETA a ON a.id=ra.artefato_id
+    LEFT JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+),
+alvos AS MATERIALIZED (
+    SELECT t.*
+    FROM territorio t {filtro_uf}
+),
+membros_alvo AS MATERIALIZED (
+    SELECT mb.* FROM membros mb JOIN alvos t ON t.id=mb.canonico_id
+),
+somente_portateis AS (
+    SELECT mb.canonico_id FROM membros_alvo mb
+    JOIN visiveis v ON v.id=mb.ponto_id
+    JOIN INSTALACAO i ON i.ponto_id=mb.ponto_id
+    JOIN EQUIPAMENTO e ON e.id=i.equipamento_id
+    JOIN TIPO_RADAR tr ON tr.id=e.tipo_radar_id
+    GROUP BY mb.canonico_id
+    HAVING MIN(CASE WHEN tr.codigo='portatil' THEN 1 ELSE 0 END)=1
+),
+cobertos AS MATERIALIZED (
+    SELECT alvos.* FROM alvos
+    LEFT JOIN somente_portateis sp ON sp.canonico_id=alvos.id
+    WHERE sp.canonico_id IS NULL
+),
+{fontes},
+jurisdicao AS (
+    SELECT ponto_id, COUNT(DISTINCT esfera) AS n, MIN(esfera) AS esfera, MAX(fiscal) AS fiscal
+    FROM esferas GROUP BY ponto_id
+),
+pontos AS MATERIALIZED (
+    SELECT t.*, pos.latitude, pos.longitude, qp.codigo AS qualidade_posicao,
+           CASE WHEN j.n=1 THEN j.esfera ELSE 'nao_classificado' END AS esfera,
+           CASE WHEN j.n>1 THEN 'conflitante'
+                WHEN j.n=1 AND j.fiscal=1 THEN 'orgao_fiscalizador'
+                WHEN j.n=1 THEN 'fonte_oficial' ELSE 'sem_comprovacao' END AS classificacao
+    FROM cobertos t
+    JOIN PONTO_FISCALIZACAO p ON p.id=t.id
+    LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
+    LEFT JOIN QUALIDADE_POSICAO qp ON qp.id=pos.qualidade_posicao_id
+    LEFT JOIN jurisdicao j ON j.ponto_id=t.id
+)
+"""
+
+FONTES = """
+fontes AS MATERIALIZED (
+    SELECT DISTINCT mb.canonico_id AS ponto_id, rf.fonte_id
+    FROM membros_alvo mb JOIN cobertos t ON t.id=mb.canonico_id
+    JOIN VINCULO_REGISTRO_PONTO vp ON vp.ponto_id=mb.ponto_id AND vp.decisao_id IS NULL
+    JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
+    JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+    JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+),
+fiscais AS MATERIALIZED (
+    SELECT DISTINCT mb.canonico_id AS ponto_id, o.nome, f.esfera
+    FROM membros_alvo mb JOIN cobertos t ON t.id=mb.canonico_id
+    JOIN PONTO_ORGANIZACAO po ON po.ponto_id=mb.ponto_id
+    JOIN ORGANIZACAO o ON o.id=po.organizacao_id
+    JOIN PAPEL_ORGANIZACAO papel ON papel.id=po.papel_id
+    LEFT JOIN FONTE f ON f.organizacao_id=o.id AND UPPER(f.nome) NOT LIKE 'INMETRO%'
+                     AND o.nome<>?
+    LEFT JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
+    WHERE papel.codigo='fiscalizador'
+      AND (po.inicio_em IS NULL OR po.inicio_em<=?)
+      AND (po.fim_em IS NULL OR po.fim_em>?)
+      AND (f.id IS NULL OR n.codigo='oficial')
+),
+evidencias AS MATERIALIZED (
+    SELECT ponto_id, nome, esfera, 1 AS fiscal FROM fiscais
+    UNION ALL
+    SELECT fs.ponto_id, COALESCE(NULLIF(o.nome,''), f.nome), f.esfera, 0
+    FROM fontes fs
+    JOIN FONTE f ON f.id=fs.fonte_id
+    JOIN NATUREZA_FONTE n ON n.id=f.natureza_id AND n.codigo='oficial'
+    LEFT JOIN ORGANIZACAO o ON o.id=f.organizacao_id
+    WHERE UPPER(f.nome) NOT LIKE 'INMETRO%' AND (o.nome IS NULL OR o.nome<>?)
+      AND NOT EXISTS (SELECT 1 FROM fiscais x WHERE x.ponto_id=fs.ponto_id)
+),
+esferas AS (
+    SELECT ponto_id, nome, fiscal,
+           CASE WHEN esfera='distrital' THEN 'estadual'
+                WHEN esfera IN ('federal','estadual','municipal') THEN esfera END AS esfera
+    FROM evidencias
+)
+"""
+
+CONTAGEM = """
+SELECT uf, COUNT(*) AS total,
+       SUM(CASE WHEN esfera='federal' THEN 1 ELSE 0 END) AS federal,
+       SUM(CASE WHEN esfera='estadual' THEN 1 ELSE 0 END) AS estadual,
+       SUM(CASE WHEN esfera='municipal' THEN 1 ELSE 0 END) AS municipal,
+       SUM(CASE WHEN esfera='nao_classificado' THEN 1 ELSE 0 END) AS nao_classificado,
+       COUNT(DISTINCT municipio_id) AS municipios_com_pontos,
+       SUM(CASE WHEN qualidade_posicao IN ('oficial','oficial_imprecisa') THEN 1 ELSE 0 END) AS coordenadas_oficiais,
+       SUM(CASE WHEN qualidade_posicao IN ('inferida','estimada') THEN 1 ELSE 0 END) AS coordenadas_inferidas,
+       SUM(CASE WHEN latitude IS NULL OR longitude IS NULL THEN 1 ELSE 0 END) AS sem_coordenadas
+FROM pontos GROUP BY uf
+"""
+
+DETALHE = """
+, pagina AS MATERIALIZED (
+    SELECT * FROM pontos WHERE id>? ORDER BY id LIMIT ?
+),
+fonte_detalhe AS (
+    SELECT f.id, f.nome, f.esfera, f.url_institucional, n.codigo AS natureza, o.nome AS organizacao
+    FROM FONTE f
+    LEFT JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
+    LEFT JOIN ORGANIZACAO o ON o.id=f.organizacao_id
+),
+quantidade_fonte AS (
+    SELECT fonte_id, COUNT(*) AS pontos FROM fontes GROUP BY fonte_id
+),
+orgaos AS (
+    SELECT DISTINCT ponto_id, nome FROM esferas WHERE nome IS NOT NULL AND nome<>''
+)
+SELECT tipo, id, nome_ordem, dados FROM (
+    SELECT '0' AS tipo, pagina.id, CAST(NULL AS TEXT) AS nome_ordem,
+           {obj}('id','P-' || CAST(pagina.id AS TEXT),'uf',pagina.uf,'municipio',pagina.municipio,
+                 'municipio_ibge',pagina.municipio_id,'via',COALESCE(NULLIF(v.codigo,''),v.nome),'km',p.km,
+                 'latitude',pagina.latitude,'longitude',pagina.longitude,'qualidade_posicao',pagina.qualidade_posicao,
+                 'situacao',s.codigo,'esfera',pagina.esfera,'classificacao',pagina.classificacao) AS dados
+    FROM pagina JOIN PONTO_FISCALIZACAO p ON p.id=pagina.id
+    LEFT JOIN VIA v ON v.id=p.via_id
+    LEFT JOIN SITUACAO_OPERACIONAL s ON s.id=p.situacao_operacional_id
+    UNION ALL
+    SELECT '1', p.id, o.nome, {obj}('nome',o.nome)
+    FROM pagina p JOIN orgaos o ON o.ponto_id=p.id
+    UNION ALL
+    SELECT '2', p.id, f.nome, {fonte}
+    FROM pagina p JOIN fontes fs ON fs.ponto_id=p.id
+    JOIN fonte_detalhe f ON f.id=fs.fonte_id
+    UNION ALL
+    SELECT '3', 0, COALESCE(NULLIF(municipio,''),'Município não informado'),
+           {obj}('nome',COALESCE(NULLIF(municipio,''),'Município não informado'),'pontos',COUNT(*))
+    FROM pontos GROUP BY COALESCE(NULLIF(municipio,''),'Município não informado')
+    UNION ALL
+    SELECT '4', 0, nome, {obj}('nome',nome,'pontos',COUNT(*)) FROM orgaos GROUP BY nome
+    UNION ALL
+    SELECT '5', 0, f.nome, {obj}({campos_fonte},'pontos',q.pontos)
+    FROM quantidade_fonte q JOIN fonte_detalhe f ON f.id=q.fonte_id
+    {validacao}
+) linhas
+ORDER BY tipo, id, nome_ordem COLLATE {collation}
+"""
+CAMPOS_FONTE = "'id',f.id,'nome',f.nome,'esfera',f.esfera,'url_institucional',f.url_institucional," \
+               "'natureza',f.natureza,'organizacao',f.organizacao"
+
+
+CACHE_UF = """
+WITH aliases(ponto_id, canonico_id) AS MATERIALIZED ({aliases}),
+pontos AS MATERIALIZED (
+    SELECT c.ponto_id AS id, c.uf, c.municipio_id, m.nome AS municipio, c.esfera, c.classificacao,
+           pos.latitude, pos.longitude, q.codigo AS qualidade_posicao
+    FROM COBERTURA_PONTO_RESUMO c JOIN PONTO_FISCALIZACAO p ON p.id=c.ponto_id
+    LEFT JOIN MUNICIPIO m ON m.codigo_ibge=c.municipio_id
+    LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
+    LEFT JOIN QUALIDADE_POSICAO q ON q.id=pos.qualidade_posicao_id
+    WHERE c.uf=?
+),
+membros_alvo AS MATERIALIZED (
+    SELECT id AS ponto_id, id AS canonico_id FROM pontos
+    UNION ALL
+    SELECT a.ponto_id, a.canonico_id FROM aliases a JOIN pontos p ON p.id=a.canonico_id
+),
+cobertos AS (SELECT id FROM pontos),
+{fontes}
+"""
+
+CACHE_CONTAGEM = """
+WITH pontos AS (
+    SELECT c.uf, c.municipio_id, c.esfera, pos.latitude, pos.longitude, q.codigo AS qualidade_posicao
+    FROM COBERTURA_PONTO_RESUMO c JOIN PONTO_FISCALIZACAO p ON p.id=c.ponto_id
+    LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
+    LEFT JOIN QUALIDADE_POSICAO q ON q.id=pos.qualidade_posicao_id
+)
+"""

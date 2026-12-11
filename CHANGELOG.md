@@ -1,5 +1,12 @@
 # Histórico de alterações
 
+## Desempenho de fontes e cobertura
+
+- Mostre uma entrada por recurso, com o artefato mais recente e a última confirmação. Vincule as recoletas sem alteração à publicação que confirmaram.
+- Agregue fontes, municípios, órgãos e esferas no banco. Atualize o resumo na publicação do snapshot e invalide-o em mudanças do cadastro.
+- Pagine a busca cadastral e os pontos do painel em SQL, inclusive quando há aliases.
+- Documente a estimativa manual de coordenadas do PSIE pelo CNEFE.
+
 ## Origem dos marcadores e tempo de consulta
 
 - Reserve o rótulo Bundita de Urso aos envios da interface. Mostre as fontes externas, como MapaRadar, com identidade própria no mapa e no detalhe.

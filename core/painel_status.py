@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import atualizacoes, caminhos, db, fontes_auxiliares, governanca
+from . import atualizacoes, caminhos, cobertura_sql, db, fontes_auxiliares, governanca
 from .domains import UFS
-from .identidade import VisaoCanonica
+from .identidade import VisaoCanonica, aliases_ponto_sql
 
 NOMES = dict(UFS, AP="Amapá", CE="Ceará", ES="Espírito Santo", GO="Goiás",
              MA="Maranhão", PA="Pará", PB="Paraíba", PR="Paraná", PI="Piauí",
@@ -24,168 +24,113 @@ REGRA = ("Contamos pontos de fiscalização únicos publicados, incluindo inativ
          "Zero significa ausência de cadastro nesta base, não ausência de radares no estado.")
 
 
-def _esfera(valor):
-    return "estadual" if valor == "distrital" else valor if valor in ESFERAS[:3] else None
+_CONTADORES = dict.fromkeys(("total", *ESFERAS, "municipios_com_pontos",
+                           "coordenadas_oficiais", "coordenadas_inferidas", "sem_coordenadas"), 0)
 
 
-def _pontos(conn):
-    """Reune todas as origens do grupo canonico sem exigir GPS ou metrologia."""
+def _sql_base(conn, hoje, uf=None, *, cache=False):
     from coletor.fontes.inmetro import ColetorINMETRO
+
     visao = VisaoCanonica(conn)
-    clausulas, params = governanca.clausulas_consulta(conn)
-    aliases = visao.aliases("ponto")
-    pares = [(alias, visao.canonico("ponto", alias)) for alias in aliases]
-    mapeamento = ("VALUES " + ", ".join("(?,?)" for _ in pares) if pares else
-                   "SELECT CAST(NULL AS BIGINT), CAST(NULL AS BIGINT) WHERE 1=0")
-    where = " WHERE " + " AND ".join(clausulas) if clausulas else ""
-    sql = f"""
-        WITH aliases(ponto_id, canonico_id) AS ({mapeamento}),
-        visiveis AS (
-            SELECT p.id, p.km, p.municipio_id, p.via_id, p.situacao_operacional_id, p.posicao_id,
-                   COALESCE(a.canonico_id,p.id) AS canonico_id
-            FROM PONTO_FISCALIZACAO p
-            LEFT JOIN aliases a ON a.ponto_id=p.id
-            {where}
-        ),
-        somente_portateis AS (
-            SELECT p.canonico_id
-            FROM visiveis p
-            JOIN INSTALACAO i ON i.ponto_id=p.id
-            JOIN EQUIPAMENTO e ON e.id=i.equipamento_id
-            JOIN TIPO_RADAR t ON t.id=e.tipo_radar_id
-            GROUP BY p.canonico_id
-            HAVING MIN(CASE WHEN t.codigo='portatil' THEN 1 ELSE 0 END)=1
-        )
-        SELECT p.id AS ponto_id, p.km, m.uf_sigla AS uf_municipio, m.nome AS municipio,
-               m.codigo_ibge AS municipio_ibge,
-               v.codigo AS via_codigo, v.nome AS via_nome, so.codigo AS situacao_operacional,
-               pos.latitude, pos.longitude, qp.codigo AS qualidade_posicao
-        FROM visiveis p
-        LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
-        LEFT JOIN VIA v ON v.id=p.via_id
-        LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id
-        LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
-        LEFT JOIN QUALIDADE_POSICAO qp ON qp.id=pos.qualidade_posicao_id
-        LEFT JOIN somente_portateis sp ON sp.canonico_id=p.canonico_id
-        WHERE sp.canonico_id IS NULL
-    """
-    registros = db.query_all(conn, sql, [*(i for par in pares for i in par), *params])
-    ids_alias = set(aliases)
-    rows = {r["ponto_id"]: dict(r) for r in registros if r["ponto_id"] not in ids_alias}
-    for r in registros:
-        canonico = rows.get(visao.canonico("ponto", r["ponto_id"]))
-        if canonico and not canonico["uf_municipio"] and r["uf_municipio"]:
-            canonico.update(uf_municipio=r["uf_municipio"], municipio=r["municipio"],
-                            municipio_ibge=r["municipio_ibge"])
-    origens = defaultdict(dict)
-    ufs = {}
-    ufs_publicacao = {}
-    for r in conn.execute("""
-        SELECT vp.ponto_id, pf.uf_publicada_sigla, rf.uf_publicacao_sigla, f.id, f.nome, f.esfera,
-               f.url_institucional, n.codigo AS natureza, o.nome AS organizacao
-        FROM VINCULO_REGISTRO_PONTO vp
-        LEFT JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
-        LEFT JOIN PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
-        LEFT JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
-        LEFT JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
-        LEFT JOIN FONTE f ON f.id=rf.fonte_id
-        LEFT JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
-        LEFT JOIN ORGANIZACAO o ON o.id=f.organizacao_id
-        WHERE vp.decisao_id IS NULL
-        GROUP BY vp.ponto_id, pf.uf_publicada_sigla, rf.uf_publicacao_sigla, f.id, f.nome, f.esfera,
-                 f.url_institucional, n.codigo, o.nome
-        ORDER BY MAX(r.id) DESC
-    """):
-        pid = visao.canonico("ponto", r["ponto_id"])
-        if pid not in rows:
+    aliases, mapa = aliases_ponto_sql(conn, visao)
+    inmetro = ColetorINMETRO.FONTE["organizacao"]
+    parametros = [mapa]
+    if cache:
+        sql = cobertura_sql.CACHE_UF.format(aliases=aliases, fontes=cobertura_sql.FONTES)
+    else:
+        clausulas, params = governanca.clausulas_consulta(conn)
+        parametros.extend(params)
+        sql = cobertura_sql.BASE.format(aliases=aliases, fontes=cobertura_sql.FONTES,
+            visibilidade="WHERE " + " AND ".join(clausulas) if clausulas else "",
+            filtro_uf="WHERE t.uf=?" if uf else "")
+    return sql, [*parametros, *([uf] if uf else []), inmetro, hoje, hoje, inmetro]
+
+
+def _resumo(conn, hoje, *, materializado=False):
+    sql, params = (cobertura_sql.CACHE_CONTAGEM, ()) if materializado else _sql_base(conn, hoje)
+    por_uf = {r["uf"]: {k: r[k] for k in _CONTADORES}
+              for r in conn.execute(sql + cobertura_sql.CONTAGEM, params)}
+    estados = [{"numero": i, "uf": sigla, "nome": NOMES[sigla],
+                **por_uf.get(sigla, _CONTADORES)} for i, (sigla, _) in enumerate(UFS, 1)]
+    return {"estados": estados, "sem_uf": por_uf.get(None, _CONTADORES),
+            "totais": {k: sum(r[k] for r in por_uf.values()) for k in _CONTADORES}}
+
+
+def _detalhe(conn, uf, limite, depois, hoje, snapshot_id=None):
+    sql, params = _sql_base(conn, hoje, uf, cache=snapshot_id is not None)
+    postgres = db.e_postgres(conn)
+    obj = "json_build_object" if postgres else "json_object"
+    validacao = ""
+    params.extend((depois, db.limite_sql(conn, limite + 1 if limite else 0)))
+    confirmado = snapshot_id is None
+    if not confirmado:
+        validacao = "UNION ALL SELECT '6', 0, '', NULL FROM COBERTURA_RESUMO WHERE snapshot_id=?"
+        params.append(snapshot_id)
+    consulta = cobertura_sql.DETALHE.format(obj=obj, campos_fonte=cobertura_sql.CAMPOS_FONTE,
+        fonte=f"{obj}({cobertura_sql.CAMPOS_FONTE})", collation='"C"' if postgres else "BINARY",
+        validacao=validacao)
+    pontos, municipios, orgaos, fontes = {}, [], [], []
+    for row in conn.execute(sql + consulta, params):
+        tipo = row["tipo"]
+        if tipo == "6":
+            confirmado = True
             continue
-        if not rows[pid]["uf_municipio"] and r["uf_publicada_sigla"]:
-            ufs.setdefault(pid, r["uf_publicada_sigla"])
-        if r["uf_publicacao_sigla"]:
-            ufs_publicacao.setdefault(pid, r["uf_publicacao_sigla"])
-        if r["id"] is not None:
-            origens[pid][r["id"]] = {k: r[k] for k in
-                ("id", "nome", "esfera", "url_institucional", "natureza", "organizacao")}
-    orgs = defaultdict(dict)
+        dados = row["dados"]
+        if isinstance(dados, str):
+            dados = json.loads(dados)
+        if tipo == "0":
+            pontos[row["id"]] = dict(dados, organizacoes=[], fontes=[])
+        elif tipo == "1":
+            pontos[row["id"]]["organizacoes"].append(dados["nome"])
+        elif tipo == "2":
+            pontos[row["id"]]["fontes"].append(dados)
+        else:
+            {"3": municipios, "4": orgaos, "5": fontes}[tipo].append(dados)
+    if not confirmado:
+        return None
+    pagina = list(pontos.values())[:limite or None]
+    return dict(municipios=municipios, organizacoes=orgaos, fontes=atualizacoes.limpar(fontes),
+                pontos=atualizacoes.limpar(pagina),
+                proximo_depois=int(pagina[-1]["id"][2:]) if limite and len(pontos) > limite else None)
+
+
+def atualizar_resumo(conn, snapshot_id):
     hoje = dt.datetime.now(dt.timezone.utc).isoformat()
-    for r in conn.execute("""
-        SELECT po.ponto_id, o.id, o.nome, f.esfera
-        FROM PONTO_ORGANIZACAO po
-        LEFT JOIN ORGANIZACAO o ON o.id=po.organizacao_id
-        LEFT JOIN PAPEL_ORGANIZACAO papel ON papel.id=po.papel_id
-        LEFT JOIN FONTE f ON f.organizacao_id=o.id AND UPPER(f.nome) NOT LIKE 'INMETRO%' AND f.organizacao_id NOT IN (
-            SELECT id FROM ORGANIZACAO WHERE nome=?)
-        LEFT JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
-        WHERE papel.codigo='fiscalizador'
-          AND (po.inicio_em IS NULL OR po.inicio_em<=?)
-          AND (po.fim_em IS NULL OR po.fim_em>?)
-          AND (f.id IS NULL OR n.codigo='oficial')
-    """, (ColetorINMETRO.FONTE["organizacao"], hoje, hoje)):
-        pid = visao.canonico("ponto", r["ponto_id"])
-        orgs[pid][(r["id"], r["esfera"])] = {"nome": r["nome"], "esfera": _esfera(r["esfera"])}
-    pontos = []
-    for pid, r in rows.items():
-        fontes = sorted(origens[pid].values(), key=lambda f: f["nome"] or "")
-        fiscais = list(orgs[pid].values())
-        evidencias = fiscais or [{"nome": f["organizacao"] or f["nome"],
-                                 "esfera": _esfera(f["esfera"])} for f in fontes
-                                if f["natureza"] == "oficial" and not (f["nome"].upper().startswith("INMETRO") or
-                                    f["organizacao"] == ColetorINMETRO.FONTE["organizacao"])]
-        esferas = {o["esfera"] for o in evidencias if o["esfera"]}
-        pontos.append({"id": "P-%d" % pid, "uf": r["uf_municipio"] or ufs.get(pid) or ufs_publicacao.get(pid),
-                       "municipio": r["municipio"], "municipio_ibge": r["municipio_ibge"],
-                       "via": r["via_codigo"] or r["via_nome"],
-                       "km": r["km"], "latitude": r["latitude"], "longitude": r["longitude"],
-                       "qualidade_posicao": r["qualidade_posicao"],
-                       "situacao": r["situacao_operacional"],
-                       "esfera": next(iter(esferas)) if len(esferas) == 1 else "nao_classificado",
-                       "classificacao": "conflitante" if len(esferas) > 1 else
-                           "orgao_fiscalizador" if fiscais and esferas else
-                           "fonte_oficial" if esferas else "sem_comprovacao",
-                       "organizacoes": sorted({o["nome"] for o in evidencias if o["nome"]}),
-                       "fontes": fontes})
-    return sorted(pontos, key=lambda p: int(p["id"][2:]))
+    if db.preparar_resumo_cobertura(conn):
+        sql, params = _sql_base(conn, hoje)
+        db.gravar_pontos_cobertura(conn, sql, params)
+        db.gravar_resumo_cobertura(conn, snapshot_id, _resumo(conn, hoje, materializado=True), hoje)
 
 
-def _contagem(pontos):
-    total = Counter(p["esfera"] for p in pontos)
-    return dict(total=len(pontos), **{e: total[e] for e in ESFERAS},
-                municipios_com_pontos=len({p["municipio_ibge"] for p in pontos if p["municipio_ibge"]}),
-                coordenadas_oficiais=sum(p["qualidade_posicao"] in ("oficial", "oficial_imprecisa") for p in pontos),
-                coordenadas_inferidas=sum(p["qualidade_posicao"] in ("inferida", "estimada") for p in pontos),
-                sem_coordenadas=sum(p["latitude"] is None or p["longitude"] is None for p in pontos))
+
+def aquecer_resumo(conn):
+    """Prepara a projeção após a instalação ou a invalidação entre snapshots."""
+    hoje = dt.datetime.now(dt.timezone.utc).isoformat()
+    if db.ler_resumo_cobertura(conn, hoje) is not None:
+        return
+    snapshot_id = db.ultimo_snapshot_cobertura(conn)
+    if snapshot_id is not None:
+        with db.operacao_atomica(conn):
+            atualizar_resumo(conn, snapshot_id)
 
 
 def cobertura(conn, uf=None, limite=100, depois=0):
     if uf is not None and uf not in NOMES:
         raise ValueError("UF desconhecida")
-    pontos = _pontos(conn)
-    por_uf = defaultdict(list)
-    for ponto in pontos:
-        por_uf[ponto["uf"]].append(ponto)
-    estados = [{"numero": i, "uf": sigla, "nome": NOMES[sigla],
-                **_contagem(por_uf[sigla])}
-               for i, (sigla, _) in enumerate(UFS, 1)]
+    hoje = dt.datetime.now(dt.timezone.utc).isoformat()
+    cache = db.ler_resumo_cobertura(conn, hoje)
+    resumo = cache[1] if cache else None
+    detalhe = _detalhe(conn, uf, limite, depois, hoje, cache[0] if cache else None) if uf else None
+    if resumo is None or (uf and detalhe is None):
+        resumo = _resumo(conn, hoje)
+        if uf and detalhe is None:
+            detalhe = _detalhe(conn, uf, limite, depois, hoje)
     resultado = {"gerado_em": atualizacoes.agora(), "criterio": REGRA,
-                 "totais": _contagem(pontos),
-                 "sem_uf": _contagem(por_uf[None])}
+                 "totais": resumo["totais"], "sem_uf": resumo["sem_uf"]}
     if uf is None:
-        return dict(resultado, estados=estados)
-    pontos = por_uf[uf]
-    fontes, municipios, orgaos = {}, Counter(), Counter()
-    for p in pontos:
-        municipios[p["municipio"] or "Município não informado"] += 1
-        for nome in p["organizacoes"]:
-            orgaos[nome] += 1
-        for f in p["fontes"]:
-            fontes.setdefault(f["id"], dict(f, pontos=0))["pontos"] += 1
-    pagina = [p for p in pontos if int(p["id"][2:]) > depois][:limite + 1 if limite else None]
-    return dict(resultado, estado=next(e for e in estados if e["uf"] == uf),
-                municipios=[{"nome": n, "pontos": v} for n, v in sorted(municipios.items())],
-                organizacoes=[{"nome": n, "pontos": v} for n, v in sorted(orgaos.items())],
-                fontes=atualizacoes.limpar(sorted(fontes.values(), key=lambda f: f["nome"])),
-                pontos=atualizacoes.limpar(pagina[:limite or None]),
-                proximo_depois=int(pagina[limite - 1]["id"][2:]) if limite and len(pagina) > limite else None)
+        return dict(resultado, estados=resumo["estados"])
+    estado = next(e for e in resumo["estados"] if e["uf"] == uf)
+    return dict(resultado, estado=estado, **detalhe)
 
 
 @lru_cache(maxsize=1)

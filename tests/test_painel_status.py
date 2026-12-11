@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from core import consultas, db, dedup, governanca, painel_status as status
+from coletor.base import ColetorBase
 from coletor.fontes.antt import ColetorANTT
 from coletor.fontes.cadastros_publicos import ColetorDERES
 from coletor.fontes.inmetro import ColetorINMETRO
@@ -202,6 +203,49 @@ class TestCoberturaStatus(BaseDedup):
             d=self.estado(limite=2,depois=d['proximo_depois'])
             vistos += [p['id'] for p in d['pontos']]
         self.assertEqual(vistos,['P-%s'%i for i in ids])
+
+    def test_publicacao_materializa_o_mesmo_painel_e_moderacao_invalida(self):
+        governanca.garantir_esquema(self.con)
+        estadual = self.fonte("Origem estadual", esfera="estadual")
+        municipal = self.fonte("Fiscal municipal", esfera="municipal")
+        canonico, r1 = self.cadastro(estadual)
+        alias, r2 = self.cadastro(estadual)
+        self.con.execute("INSERT INTO MUNICIPIO(codigo_ibge,uf_sigla,nome) VALUES ('5208707','GO','Goiânia')")
+        self.con.execute("UPDATE PONTO_FISCALIZACAO SET municipio_id='5208707' WHERE id=?", (alias,))
+        org = db.scalar(self.con, 'SELECT organizacao_id FROM FONTE WHERE id=?', (municipal,))
+        db.insert(self.con, 'PONTO_ORGANIZACAO', dict(ponto_id=alias, organizacao_id=org,
+                  papel_id=db.domain_id(self.con, 'PAPEL_ORGANIZACAO', 'fiscalizador')))
+        regra = db.insert(self.con, 'REGRA_DEDUPLICACAO', dict(versao='painel-cache', descricao='teste',
+                          configuracao_serializada='{}', inicio_validade='2026-01-01'))
+        candidato = db.insert(self.con, 'CANDIDATO_DUPLICIDADE', dict(registro_a_id=r1, registro_b_id=r2,
+                              regra_id=regra, estado='pendente', gerado_em='2026-01-01'))
+        dedup.decidir(self.con, candidato, 'unificar', 'revisor', 'Confirmado', escopo='ponto')
+        dedup.aplicar(self.con, candidato, 'revisor')
+        portatil, _ = self.cadastro(estadual)
+        db.insert(self.con, 'INSTALACAO', dict(ponto_id=portatil,
+                  equipamento_id=self.equipamento('portátil', 'portatil')))
+        segundo, _ = self.cadastro(estadual)
+
+        def saidas():
+            return [{k: v for k, v in status.cobertura(self.con, uf, limite=1, depois=depois).items()
+                    if k != "gerado_em"} for uf, depois in ((None, 0), ("GO", 0), ("GO", canonico), ("AC", 0))]
+
+        pais, go, restante, vazio = antes = saidas()
+        self.assertEqual((pais['totais']['total'], go['estado']['municipal']), (2, 1))
+        self.assertEqual(go['pontos'][0]['municipio'], 'Goiânia')
+        self.assertEqual(go['organizacoes'], [{'nome': 'Org Fiscal municipal', 'pontos': 1},
+                                              {'nome': 'Org Origem estadual', 'pontos': 1}])
+        self.assertEqual(go['fontes'][0]['pontos'], 2)
+        self.assertEqual(go['proximo_depois'], canonico)
+        self.assertEqual(restante['pontos'][0]['id'], f'P-{segundo}')
+        self.assertEqual(vazio['pontos'], [])
+        ColetorBase(conn=self.con).publicar_snapshot([])
+        with patch.object(status, "_resumo", side_effect=AssertionError("resumo não materializado")):
+            self.assertEqual(saidas(), antes)
+        self.con.execute("UPDATE PONTO_FISCALIZACAO SET verificacao_status='desabilitado' WHERE id=?",
+                         (segundo,))
+        self.assertIsNone(db.scalar(self.con, "SELECT resumo FROM COBERTURA_RESUMO"))
+        self.assertEqual(self.estado()["estado"]["total"], 1)
 
     def test_somente_leitura_sem_rede(self):
         self.cadastro(self.fonte('Estado',esfera='estadual'))

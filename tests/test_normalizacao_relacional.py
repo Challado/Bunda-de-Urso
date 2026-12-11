@@ -209,6 +209,10 @@ class TestNormalizacaoRelacional(apoio.BaseDedup):
         """Reconstroi as duas relacoes antigas com dados, mantendo FK ativas."""
         for row in self.con.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall():
             self.con.execute('DROP TRIGGER ' + row[0])
+        self.con.execute('DROP VIEW ULTIMA_CONFIRMACAO_ARTEFATO')
+        self.con.execute('DROP TABLE CONFIRMACAO_ARTEFATO_ATUAL')
+        self.con.execute('DROP TABLE COBERTURA_PONTO_RESUMO')
+        self.con.execute('DROP TABLE COBERTURA_RESUMO')
         self.con.execute('DROP VIEW EXECUCAO_COLETA_DETALHE')
         self.con.execute('DROP VIEW SNAPSHOT_RECURSO_DETALHE')
         self.con.execute('DROP TABLE SNAPSHOT_RECURSO')
@@ -220,7 +224,7 @@ class TestNormalizacaoRelacional(apoio.BaseDedup):
         eid = db.insert(self.con,'EXECUCAO_COLETA',dict(recurso_id=recurso,iniciada_em='2026-10-21',status='ok',tentativas=1,artefato_id=art))
         sid = db.insert(self.con,'SNAPSHOT_PUBLICADO',dict(publicado_em='2026-10-21',status='publicado',identificador_versao='legado'))
         self.con.execute('INSERT INTO SNAPSHOT_RECURSO VALUES (?,?,?)',(sid,outro if inconsistente else recurso,art))
-        self.con.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao IN ('0004','0006')")
+        self.con.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao IN ('0004','0006','0024')")
         self.con.commit()
         return recurso,art,eid,sid
 
@@ -229,6 +233,8 @@ class TestNormalizacaoRelacional(apoio.BaseDedup):
         governanca.aplicar_migracoes(self.con)
         self.assertEqual(tuple(self.con.execute('SELECT snapshot_id,recurso_id,artefato_id FROM SNAPSHOT_RECURSO_DETALHE').fetchone()),(sid,recurso,art))
         self.assertEqual(db.scalar(self.con,'SELECT artefato_id FROM EXECUCAO_COLETA_DETALHE WHERE id=?',(eid,)),art)
+        self.assertEqual(db.scalar(self.con,'SELECT execucao_id FROM CONFIRMACAO_ARTEFATO_ATUAL WHERE artefato_id=?',
+                                   (art,)),eid)
         self.assertEqual(self.con.execute('PRAGMA foreign_key_check').fetchall(),[])
         governanca.aplicar_migracoes(self.con)
         self.assertEqual(self.contar('SNAPSHOT_RECURSO'),1)

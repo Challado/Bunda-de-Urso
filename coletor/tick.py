@@ -271,6 +271,13 @@ def executar(db_path=None, agora=None, forcar=None, arquivos=None,
                     resultados.append({
                         "fonte": chave, "acao": "erro",
                         "tipo": type(exc).__name__, "detalhe": str(exc)[:200]})
+        if not dry_run:
+            from core.painel_status import aquecer_resumo
+            try:
+                aquecer_resumo(conn)
+            except Exception as exc:
+                conn.rollback()
+                atualizacoes.evento("cobertura.resumo_erro", erro=str(exc))
         _registrar_estado_recursos(conn, agenda, resultados)
     finally:
         conn.close()

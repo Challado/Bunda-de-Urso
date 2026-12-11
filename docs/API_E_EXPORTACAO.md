@@ -109,6 +109,12 @@ verificações publicadas, e mantém as situações operacionais nas instalaçõ
 O detalhe do ponto inclui `localizacao.fonte_posicao` quando há uma estimativa
 com referência rastreável, como um arquivo de endereços do IBGE.
 
+Em `fontes`, cada recurso do ponto ou trecho aparece uma vez, representado pelo artefato
+mais recente. Os campos numéricos `recurso_id` e `artefato_id` identificam o
+recurso e o arquivo. `id` continua identificando a fonte. A lista é ordenada pela última
+confirmação bem-sucedida do artefato. `ultima_coleta` é a maior dessas
+datas. `dados_por_fonte` conserva as publicações e evidências históricas.
+
 Os IDs dependem da base consultada; os exemplos não reservam um ID específico.
 
 ### Parâmetros de `/radares`
