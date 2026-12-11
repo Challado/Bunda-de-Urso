@@ -2,7 +2,7 @@
 import copy
 import json
 from pathlib import Path
-from core import consultas, db, governanca, projecoes_consulta
+from core import consultas, db, decisoes_identidade, governanca
 from core.reparo_mapeamentos import reparar
 from core.manutencao.carregar_verificacao_metrologica import carregar
 from coletor.fontes.antt import ColetorANTT
@@ -147,7 +147,6 @@ class TestCorrespondenciaCadastral(apoio.BaseDedup):
                 faixa.update(NumeroSerie=serie, NumeroInmetro=numero)
             self.observar("inmetro", outro)
             if i in (1, 19):
-                projecoes_consulta.atualizar(self.con)
                 comandos = []
                 self.con.set_trace_callback(comandos.append)
                 try:
@@ -172,6 +171,7 @@ class TestCorrespondenciaCadastral(apoio.BaseDedup):
         regra=db.insert(self.con,'REGRA_DEDUPLICACAO',dict(versao='regra',descricao='regra',configuracao_serializada='{}',inicio_validade='2026-10-21'))
         c=db.insert(self.con,'CANDIDATO_DUPLICIDADE',dict(registro_a_id=self.ra,registro_b_id=self.rb,regra_id=regra,estado='revisar',gerado_em='2026-10-21'))
         db.insert(self.con,'DECISAO_DUPLICIDADE',dict(candidato_id=c,decisao='manter_separados',fundamentacao='distintos',ator='revisor',decidida_em='2026-10-21'))
+        decisoes_identidade.migrar_historico(self.con)
         self.assertEqual(self.detalhe()['correspondencia_metrologica']['candidatos'],[])
 
     def test_reparo_nao_sobrescreve_edicao_humana(self):

@@ -78,13 +78,14 @@ class MigrarPostgresTest(unittest.TestCase):
                 self.assertEqual(len(ponto["equipamentos"][0]["verificacoes_metrologicas"]), 3)
         self.assertEqual(contagens[0], contagens[1], contagens)
 
-    def test_consultas_publicas_indexadas_com_vinte_mil_decisoes(self):
+    def test_migracao_das_projecoes_e_consultas_publicas_indexadas(self):
         from psycopg import Connection
         from psycopg.conninfo import conninfo_to_dict
         from core import caminhos, config, postgres_runtime
-        from core.identidade import VisaoCanonica
-        from tests.test_projecoes_consulta import cadastrar_volume_postgres
+        from core.identidade_leitura import IdentidadeSQL
+        from tests.test_identidade_sql import TABELAS_REMOVIDAS, cadastrar_volume_postgres
         from web import nucleo
+        from coletor.base import ColetorBase
 
         with closing(db.connect_readonly(self.copia)) as origem:
             importar(origem, self.pg, self.esquema)
@@ -93,54 +94,81 @@ class MigrarPostgresTest(unittest.TestCase):
 
         class ConexaoMedida(Connection):
             def execute(self, query, params=None, **kwargs):
-                comandos.append(str(query).lower())
+                comandos.append(str(query).lower().lstrip())
                 return super().execute(query, params, **kwargs)
 
         def rota(caminho, consulta=""):
+            comandos.clear()
             status, _, corpo = nucleo.handle_request({
                 "REQUEST_METHOD": "GET", "PATH_INFO": caminho, "QUERY_STRING": consulta,
             })
             self.assertEqual(status, 200)
-            dados = json.loads(corpo)
-            dados.pop("consultado_em")
-            dados["base"].pop("idade_snapshot_segundos", None)
-            return dados
+            self.assertFalse(any(not q.startswith(("select", "with", "show")) for q in comandos), comandos)
+            return corpo if isinstance(corpo, dict) else json.loads(corpo)
 
         with closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as escrita:
-            cadastrar_volume_postgres(escrita, 20_000)
+            pasta = Path(config.SQL_DIR, "migracoes")
+            for versao in ("0024", "0025"):
+                escrita.execute(next(pasta.glob(f"{versao}_*.postgres.sql")).read_text())
+            escrita.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao IN ('0026','0027')")
+            escrita.execute("ALTER TABLE CANDIDATO_DUPLICIDADE DROP CONSTRAINT CK_CANDIDATO_ESTADO_INDEPENDENTE")
+            cadastrar_volume_postgres(escrita, 5000)
+            escrita.execute("INSERT INTO COBERTURA_RESUMO VALUES (1,1,NULL,'{}')")
+            escrita.execute("INSERT INTO COBERTURA_PONTO_RESUMO VALUES (1,'MG',NULL,'federal','fonte_oficial')")
+            escrita.execute("INSERT INTO CANONICO_ENTIDADE VALUES ('ponto',1,1),('ponto',2,1)")
+            escrita.execute("INSERT INTO CANONICO_ALIAS_EQUIPAMENTO VALUES (900,901)")
+            escrita.execute("INSERT INTO SEPARACAO_CANONICA VALUES ('ponto',1,3)")
+            escrita.execute("INSERT INTO UF_CADASTRAL_PUBLICADA VALUES (1,'MG')")
+            escrita.execute("""
+                WITH execucao AS (
+                    INSERT INTO EXECUCAO_COLETA (recurso_id,iniciada_em,status,tentativas)
+                    SELECT recurso_id,'2026-12-02','ok',1 FROM ARTEFATO_COLETA LIMIT 1
+                    RETURNING id
+                )
+                INSERT INTO EXECUCAO_ARTEFATO(execucao_id,artefato_id)
+                SELECT id,(SELECT MIN(id) FROM ARTEFATO_COLETA) FROM execucao
+            """)
+            escrita.commit()
+            self.assertTrue(all(db.tabela_existe(escrita, t) for t in TABELAS_REMOVIDAS))
+            governanca.atualizar_esquema_postgres(escrita)
+            self.assertFalse(any(db.tabela_existe(escrita, t) for t in TABELAS_REMOVIDAS))
+            self.assertEqual(db.scalar(escrita, "SELECT count(*) FROM DECISAO_DUPLICIDADE_APLICACAO"), 5000)
+            self.assertIsNotNone(db.scalar(escrita, "SELECT iniciada_em FROM ULTIMA_CONFIRMACAO_ARTEFATO"))
+            with self.assertRaises(db.ErroIntegridade), escrita.transaction():
+                escrita.execute("UPDATE CANDIDATO_DUPLICIDADE SET estado='consolidado' WHERE id=1")
+
             with (patch.object(caminhos, "motor_banco", return_value="postgres"),
                   patch.object(caminhos, "postgres", return_value=opcoes),
                   patch.object(config, "DB_PATH", None),
-                  patch.object(db, "connect_postgres", side_effect=ConexaoMedida.connect)):
-                casos = [("/api/v1/radares/P-225", ""), ("/api/v1/radares/busca", "uf=MG&limite=200")]
-                ao_vivo = [rota(*caso) for caso in casos]
-                self.assertTrue(any("decisao_duplicidade_vigente" in sql for sql in comandos))
-                escrita.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0025'")
-                governanca.atualizar_esquema_postgres(escrita)
-                for caso, esperado in zip(casos, ao_vivo):
-                    comandos.clear()
-                    self.assertEqual(rota(*caso), esperado)
-                    self.assertFalse(any("decisao_duplicidade_vigente" in sql or
-                                         "select distinct v.ponto_id" in sql or
-                                         "select distinct v.equipamento_id" in sql for sql in comandos))
-                    self.assertEqual(sum("from pg_namespace" in sql for sql in comandos), 1)
-                    self.assertFalse(any("information_schema" in sql or "to_regclass" in sql
-                                         or "current_schema()" in sql or "set_config(" in sql
-                                         for sql in comandos))
-
+                  patch.object(db, "connect_postgres", side_effect=ConexaoMedida.connect),
+                  patch("core.identidade.VisaoCanonica", side_effect=AssertionError("grafo Python"))):
+                for caminho, consulta in (
+                    ("/api/v1/radares/P-225", ""), ("/api/v1/radares/busca", "uf=MG&limite=200"),
+                    ("/api/v1/radares", "lat=-19.9&lon=-43.9&raio=2000&limite=200"),
+                    ("/api/v1/status/estados", ""), ("/api/v1/status/estados/MG", ""),
+                    ("/api/v1/radares/P-225/historico", ""),
+                ):
+                    rota(caminho, consulta)
+                    self.assertFalse(any("projecao_consulta_invalida" in q for q in comandos))
+                with db.operacao_atomica(escrita):
+                    snapshot, _ = ColetorBase(conn=escrita).publicar_snapshot([])
+                    self.assertNotEqual(db.scalar(escrita, "SELECT snapshot_id FROM COBERTURA_PONTO_PUBLICADA LIMIT 1"),
+                                        snapshot)
+                self.assertEqual(db.scalar(escrita, "SELECT snapshot_id FROM COBERTURA_PONTO_PUBLICADA LIMIT 1"), snapshot)
+                nacional = rota("/api/v1/status/estados")["resultado"]["totais"]
+                self.assertTrue(any("with pontos as (select * from cobertura_ponto_publicada" in q for q in comandos))
+                self.assertEqual(rota("/api/v1/status/estados/MG")["resultado"]["totais"], nacional)
             with closing(postgres_runtime.conectar(db.connect_postgres, leitura=True, opcoes=opcoes,
                                                     timeout_ms=17000)) as leitura:
                 self.assertEqual(db.scalar(leitura, "SHOW statement_timeout"), "17s")
                 self.assertEqual(db.scalar(leitura, "SHOW transaction_read_only"), "on")
-                visao = VisaoCanonica(leitura)
-                self.assertTrue(visao.materializada)
+                visao = IdentidadeSQL(leitura)
+                self.assertEqual(visao.canonico("ponto", 2), 1)
                 escrita.execute("UPDATE DECISAO_DUPLICIDADE SET revertida_em='2026-12-02' WHERE id=1")
                 escrita.commit()
-                self.assertEqual(visao.canonico("ponto", 2), 1)
+                self.assertEqual(IdentidadeSQL(leitura).canonico("ponto", 2), 1)
             with closing(postgres_runtime.conectar(db.connect_postgres, leitura=True, opcoes=opcoes)) as leitura:
-                visao = VisaoCanonica(leitura)
-                self.assertFalse(visao.materializada)
-                self.assertEqual(visao.canonico("ponto", 2), 2)
+                self.assertEqual(IdentidadeSQL(leitura).canonico("ponto", 2), 2)
 
     def test_copia_simula_publica_preserva_e_recusa_repeticao(self):
         with closing(db.connect_readonly(self.copia)) as c:
@@ -219,7 +247,8 @@ class MigrarPostgresTest(unittest.TestCase):
             importar(origem, self.pg, self.esquema)
         self.pg.execute(self.sql.SQL("SET search_path TO {}").format(self.sql.Identifier(self.esquema)))
         try:
-            self.pg.execute("DROP TRIGGER projecao_consulta_invalidar ON PAYLOAD_FONTE")
+            self.pg.execute("DROP MATERIALIZED VIEW COBERTURA_PONTO_PUBLICADA")
+            self.pg.execute("DROP VIEW COBERTURA_PONTO_ATUAL")
             self.pg.execute("ALTER TABLE PAYLOAD_FONTE DROP COLUMN uf_publicada_sigla, DROP COLUMN serie_cadastral")
             exemplos = ('{" UF ": " go ", "NumeroSerie": " s123 "}',
                         '{"UF": "XX", "Sigla UF": "PR", "NumeroSerie": "", "EQUIPAMENTO": "x321"}',
@@ -255,9 +284,10 @@ class MigrarPostgresTest(unittest.TestCase):
             fonte_prf = dados.fonte("PRF")
             registro = dados.registro(dados.artefato(dados.recurso(fonte_prf)), {"codigo": "RAL001"})
             portatil = inserir_normalizado(conn, registro, {"tipo_radar": "portatil"}, fonte_prf)["ponto_id"]
-            conn.execute("DROP TRIGGER projecao_consulta_invalidar ON RECURSO_FONTE")
+            conn.execute("DROP MATERIALIZED VIEW COBERTURA_PONTO_PUBLICADA")
+            conn.execute("DROP VIEW COBERTURA_PONTO_ATUAL")
             conn.execute("ALTER TABLE RECURSO_FONTE DROP COLUMN uf_publicacao_sigla")
-            conn.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao IN ('0019','0025')")
+            conn.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao IN ('0019','0026')")
             conn.commit()
 
             governanca.atualizar_esquema_postgres(conn)

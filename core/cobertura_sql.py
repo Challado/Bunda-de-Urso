@@ -1,7 +1,45 @@
-"""Projeção relacional da cobertura, compartilhada entre o painel e a publicação."""
+"""Consultas relacionais de território e cobertura."""
 
-# O grafo aplicado já é resolvido por VisaoCanonica. Seus aliases entram como
-# uma relação de dois campos, com um parâmetro em ambos os motores.
+# Mesma precedência de _UF_PUBLICADA_PONTO: UF declarada no documento vem
+# antes da abrangência do recurso. Entre registros equivalentes vence o menor ID.
+_REGISTROS_TERRITORIAIS = """
+WITH registros_territoriais AS MATERIALIZED (
+    SELECT r.id, pf.uf_publicada_sigla, rf.uf_publicacao_sigla
+    FROM REGISTRO_FONTE r
+    JOIN PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
+    JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+    JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+    WHERE pf.uf_publicada_sigla IS NOT NULL OR rf.uf_publicacao_sigla IS NOT NULL
+)
+"""
+_PRIORIDADE_UF = "CASE WHEN r.uf_publicada_sigla IS NOT NULL THEN 0 ELSE 1 END, r.id"
+_FONTE_UF_PUBLICADA = """
+FROM PONTO_FISCALIZACAO p
+{recorte}
+JOIN VINCULO_REGISTRO_PONTO vp ON vp.ponto_id=p.id AND vp.decisao_id IS NULL
+JOIN registros_territoriais r ON r.id=vp.registro_id
+WHERE p.municipio_id IS NULL
+"""
+
+
+def uf_sem_municipio(*, postgres, recorte=""):
+    """Uma UF por ponto, preservando a precedência da publicação."""
+    campos = "vp.ponto_id, COALESCE(r.uf_publicada_sigla,r.uf_publicacao_sigla) AS uf"
+    fonte = _FONTE_UF_PUBLICADA.format(recorte=recorte)
+    if postgres:
+        return f"""{_REGISTROS_TERRITORIAIS}
+            SELECT DISTINCT ON (vp.ponto_id) {campos} {fonte}
+            ORDER BY vp.ponto_id, {_PRIORIDADE_UF}"""
+    return f"""{_REGISTROS_TERRITORIAIS}
+        SELECT ponto_id, uf FROM (
+            SELECT {campos}, ROW_NUMBER() OVER (
+                PARTITION BY vp.ponto_id ORDER BY {_PRIORIDADE_UF}
+            ) AS ordem {fonte}
+        ) classificados WHERE ordem=1"""
+
+
+ALIASES = "SELECT entidade_id, canonico_id FROM IDENTIDADE_PONTO WHERE entidade_id<>canonico_id"
+
 BASE = """
 WITH aliases(ponto_id, canonico_id) AS MATERIALIZED ({aliases}),
 visiveis AS MATERIALIZED (
@@ -188,7 +226,6 @@ SELECT tipo, id, nome_ordem, dados FROM (
     UNION ALL
     SELECT '5', 0, f.nome, {obj}({campos_fonte},'pontos',q.pontos)
     FROM quantidade_fonte q JOIN fonte_detalhe f ON f.id=q.fonte_id
-    {validacao}
 ) linhas
 ORDER BY tipo, id, nome_ordem COLLATE {collation}
 """
@@ -196,31 +233,83 @@ CAMPOS_FONTE = "'id',f.id,'nome',f.nome,'esfera',f.esfera,'url_institucional',f.
                "'natureza',f.natureza,'organizacao',f.organizacao"
 
 
-CACHE_UF = """
-WITH aliases(ponto_id, canonico_id) AS MATERIALIZED ({aliases}),
-pontos AS MATERIALIZED (
-    SELECT c.ponto_id AS id, c.uf, c.municipio_id, m.nome AS municipio, c.esfera, c.classificacao,
-           pos.latitude, pos.longitude, q.codigo AS qualidade_posicao
-    FROM COBERTURA_PONTO_RESUMO c JOIN PONTO_FISCALIZACAO p ON p.id=c.ponto_id
-    LEFT JOIN MUNICIPIO m ON m.codigo_ibge=c.municipio_id
-    LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
-    LEFT JOIN QUALIDADE_POSICAO q ON q.id=pos.qualidade_posicao_id
-    WHERE c.uf=?
+VISIBILIDADE_BASE = ("p.removido_em IS NULL",
+                     "(p.verificacao_status IS NULL OR p.verificacao_status <> 'desabilitado')")
+VISIBILIDADE_CORRESPONDENCIA = """
+p.id NOT IN (
+    SELECT cp.ponto_oficial_id FROM CORRESPONDENCIA_PONTO cp
+    JOIN PONTO_FISCALIZACAO c ON c.id=cp.ponto_colaborativo_id
+    WHERE cp.status='colaborativo_vence' AND cp.resolvido_em IS NOT NULL
+      AND c.verificacao_status='verificado' AND c.removido_em IS NULL
+)
+"""
+INMETRO = "Instituto Nacional de Metrologia, Qualidade e Tecnologia"
+
+
+def ddl_cobertura(dialeto):
+    """A mesma consulta da API, com a data da transação no próprio SQL."""
+    instante = "CURRENT_TIMESTAMP" if dialeto == "postgres" else "strftime('%Y-%m-%dT%H:%M:%f+00:00','now')"
+    fontes = FONTES
+    for parametro in (f"'{INMETRO}'", instante, instante, f"'{INMETRO}'"):
+        fontes = fontes.replace("?", parametro, 1)
+    ctes = BASE.format(aliases=ALIASES, fontes=fontes, filtro_uf="",
+        visibilidade="WHERE " + " AND ".join((*VISIBILIDADE_BASE, VISIBILIDADE_CORRESPONDENCIA)))
+    sql = "\n".join(linha.rstrip() for linha in ctes.strip().splitlines())
+    return "CREATE VIEW IF NOT EXISTS COBERTURA_PONTO_ATUAL AS\n" + sql + "\nSELECT * FROM pontos;\n"
+
+
+PUBLICADA_ESTADO = """
+WITH RECURSIVE pontos AS MATERIALIZED (
+    SELECT id, uf, municipio_id, municipio, latitude, longitude, qualidade_posicao, esfera, classificacao
+    FROM COBERTURA_PONTO_PUBLICADA WHERE uf=? AND id=canonico_id
 ),
 membros_alvo AS MATERIALIZED (
-    SELECT id AS ponto_id, id AS canonico_id FROM pontos
-    UNION ALL
-    SELECT a.ponto_id, a.canonico_id FROM aliases a JOIN pontos p ON p.id=a.canonico_id
+    SELECT m.id AS ponto_id, m.canonico_id
+    FROM COBERTURA_PONTO_PUBLICADA m JOIN pontos p ON p.id=m.canonico_id
 ),
 cobertos AS (SELECT id FROM pontos),
 {fontes}
 """
 
-CACHE_CONTAGEM = """
-WITH pontos AS (
-    SELECT c.uf, c.municipio_id, c.esfera, pos.latitude, pos.longitude, q.codigo AS qualidade_posicao
-    FROM COBERTURA_PONTO_RESUMO c JOIN PONTO_FISCALIZACAO p ON p.id=c.ponto_id
-    LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
-    LEFT JOIN QUALIDADE_POSICAO q ON q.id=pos.qualidade_posicao_id
+PUBLICACAO_VIGENTE = """
+SELECT EXISTS (
+    SELECT 1 FROM (SELECT snapshot_id, alteracao_id, gerada_em, valida_ate
+                   FROM COBERTURA_PONTO_PUBLICADA LIMIT 1) m
+    WHERE m.snapshot_id=(SELECT id FROM SNAPSHOT_PUBLICADO WHERE status='publicado'
+                         ORDER BY publicado_em DESC, id DESC LIMIT 1)
+      AND (m.valida_ate IS NULL OR m.valida_ate > CURRENT_TIMESTAMP)
+      AND m.alteracao_id IS NOT DISTINCT FROM (SELECT MAX(id) FROM RADAR_ALTERACAO)
+      AND NOT EXISTS (SELECT 1 FROM DECISAO_DUPLICIDADE d
+                      WHERE d.revertida_em > m.gerada_em OR
+                           (d.decisao='manter_separados' AND d.decidida_em > m.gerada_em))
+      AND NOT EXISTS (SELECT 1 FROM DECISAO_DUPLICIDADE_APLICACAO a WHERE a.aplicada_em > m.gerada_em)
+      AND NOT EXISTS (SELECT 1 FROM CORRESPONDENCIA_PONTO c
+                      WHERE c.resolvido_em > TO_CHAR(m.gerada_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"+00:00"'))
 )
+"""
+
+MATERIALIZADA = """
+CREATE MATERIALIZED VIEW IF NOT EXISTS COBERTURA_PONTO_PUBLICADA AS
+WITH cobertos AS MATERIALIZED (SELECT * FROM COBERTURA_PONTO_ATUAL),
+projecao AS (
+    SELECT p.*, p.id AS canonico_id FROM cobertos p
+    UNION ALL
+    SELECT a.entidade_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, a.canonico_id
+    FROM IDENTIDADE_PONTO a JOIN cobertos p ON p.id=a.canonico_id
+    WHERE a.entidade_id<>a.canonico_id
+)
+SELECT p.*,
+       (SELECT MAX(id) FROM RADAR_ALTERACAO) AS alteracao_id,
+       (SELECT id FROM SNAPSHOT_PUBLICADO WHERE status='publicado'
+        ORDER BY publicado_em DESC, id DESC LIMIT 1) AS snapshot_id,
+       CURRENT_TIMESTAMP AS gerada_em,
+       (SELECT MIN(instante) FROM (
+           SELECT MIN(inicio_em) AS instante FROM PONTO_ORGANIZACAO WHERE inicio_em>CURRENT_TIMESTAMP
+           UNION ALL
+           SELECT MIN(fim_em) FROM PONTO_ORGANIZACAO WHERE fim_em>CURRENT_TIMESTAMP
+       ) transicoes) AS valida_ate
+FROM projecao p;
+CREATE UNIQUE INDEX IF NOT EXISTS IX_COBERTURA_PUBLICADA_ID ON COBERTURA_PONTO_PUBLICADA(id);
+CREATE INDEX IF NOT EXISTS IX_COBERTURA_PUBLICADA_UF ON COBERTURA_PONTO_PUBLICADA(uf,id);
+CREATE INDEX IF NOT EXISTS IX_COBERTURA_PUBLICADA_CANONICO ON COBERTURA_PONTO_PUBLICADA(canonico_id,id);
 """

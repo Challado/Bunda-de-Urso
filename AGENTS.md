@@ -23,5 +23,12 @@ terceira formas normais em SQLite e PostgreSQL.
 - Confira o plano com `EXPLAIN QUERY PLAN` no SQLite e `EXPLAIN` no PostgreSQL.
   Crie índices ou views quando o plano e medições justificarem a mudança.
   Mantenha uma única origem de verdade para cada atributo canônico.
+- Monte as leituras em SQL, com views, CTEs, subconsultas e índices. Reserve
+  tabelas para fatos do modelo. É proibido preencher tabelas auxiliares pela
+  aplicação, por gatilhos ou por cron para acelerar leituras. Quando a medição
+  mostrar que uma view comum não atinge a meta, use uma view materializada
+  nativa no PostgreSQL e uma view comum no SQLite. Atualize a view materializada com
+  `REFRESH MATERIALIZED VIEW CONCURRENTLY` na mesma conexão após confirmar a
+  publicação do snapshot pelo coletor, sem agendamento à parte.
 
 Veja [Normalização relacional](docs/NORMALIZACAO_RELACIONAL.md).

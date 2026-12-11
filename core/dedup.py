@@ -35,10 +35,12 @@ import json
 import math
 import re
 import unicodedata
+from collections import defaultdict
 
-from . import db as dbmod, identidade, projecoes_consulta
+from . import db as dbmod, decisoes_identidade, identidade
 from . import geo
 from .domains import UFS
+from .identidade_leitura import IdentidadeSQL
 
 __all__ = [
     "normalizar_texto", "normalizar_serie", "normalizar_rodovia",
@@ -974,6 +976,7 @@ def gerar_candidatos(conn, regra=None, pesos=None, raio_m=None, agora=None):
             (a, b, regra_id, res["score"], "pendente",
              json.dumps(ev, sort_keys=True, ensure_ascii=False), agora))
         if novo_id is not None:
+            decisoes_identidade.registrar_avaliacoes(conn, [(novo_id, ev)])
             criados.append(novo_id)
         else:
             row = dbmod.query_one(
@@ -982,10 +985,12 @@ def gerar_candidatos(conn, regra=None, pesos=None, raio_m=None, agora=None):
                 (a, b, regra_id))
             existentes.append(row["id"])
             # Atualizar apenas a lista de observacoes da pendencia ainda nunca decidida.
-            conn.execute("UPDATE CANDIDATO_DUPLICIDADE SET evidencias_resumo=? "
+            atualizado = conn.execute("UPDATE CANDIDATO_DUPLICIDADE SET evidencias_resumo=? "
                          "WHERE id=? AND estado='pendente' AND NOT EXISTS "
                          "(SELECT 1 FROM DECISAO_DUPLICIDADE WHERE candidato_id=?)",
                          (json.dumps(ev, sort_keys=True, ensure_ascii=False), row["id"], row["id"]))
+            if atualizado.rowcount:
+                decisoes_identidade.substituir_avaliacao(conn, row["id"], ev)
     conn.commit()
     return {
         "regra_id": regra_id,
@@ -1007,11 +1012,20 @@ def candidatos(conn, ponto_id=None, estado=None, regra=VERSAO_REGRA_PADRAO,
     `incluir_fracos` continua aceito como alias para diagnostico completo.
     `regra=None` permite consultar tambem as geracoes historicas.
     """
+    return [row for row, _ in candidatos_com_escopos(
+        conn, ponto_id, estado, regra, incluir_fracos or incluir_diagnosticos, escopo)]
+
+
+def candidatos_com_escopos(conn, ponto_id=None, estado=None, regra=VERSAO_REGRA_PADRAO,
+                           diagnostico=False, escopo=None):
+    """Inclui, para relatórios internos, os escopos avaliados na fila atual."""
     if escopo is not None and escopo not in identidade.ESCOPOS:
         raise ValueError("escopo deve ser ponto, equipamento ou ambos")
-    sql = ("SELECT cd.*, ra.identificador_na_fonte AS a_identificador, "
-           "rb.identificador_na_fonte AS b_identificador "
+    sql = ("SELECT cd.*, es.estado AS estado_derivado, tr.nivel, tr.encaminhamento, "
+           "ra.identificador_na_fonte AS a_identificador, rb.identificador_na_fonte AS b_identificador "
            "FROM CANDIDATO_DUPLICIDADE cd "
+           "JOIN CANDIDATO_DUPLICIDADE_ESTADO es ON es.id=cd.id "
+           "LEFT JOIN TRIAGEM_CANDIDATO tr ON tr.candidato_id=cd.id "
            "JOIN REGISTRO_FONTE_DETALHE ra ON ra.id = cd.registro_a_id "
            "JOIN REGISTRO_FONTE_DETALHE rb ON rb.id = cd.registro_b_id ")
     cond, params = [], []
@@ -1019,7 +1033,7 @@ def candidatos(conn, ponto_id=None, estado=None, regra=VERSAO_REGRA_PADRAO,
         cond.append("cd.regra_id IN (SELECT id FROM REGRA_DEDUPLICACAO WHERE versao=?)")
         params.append(regra)
     if estado:
-        cond.append("cd.estado = ?")
+        cond.append("es.estado = ?")
         params.append(estado)
     if ponto_id is not None:
         cond.append("(cd.registro_a_id IN (SELECT registro_id FROM "
@@ -1032,33 +1046,41 @@ def candidatos(conn, ponto_id=None, estado=None, regra=VERSAO_REGRA_PADRAO,
     sql += "ORDER BY cd.id"
     rows = [dict(r) for r in dbmod.query_all(conn, sql, params)]
     ##-- BUNDITA DE URSO #{26} -- Contraditorios e pistas fracas nao podem parecer propostas prontas de unificacao. ##
-    saida = []
-    diagnostico = incluir_diagnosticos or incluir_fracos
     visao = None
+    sugestoes = defaultdict(list)
+    for cid, tipo in dbmod.consultar_ids(conn, """
+        SELECT candidato_id, escopo FROM AVALIACAO_CANDIDATO
+        WHERE candidato_id IN ({ids}) AND nivel IN ('moderado','forte')
+        ORDER BY CASE WHEN escopo='ponto' THEN 0 ELSE 1 END
+    """, (r["id"] for r in rows)):
+        sugestoes[cid].append(tipo)
     for row in rows:
-        ev = _load_json(row["evidencias_resumo"])
-        if row["estado"] == "pendente" and ev.get("escopos_sugeridos"):
+        row["estado"] = row.pop("estado_derivado")
+        nivel, encaminhamento = row.pop("nivel"), row.pop("encaminhamento")
+        sugeridos = sugestoes[row["id"]]
+        if row["estado"] == "pendente" and sugeridos:
             # Decisoes de outros pares podem ter associado estas entidades.
             # Isso retira trabalho ja feito; nao serve como evidencia nova.
             if visao is None:
-                visao = identidade.VisaoCanonica(conn)
+                visao = IdentidadeSQL(conn)
             aa, bb = ({tipo + "_ids": identidade.originais(conn, tipo, row[chave])
                        for tipo in identidade.TIPOS} for chave in ("registro_a_id", "registro_b_id"))
-            ja = [tipo for tipo in ev["escopos_sugeridos"] if _mesma_entidade(aa, bb, tipo, visao)]
+            ja = [tipo for tipo in sugeridos if _mesma_entidade(aa, bb, tipo, visao)]
             if ja:
+                sugeridos = [tipo for tipo in sugeridos if tipo not in ja]
+                ev = _load_json(row["evidencias_resumo"])
                 ev["escopos_ja_associados"] = ja
-                ev["escopos_sugeridos"] = [t for t in ev["escopos_sugeridos"] if t not in ja]
-                if not ev["escopos_sugeridos"]:
-                    ev["encaminhamento"] = "ja_associado"
+                ev["escopos_sugeridos"] = sugeridos
+                if not sugeridos:
+                    encaminhamento = ev["encaminhamento"] = "ja_associado"
                 row["evidencias_resumo"] = json.dumps(ev, sort_keys=True, ensure_ascii=False)
         if not diagnostico and row["estado"] == "pendente":
-            if ev.get("encaminhamento") not in (None, "revisao") or ev.get("nivel") not in ("moderado", "forte"):
+            if encaminhamento not in (None, "revisao") or nivel not in ("moderado", "forte"):
                 continue
         if escopo is not None and not diagnostico:
-            if not set(identidade.ESCOPOS[escopo]) <= set(ev.get("escopos_sugeridos", ())):
+            if not set(identidade.ESCOPOS[escopo]) <= set(sugeridos):
                 continue
-        saida.append(row)
-    return saida
+        yield row, sugeridos
 
 
 # --------------------------------------------------------------- decisoes
@@ -1108,13 +1130,11 @@ def decidir(conn, candidato_id, decisao, usuario, motivo, observacoes=None,
             "decisao": decisao,
             "fundamentacao": str(motivo),
             "ator": usuario,
-            "decidida_em": agora,
+            "decidida_em": agora, "escopo": escopo, "forcar": int(bool(forcar)),
             "observacoes": json.dumps(obs, sort_keys=True, ensure_ascii=False),
         })
-        conn.execute("UPDATE CANDIDATO_DUPLICIDADE SET estado = ? WHERE id = ?",
-                     (_ESTADO_POR_DECISAO[decisao], candidato_id))
-        identidade.VisaoCanonica(conn, ao_vivo=True)
-        projecoes_consulta.atualizar(conn, incluir_uf=False)
+        decisoes_identidade.registrar_entidades(conn, [(decisao_id, obs.get("entidades", {}))])
+        identidade.VisaoCanonica(conn)
     return decisao_id
 
 
@@ -1176,8 +1196,7 @@ def _atualizar_canonicos(conn, visao):
                    for i in valores]
             evid[tipo + "_canonico"] = (visao.canonico(tipo, ids[0])
                                         if ids else None)
-        conn.execute("UPDATE CANDIDATO_DUPLICIDADE SET estado='consolidado', "
-                     "evidencias_resumo=? WHERE id=?",
+        conn.execute("UPDATE CANDIDATO_DUPLICIDADE SET evidencias_resumo=? WHERE id=?",
                      (json.dumps(evid, sort_keys=True, ensure_ascii=False),
                       decisao["candidato_id"]))
 
@@ -1193,7 +1212,8 @@ def aplicar(conn, candidato_id=None, usuario=None, agora=None):
     if candidato_id is None:
         alvos = [r[0] for r in conn.execute(
             "SELECT id FROM CANDIDATO_DUPLICIDADE "
-            "WHERE estado='decidido_unificar' ORDER BY id")]
+            "JOIN CANDIDATO_DUPLICIDADE_ESTADO e USING(id) "
+            "WHERE e.estado='decidido_unificar' ORDER BY id")]
     else:
         alvos = [candidato_id]
     resultados = []
@@ -1212,19 +1232,9 @@ def aplicar(conn, candidato_id=None, usuario=None, agora=None):
                 continue
             evid = _load_json(cand["evidencias_resumo"])
             obs = _load_json(dec["observacoes"])
-            bloqueadores = evid.get("bloqueadores", [])
-            tipos = identidade.ESCOPOS.get(obs.get("escopo") or "ambos", ())
-            ##-- BUNDITA DE URSO #{26} -- Aplicar deve respeitar o conflito do escopo escolhido, inclusive via/UF/posicao divergentes. ##
-            if evid.get("avaliacao_escopos"):
-                bloqueadores = [b for tipo in tipos for b in
-                                evid["avaliacao_escopos"][tipo]["bloqueadores"]]
-            elif tipos == ("ponto",):
-                bloqueadores = [b for b in bloqueadores if b["nome"] not in
-                                ("serie_conflitante", "modelo_conflitante", "fabricante_conflitante")]
-            elif tipos == ("equipamento",):
-                bloqueadores = [b for b in bloqueadores if b["nome"] not in
-                                ("sentido_oposto", "km_incompativel")]
-            if bloqueadores and not obs.get("forcar"):
+            tipos = identidade.ESCOPOS.get(dec["escopo"] or "ambos", ())
+            bloqueadores = decisoes_identidade.bloqueadores(conn, cid, tipos)
+            if bloqueadores and not dec["forcar"]:
                 resultados.append({"candidato_id": cid, "aplicado": False,
                                    "motivo": "evidencia contraditoria: requer forcar=True"})
                 continue
@@ -1233,10 +1243,11 @@ def aplicar(conn, candidato_id=None, usuario=None, agora=None):
             div = _divergencia(atributos_registro(conn, a), atributos_registro(conn, b))
             if div:
                 evid["divergencia_posicao"] = div
-            obs.setdefault("aplicada_em", agora)
-            obs.setdefault("aplicada_por", usuario)
-            evid.setdefault("aplicado_em", agora)
-            evid.setdefault("aplicado_por", usuario)
+            decisoes_identidade.registrar_aplicacoes(conn, [(dec["id"], agora, usuario)])
+            aplicada = dbmod.query_one(conn, """
+                SELECT aplicada_em, aplicada_por FROM DECISAO_DUPLICIDADE_APLICACAO WHERE decisao_id=?
+            """, (dec["id"],))
+            obs["aplicada_em"], obs["aplicada_por"] = aplicada
             conn.execute("UPDATE DECISAO_DUPLICIDADE SET observacoes=? WHERE id=?",
                          (json.dumps(obs, sort_keys=True, ensure_ascii=False), dec["id"]))
             conn.execute("UPDATE CANDIDATO_DUPLICIDADE SET evidencias_resumo=? WHERE id=?",
@@ -1245,15 +1256,14 @@ def aplicar(conn, candidato_id=None, usuario=None, agora=None):
                                "decisao_id": dec["id"], "divergencia": div})
         visao = identidade.reconstruir_vinculos(conn)
         _atualizar_canonicos(conn, visao)
-        projecoes_consulta.atualizar(conn)
+        decisoes_ativas = {d["id"]: d["entidades"] for d in visao.decisoes}
         for res in resultados:
             if not res["aplicado"]:
                 continue
-            evid = _load_json(dbmod.scalar(
-                conn, "SELECT evidencias_resumo FROM CANDIDATO_DUPLICIDADE WHERE id=?",
-                (res["candidato_id"],)))
+            participantes = decisoes_ativas.get(res["decisao_id"], {})
             for tipo in identidade.TIPOS:
-                res[tipo + "_canonico"] = evid.get(tipo + "_canonico")
+                ids = [eid for valores in participantes.get(tipo, {}).values() for eid in valores]
+                res[tipo + "_canonico"] = visao.canonico(tipo, ids[0]) if ids else None
             res["vinculos_criados"] = sum(
                 (tipo, r[0], r[1]) not in antes
                 for tipo, (tabela, coluna) in identidade.TIPOS.items()
@@ -1281,24 +1291,21 @@ def reverter_decisao(conn, decisao_id, usuario, motivo=None, agora=None):
         obs["reversao"] = {"por": usuario, "em": agora, "motivo": motivo}
         conn.execute("UPDATE DECISAO_DUPLICIDADE SET revertida_em=?, observacoes=? WHERE id=?",
                      (agora, json.dumps(obs, sort_keys=True, ensure_ascii=False), decisao_id))
-        anterior = decisao_ativa(conn, dec["candidato_id"])
-        estado = (_ESTADO_POR_DECISAO[anterior["decisao"]] if anterior else "pendente")
         row = dbmod.scalar(conn, "SELECT evidencias_resumo FROM CANDIDATO_DUPLICIDADE WHERE id=?",
                            (dec["candidato_id"],))
         evid = _load_json(row)
         for chave in ("aplicado_em", "aplicado_por", "ponto_canonico",
                       "equipamento_canonico", "vinculos_criados", "divergencia_posicao"):
             evid.pop(chave, None)
-        conn.execute("UPDATE CANDIDATO_DUPLICIDADE SET estado=?, evidencias_resumo=? WHERE id=?",
-                     (estado, json.dumps(evid, sort_keys=True, ensure_ascii=False), dec["candidato_id"]))
+        conn.execute("UPDATE CANDIDATO_DUPLICIDADE SET evidencias_resumo=? WHERE id=?",
+                     (json.dumps(evid, sort_keys=True, ensure_ascii=False), dec["candidato_id"]))
         visao = identidade.reconstruir_vinculos(conn)
         _atualizar_canonicos(conn, visao)
         # Compatibilidade com eventuais vinculos legados de operacoes/trechos.
         for tabela in ("VINCULO_REGISTRO_OPERACAO", "VINCULO_REGISTRO_TRECHO"):
             cur = conn.execute("DELETE FROM %s WHERE decisao_id=?" % tabela, (decisao_id,))
             removidos += cur.rowcount
-        projecoes_consulta.atualizar(conn)
-        estado = dbmod.scalar(conn, "SELECT estado FROM CANDIDATO_DUPLICIDADE WHERE id=?",
+        estado = dbmod.scalar(conn, "SELECT estado FROM CANDIDATO_DUPLICIDADE_ESTADO WHERE id=?",
                               (dec["candidato_id"],))
     return {"decisao_id": decisao_id, "revertida": True,
             "vinculos_removidos": removidos, "estado": estado}

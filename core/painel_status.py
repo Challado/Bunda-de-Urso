@@ -8,8 +8,6 @@ from urllib.parse import urlsplit
 
 from . import atualizacoes, caminhos, cobertura_sql, db, fontes_auxiliares, governanca
 from .domains import UFS
-from .identidade import VisaoCanonica, aliases_ponto_sql
-from .projecoes_consulta import atualizar as atualizar_projecoes
 
 NOMES = dict(UFS, AP="Amapá", CE="Ceará", ES="Espírito Santo", GO="Goiás",
              MA="Maranhão", PA="Pará", PB="Paraíba", PR="Paraná", PI="Piauí",
@@ -29,26 +27,24 @@ _CONTADORES = dict.fromkeys(("total", *ESFERAS, "municipios_com_pontos",
                            "coordenadas_oficiais", "coordenadas_inferidas", "sem_coordenadas"), 0)
 
 
-def _sql_base(conn, hoje, uf=None, *, cache=False):
-    from coletor.fontes.inmetro import ColetorINMETRO
+def _sql_base(conn, hoje, uf=None):
+    clausulas, params = governanca.clausulas_consulta(conn)
+    sql = cobertura_sql.BASE.format(aliases=cobertura_sql.ALIASES, fontes=cobertura_sql.FONTES,
+        visibilidade="WHERE " + " AND ".join(clausulas) if clausulas else "",
+        filtro_uf="WHERE t.uf=?" if uf else "")
+    inmetro = cobertura_sql.INMETRO
+    return sql, [*params, *([uf] if uf else []), inmetro, hoje, hoje, inmetro]
 
-    visao = VisaoCanonica(conn)
-    aliases, params_alias = aliases_ponto_sql(conn, visao)
-    inmetro = ColetorINMETRO.FONTE["organizacao"]
-    parametros = list(params_alias)
-    if cache:
-        sql = cobertura_sql.CACHE_UF.format(aliases=aliases, fontes=cobertura_sql.FONTES)
+
+def _resumo(conn, hoje, publicada=False):
+    if publicada:
+        sql, params = "WITH pontos AS (SELECT * FROM COBERTURA_PONTO_PUBLICADA WHERE id=canonico_id)", ()
+    elif db.e_postgres(conn) or db.scalar(conn, """
+            SELECT 1 FROM sqlite_master WHERE type='view' AND name='COBERTURA_PONTO_ATUAL'
+    """):
+        sql, params = "WITH pontos AS (SELECT * FROM COBERTURA_PONTO_ATUAL)", ()
     else:
-        clausulas, params = governanca.clausulas_consulta(conn)
-        parametros.extend(params)
-        sql = cobertura_sql.BASE.format(aliases=aliases, fontes=cobertura_sql.FONTES,
-            visibilidade="WHERE " + " AND ".join(clausulas) if clausulas else "",
-            filtro_uf="WHERE t.uf=?" if uf else "")
-    return sql, [*parametros, *([uf] if uf else []), inmetro, hoje, hoje, inmetro]
-
-
-def _resumo(conn, hoje, *, materializado=False):
-    sql, params = (cobertura_sql.CACHE_CONTAGEM, ()) if materializado else _sql_base(conn, hoje)
+        sql, params = _sql_base(conn, hoje)
     por_uf = {r["uf"]: {k: r[k] for k in _CONTADORES}
               for r in conn.execute(sql + cobertura_sql.CONTAGEM, params)}
     estados = [{"numero": i, "uf": sigla, "nome": NOMES[sigla],
@@ -57,25 +53,25 @@ def _resumo(conn, hoje, *, materializado=False):
             "totais": {k: sum(r[k] for r in por_uf.values()) for k in _CONTADORES}}
 
 
-def _detalhe(conn, uf, limite, depois, hoje, snapshot_id=None):
-    sql, params = _sql_base(conn, hoje, uf, cache=snapshot_id is not None)
+def _detalhe(conn, uf, limite, depois, hoje, publicada=False):
+    if publicada:
+        # A view registra pontos canônicos. O recorte recupera somente seus membros.
+        fontes = cobertura_sql.FONTES
+        sql = cobertura_sql.PUBLICADA_ESTADO.format(fontes=fontes)
+        # A cobertura histórica incluía vínculos de qualquer membro do grupo,
+        # mesmo se a marcação original não estiver visível no mapa.
+        inmetro = cobertura_sql.INMETRO
+        params = [uf, inmetro, hoje, hoje, inmetro]
+    else:
+        sql, params = _sql_base(conn, hoje, uf)
     postgres = db.e_postgres(conn)
     obj = "json_build_object" if postgres else "json_object"
-    validacao = ""
     params.extend((depois, db.limite_sql(conn, limite + 1 if limite else 0)))
-    confirmado = snapshot_id is None
-    if not confirmado:
-        validacao = "UNION ALL SELECT '6', 0, '', NULL FROM COBERTURA_RESUMO WHERE snapshot_id=?"
-        params.append(snapshot_id)
     consulta = cobertura_sql.DETALHE.format(obj=obj, campos_fonte=cobertura_sql.CAMPOS_FONTE,
-        fonte=f"{obj}({cobertura_sql.CAMPOS_FONTE})", collation='"C"' if postgres else "BINARY",
-        validacao=validacao)
+        fonte=f"{obj}({cobertura_sql.CAMPOS_FONTE})", collation='"C"' if postgres else "BINARY")
     pontos, municipios, orgaos, fontes = {}, [], [], []
     for row in conn.execute(sql + consulta, params):
         tipo = row["tipo"]
-        if tipo == "6":
-            confirmado = True
-            continue
         dados = row["dados"]
         if isinstance(dados, str):
             dados = json.loads(dados)
@@ -87,53 +83,24 @@ def _detalhe(conn, uf, limite, depois, hoje, snapshot_id=None):
             pontos[row["id"]]["fontes"].append(dados)
         else:
             {"3": municipios, "4": orgaos, "5": fontes}[tipo].append(dados)
-    if not confirmado:
-        return None
     pagina = list(pontos.values())[:limite or None]
     return dict(municipios=municipios, organizacoes=orgaos, fontes=atualizacoes.limpar(fontes),
                 pontos=atualizacoes.limpar(pagina),
                 proximo_depois=int(pagina[-1]["id"][2:]) if limite and len(pontos) > limite else None)
 
 
-def atualizar_resumo(conn, snapshot_id):
-    atualizar_projecoes(conn)
-    hoje = dt.datetime.now(dt.timezone.utc).isoformat()
-    if db.preparar_resumo_cobertura(conn):
-        sql, params = _sql_base(conn, hoje)
-        db.gravar_pontos_cobertura(conn, sql, params)
-        db.gravar_resumo_cobertura(conn, snapshot_id, _resumo(conn, hoje, materializado=True), hoje)
-
-
-
-def aquecer_resumo(conn):
-    """Prepara a projeção após a instalação ou a invalidação entre snapshots."""
-    hoje = dt.datetime.now(dt.timezone.utc).isoformat()
-    with db.operacao_atomica(conn):
-        if db.ler_resumo_cobertura(conn, hoje) is None:
-            snapshot_id = db.ultimo_snapshot_cobertura(conn)
-            if snapshot_id is not None:
-                atualizar_resumo(conn, snapshot_id)
-                return
-        atualizar_projecoes(conn)
-
-
 def cobertura(conn, uf=None, limite=100, depois=0):
     if uf is not None and uf not in NOMES:
         raise ValueError("UF desconhecida")
     hoje = dt.datetime.now(dt.timezone.utc).isoformat()
-    cache = db.ler_resumo_cobertura(conn, hoje)
-    resumo = cache[1] if cache else None
-    detalhe = _detalhe(conn, uf, limite, depois, hoje, cache[0] if cache else None) if uf else None
-    if resumo is None or (uf and detalhe is None):
-        resumo = _resumo(conn, hoje)
-        if uf and detalhe is None:
-            detalhe = _detalhe(conn, uf, limite, depois, hoje)
+    publicada = db.e_postgres(conn) and db.scalar(conn, cobertura_sql.PUBLICACAO_VIGENTE)
+    resumo = _resumo(conn, hoje, publicada)
     resultado = {"gerado_em": atualizacoes.agora(), "criterio": REGRA,
                  "totais": resumo["totais"], "sem_uf": resumo["sem_uf"]}
     if uf is None:
         return dict(resultado, estados=resumo["estados"])
     estado = next(e for e in resumo["estados"] if e["uf"] == uf)
-    return dict(resultado, estado=estado, **detalhe)
+    return dict(resultado, estado=estado, **_detalhe(conn, uf, limite, depois, hoje, publicada))
 
 
 @lru_cache(maxsize=1)

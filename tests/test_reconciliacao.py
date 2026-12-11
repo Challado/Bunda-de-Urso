@@ -73,6 +73,8 @@ class TestReconciliacao(BaseDedup):
             "fundamentacao": "Revisão mais recente", "ator": "revisor",
             "decidida_em": "2026-12-11T12:00:00+00:00",
         })
+        from core.decisoes_identidade import migrar_historico
+        migrar_historico(self.con)
         vigente = "SELECT id FROM DECISAO_DUPLICIDADE_VIGENTE WHERE candidato_id=?"
         self.assertEqual(db.scalar(self.con, vigente, (candidato,)), posterior)
         self.assertEqual(VisaoCanonica(self.con).aliases("ponto"), [])
@@ -202,7 +204,7 @@ class TestReconciliacao(BaseDedup):
             dedup.aplicar(self.con, cid, "revisor")
         visao = VisaoCanonica(self.con)
         self.assertNotEqual(visao.canonico("ponto", 1), visao.canonico("ponto", 3))
-        self.assertEqual(db.scalar(self.con, "SELECT estado FROM CANDIDATO_DUPLICIDADE WHERE id=?", (cid,)), "decidido_unificar")
+        self.assertEqual(db.scalar(self.con, "SELECT estado FROM CANDIDATO_DUPLICIDADE_ESTADO WHERE id=?", (cid,)), "decidido_unificar")
 
     def test_reversao_falha_atomicamente(self):
         self.preparar()

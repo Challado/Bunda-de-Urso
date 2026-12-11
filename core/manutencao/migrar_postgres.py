@@ -42,10 +42,6 @@ def preparar_origem(origem, destino):
         if not db.esquema_carregado(copia):
             raise ErroMigracao("A origem não contém o esquema canônico do Radar Brasil.")
         governanca.aplicar_migracoes(copia)
-        from core.projecoes_consulta import atualizar
-        with db.operacao_atomica(copia):
-            atualizar(copia)
-        db.limpar_resumo_cobertura(copia)
         verificar_sqlite(copia)
 
 
@@ -188,9 +184,9 @@ def apagar_esquema_anterior(conn, esquema, tabelas):
                                 (esquema + ".migracao_governanca",)).fetchone()[0]
         if anterior:
             ddl = [Path(config.SCHEMA_POSTGRES), *Path(config.SQL_DIR, "migracoes").glob("*.postgres.sql")]
-            definidos = {"VIEW": set(), "FUNCTION": set()}
+            definidos = {"VIEW": set(), "MATERIALIZED VIEW": set(), "FUNCTION": set()}
             for arquivo in ddl:
-                for tipo, objeto in re.findall(r"CREATE (?:OR REPLACE )?(VIEW|FUNCTION) (\w+)",
+                for tipo, objeto in re.findall(r"CREATE (?:OR REPLACE )?(MATERIALIZED VIEW|VIEW|FUNCTION) (?:IF NOT EXISTS )?(\w+)",
                                                 arquivo.read_text(encoding="utf-8"), re.I):
                     definidos[tipo.upper()].add(objeto.lower())
             tabelas_existentes = conn.execute("""
@@ -202,7 +198,11 @@ def apagar_esquema_anterior(conn, esquema, tabelas):
             visoes = {r[0] for r in conn.execute("""
                 SELECT relname FROM pg_class WHERE relnamespace=%s::regnamespace AND relkind='v'
             """, (esquema,))}
-            for classe, objetos in (("VIEW", visoes & definidos["VIEW"]), ("TABLE", relacoes)):
+            materializadas = {r[0] for r in conn.execute("""
+                SELECT relname FROM pg_class WHERE relnamespace=%s::regnamespace AND relkind='m'
+            """, (esquema,))}
+            for classe, objetos in (("MATERIALIZED VIEW", materializadas & definidos["MATERIALIZED VIEW"]),
+                                     ("VIEW", visoes & definidos["VIEW"]), ("TABLE", relacoes)):
                 if objetos:
                     conn.execute(sql.SQL("DROP " + classe + " {} RESTRICT").format(
                         sql.SQL(", ").join(sql.Identifier(esquema, n) for n in sorted(objetos))))
@@ -233,15 +233,12 @@ def importar(origem, destino, esquema, simular=False, progresso=None, *, recriar
         colunas, ordem = catalogo_postgres(destino, esquema)
         conferir_colunas(origem, nomes, colunas)
 
-        # A cópia já contém as filas, as confirmações e o estado das projeções.
-        # Retire o estado inicial do destino e preserve o estado da origem.
-        db.limpar_invalidacoes_projecoes(destino)
+        # A cópia já contém os eventos do Traseiro de Urso.
         gatilhos = list(destino.execute("""
             SELECT c.relname, t.tgname FROM pg_trigger t
             JOIN pg_class c ON c.oid=t.tgrelid
             WHERE c.relnamespace=%s::regnamespace AND NOT t.tgisinternal
-              AND (left(t.tgname, 9)='traseiro_' OR left(t.tgname, 12)='confirmacao_'
-                   OR t.tgname='projecao_consulta_invalidar')
+              AND left(t.tgname, 9)='traseiro_'
         """, (esquema,)))
         for tabela, gatilho in gatilhos:
             destino.execute(sql.SQL("ALTER TABLE {} DISABLE TRIGGER {}").format(
@@ -257,6 +254,7 @@ def importar(origem, destino, esquema, simular=False, progresso=None, *, recriar
             destino.execute(sql.SQL("ALTER TABLE {} ENABLE TRIGGER {}").format(
                 sql.Identifier(tabela), sql.Identifier(gatilho)))
         ajustar_sequencias(origem, destino, esquema)
+        destino.execute("REFRESH MATERIALIZED VIEW COBERTURA_PONTO_PUBLICADA")
     return totais
 
 

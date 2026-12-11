@@ -243,7 +243,7 @@ def reconciliar(conn):
         for r in rows[1:]:
             antigo = r['id']
             for tabela in ('INSTALACAO', 'IDENTIFICADOR_EQUIPAMENTO', 'VERIFICACAO_METROLOGICA',
-                           'OBSERVACAO_TRAFEGO', 'DECISAO_VALOR_CANONICO'):
+                           'OBSERVACAO_TRAFEGO', 'OBSERVACAO_TRAFEGO_SEM_LOCAL', 'DECISAO_VALOR_CANONICO'):
                 conn.execute('UPDATE %s SET equipamento_id=? WHERE equipamento_id=?' % tabela, (canonico, antigo))
             for tabela in ('DOCUMENTO_EQUIPAMENTO', 'OPERACAO_EQUIPAMENTO', 'VINCULO_REGISTRO_EQUIPAMENTO'):
                 colunas = db.colunas(conn, tabela)

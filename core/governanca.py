@@ -175,9 +175,12 @@ def aplicar_migracoes(conn):
             conn.execute(
                 "INSERT INTO MIGRACAO_GOVERNANCA (versao, aplicada_em) "
                 "VALUES (?, ?)", (versao, _agora()))
-            if versao == "0025":
-                from .projecoes_consulta import atualizar
-                atualizar(conn)
+            if versao == "0026":
+                from .decisoes_identidade import migrar_historico
+                migrar_historico(conn)
+            if versao == "0027":
+                from .decisoes_identidade import normalizar_regras
+                normalizar_regras(conn)
             conn.commit()
         except BaseException:
             conn.rollback()
@@ -207,9 +210,13 @@ def atualizar_esquema_postgres(conn):
             conn.execute(caminho.read_text(encoding="utf-8"))
             conn.execute("INSERT INTO MIGRACAO_GOVERNANCA(versao,aplicada_em) VALUES (?,?)",
                          (versao, _agora()))
-            if versao == "0025":
-                from .projecoes_consulta import atualizar
-                atualizar(conn)
+            if versao == "0026":
+                from .decisoes_identidade import migrar_historico
+                migrar_historico(conn)
+                conn.execute("REFRESH MATERIALIZED VIEW COBERTURA_PONTO_PUBLICADA")
+            if versao == "0027":
+                from .decisoes_identidade import normalizar_regras
+                normalizar_regras(conn)
     garantir_esquema(conn)
     dbmod.verificar_integridade(conn)
     conn.commit()
@@ -650,8 +657,8 @@ def historico(conn, ponto_id, publico=False, *, preparar=True, visao=None):
     if not dbmod.tabela_existe(conn, 'RADAR_ALTERACAO'):
         return []
     out = []
-    from .identidade import VisaoCanonica
-    membros = (visao or VisaoCanonica(conn)).membros('ponto', ponto_id)
+    from .identidade_leitura import IdentidadeSQL
+    membros = (visao or IdentidadeSQL(conn)).membros('ponto', ponto_id)
     linhas = dbmod.consultar_ids(conn,
             "SELECT id, ponto_id, quem_usuario_id, quem_token_id, quem_rotulo, "
             "quando, tipo, motivo, campos_json, ip FROM RADAR_ALTERACAO "
@@ -1416,17 +1423,8 @@ def clausulas_consulta(conn):
     cols = colunas_ponto_governanca(conn)
     if not {"procedencia", "verificacao_status", "removido_em"} <= cols:
         return [], []
-    clausulas = ["(p.removido_em IS NULL)",
-                 "(p.verificacao_status IS NULL OR "
-                 "p.verificacao_status <> 'desabilitado')"]
+    from .cobertura_sql import VISIBILIDADE_BASE, VISIBILIDADE_CORRESPONDENCIA
+    clausulas = list(VISIBILIDADE_BASE)
     if dbmod.tabela_existe(conn, "CORRESPONDENCIA_PONTO"):
-        clausulas.append(
-            "p.id NOT IN (SELECT cp.ponto_oficial_id FROM "
-            "CORRESPONDENCIA_PONTO cp JOIN PONTO_FISCALIZACAO c ON "
-            "c.id=cp.ponto_colaborativo_id WHERE "
-            "cp.status='colaborativo_vence' AND cp.resolvido_em IS NOT NULL AND "
-            "c.verificacao_status='verificado' AND "
-            "c.removido_em IS NULL AND "
-            "(c.verificacao_status IS NULL OR "
-            "c.verificacao_status <> 'desabilitado'))")
+        clausulas.append(VISIBILIDADE_CORRESPONDENCIA)
     return clausulas, []

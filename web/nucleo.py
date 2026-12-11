@@ -911,8 +911,7 @@ def _minha_senha(conn, environ, stdin_bytes):
 def _historico_publico(conn, parte):
     try:
         pid = _pid(parte)
-        governanca.garantir_esquema(conn)
-        hist = governanca.historico(conn, pid, publico=True)
+        hist = governanca.historico(conn, pid, publico=True, preparar=False)
     except governanca.GovernancaError as exc:
         return _gov_erro(exc)
     return _resp({"sucesso": True, "ponto_id": "P-%d" % pid,
@@ -1404,12 +1403,12 @@ def handle_request(environ, stdin_bytes=b""):
         return 200, {"Content-Type": "application/json; charset=utf-8"}, {"status": "ready"}
 
     # Essas rotas públicas só consultam. Use o mesmo snapshot do banco para
-    # verificar a validade das projeções e ler seus resultados.
+    # ler decisões, vínculos e evidências de forma consistente.
     consulta_publica = (
         rota in ("/api/v1/radares", "/api/v1/radares/busca", "/api/v1/status",
                  "/api/v1/status/leituras", "/api/v1/status/estados")
         or rota.startswith(("/api/v1/equipamentos/", "/api/v1/status/estados/"))
-        or re.fullmatch(r"/api/v1/radares/(?:P-)?\d+", rota, re.I) is not None
+        or re.fullmatch(r"/api/v1/radares/(?:P-)?\d+(?:/historico)?", rota, re.I) is not None
     )
     conn = _conn(leitura=consulta_publica)
 

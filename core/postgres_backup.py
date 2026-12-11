@@ -28,13 +28,13 @@ def _catalogo(conn, esquema):
           AND relkind NOT IN ('i', 'I', 'S', 't')
         ORDER BY relname
     """, (esquema,)):
-        if restrita or tipo not in ("r", "v"):
+        if restrita or tipo not in ("r", "v", "m"):
             raise RuntimeError(f"Relação PostgreSQL não suportada no backup: {nome}.")
         qualificado = sql.Identifier(esquema, nome)
         if tipo == "r":
             tabelas[oid] = (qualificado, persistencia)
         else:
-            vistas[oid] = qualificado
+            vistas[oid] = (qualificado, tipo)
     fora = conn.execute("""
         SELECT EXISTS (
             SELECT 1 FROM pg_inherits
@@ -177,7 +177,9 @@ def _vistas(conn, vistas):
             SELECT pg_get_viewdef(oid), reloptions FROM pg_class WHERE oid = ?
         """, (oid,)).fetchone()
         parametros = " WITH (" + ", ".join(opcoes) + ")" if opcoes else ""
-        yield f"CREATE VIEW {vistas[oid].as_string()}{parametros} AS\n{definicao}"
+        nome, tipo = vistas[oid]
+        comando = "MATERIALIZED VIEW" if tipo == "m" else "VIEW"
+        yield f"CREATE {comando} {nome.as_string()}{parametros} AS\n{definicao}"
 
 
 def _restricoes_e_indices(conn, escrever, tabelas):
@@ -238,8 +240,10 @@ def exportar(conn, esquema, temporario, *, espelho=False):
         escrever("SET LOCAL search_path TO pg_catalog")
         escrever("SET LOCAL check_function_bodies TO off")
         escrever(f"CREATE SCHEMA IF NOT EXISTS {sql.Identifier(esquema).as_string()}")
-        if vistas:
-            escrever("DROP VIEW IF EXISTS " + sql.SQL(", ").join(vistas.values()).as_string() + " RESTRICT")
+        for tipo, comando in (("m", "MATERIALIZED VIEW"), ("v", "VIEW")):
+            nomes = [nome for nome, classe in vistas.values() if classe == tipo]
+            if nomes:
+                escrever(f"DROP {comando} IF EXISTS " + sql.SQL(", ").join(nomes).as_string() + " RESTRICT")
         escrever("DROP TABLE IF EXISTS " + nomes_tabelas.as_string() + " RESTRICT")
 
         identidades = defaultdict(dict)
@@ -269,7 +273,8 @@ def exportar(conn, esquema, temporario, *, espelho=False):
         _restricoes_e_indices(conn, escrever, tabelas)
         for definicao in _vistas(conn, vistas):
             escrever(definicao)
-        relacoes = {oid: tabela for oid, (tabela, _) in tabelas.items()} | vistas
+        _restricoes_e_indices(conn, escrever, {oid: dados for oid, dados in vistas.items() if dados[1] == "m"})
+        relacoes = {oid: dados[0] for oid, dados in (tabelas | vistas).items()}
         modos = {"D": "DISABLE", "A": "ENABLE ALWAYS", "R": "ENABLE REPLICA"}
         for oid, nome, modo, definicao in conn.execute("""
             SELECT tgrelid, tgname, tgenabled, pg_get_triggerdef(oid)

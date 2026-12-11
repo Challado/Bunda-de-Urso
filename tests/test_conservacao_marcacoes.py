@@ -114,6 +114,7 @@ class TestConservacaoMarcacoes(unittest.TestCase):
         evid = json.loads(db.scalar(self.con, "SELECT evidencias_resumo FROM CANDIDATO_DUPLICIDADE"))
         evid["nivel"] = "fraco"
         self.con.execute("UPDATE CANDIDATO_DUPLICIDADE SET score=0.2, evidencias_resumo=?", (json.dumps(evid),))
+        self.con.execute("UPDATE TRIAGEM_CANDIDATO SET nivel='fraco'")
         self.assertEqual(dedup.candidatos(self.con), [])
         self.assertEqual(self.marcacoes(), antes)
 

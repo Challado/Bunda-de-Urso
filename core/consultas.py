@@ -13,8 +13,9 @@ from collections import defaultdict
 from . import db as dbmod
 from . import geo
 from . import georesolver
-from .identidade import VisaoCanonica, aliases_ponto_sql
-from .projecoes_consulta import UF_SEM_MUNICIPIO
+from .identidade_leitura import IdentidadeSQL
+from .identidade_sql import componentes
+from .cobertura_sql import uf_sem_municipio
 
 _UF_PUBLICADA_PONTO = """
     SELECT COALESCE(pf.uf_publicada_sigla, recurso.uf_publicacao_sigla)
@@ -200,7 +201,7 @@ def buscar_pontos(conn, lat, lon, raio, filtros=None, limite=100, cursor=None):
     sql = _PONTO_SQL + " WHERE " + where
     rows = dbmod.query_all(conn, sql, bbox_params + extra_params)
 
-    visao = VisaoCanonica(conn)
+    visao = IdentidadeSQL(conn)
     inferidos = _pontos_inferidos_dentro(conn, lat, lon, raio, extra, extra_params)
     candidatos = rows + [r for _, r in inferidos]
     contexto = _contexto_canonico(conn, candidatos, visao)
@@ -618,7 +619,7 @@ def _linha_canonica(conn, row, visao, contexto=None):
 
 
 def montar_registro(conn, r, distancia_metros=None, incluir_operacoes=True, visao=None):
-    visao = visao or VisaoCanonica(conn)
+    visao = visao or IdentidadeSQL(conn)
     r = _linha_canonica(conn, r, visao)
     if r is None:
         return None
@@ -935,7 +936,7 @@ def buscar_ponto_por_id(conn, pid_str, *, incluir_ocultos=False):
         pid = int(str(pid_str).upper().replace("P-", ""))
     except (TypeError, ValueError):
         return None
-    visao = VisaoCanonica(conn)
+    visao = IdentidadeSQL(conn)
     ##-- BUNDITA DE URSO #{20} -- O detalhe do alias tambem precisa preservar a posicao que aparece no mapa. ##
     clausulas, params = [], []
     if not incluir_ocultos:
@@ -1070,13 +1071,13 @@ def status_base(conn):
         SELECT (SELECT count(*) FROM PONTO_FISCALIZACAO) AS pontos,
                (SELECT count(*) FROM EQUIPAMENTO) AS equipamentos
     """)
-    visao = VisaoCanonica(conn)
+    visao = IdentidadeSQL(conn)
     fontes = listar_fontes(conn)
     return {
         "snapshot_id": (snap["identificador_versao"] if snap else None),
         "publicado_em": (snap["publicado_em"] if snap else None),
-        "total_pontos": totais["pontos"] - len(visao.aliases("ponto")),
-        "total_equipamentos": totais["equipamentos"] - len(visao.aliases("equipamento")),
+        "total_pontos": totais["pontos"] - visao.total_aliases("ponto"),
+        "total_equipamentos": totais["equipamentos"] - visao.total_aliases("equipamento"),
         "total_fontes": len(fontes),
         "fontes": fontes,
     }
@@ -1628,7 +1629,7 @@ def montar_equipamentos(conn, ids, visao=None):
         return {}
     from .metrologia import equipamentos_relacionados_em_lote
 
-    visao = visao or VisaoCanonica(conn)
+    visao = visao or IdentidadeSQL(conn)
     visao.precarregar("equipamento", ids)
     canonicos = {eid: visao.canonico("equipamento", eid) for eid in ids}
     visao.precarregar("equipamento", canonicos.values())
@@ -1826,7 +1827,7 @@ SELECT o.id AS observacao_id, o.ponto_id AS ponto_id,
        o.velocidade_kmh AS velocidade_kmh, o.volume_total AS volume_total,
        o.registro_fonte_id AS registro_fonte_id,
        c.codigo AS categoria, s.codigo AS sentido
-FROM OBSERVACAO_TRAFEGO o
+FROM OBSERVACAO_TRAFEGO_LOCAL o
 LEFT JOIN CATEGORIA_VEICULO c ON c.id = o.categoria_veiculo_id
 LEFT JOIN SENTIDO s ON s.id = o.sentido_id
 """
@@ -1873,43 +1874,51 @@ def buscar_trafego(conn, limite=100, ponto_id=None, cursor=None):
 # prova ausencia de fiscalizacao.
 ##-- BUNDITA DE URSO #{1} -- Busca cadastral tambem precisa consolidar antes de paginar. ##
 _CANDIDATOS_UF = """
-candidatos_uf AS (
+uf_alvo AS (SELECT CAST(? AS CHAR(2)) AS uf),
+candidatos_uf AS MATERIALIZED (
     SELECT p.id FROM PONTO_FISCALIZACAO p JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
-    WHERE m.uf_sigla=?
+    JOIN uf_alvo u ON u.uf=m.uf_sigla
     UNION ALL
-    {uf_publicada}
+    SELECT ponto_id FROM ({ufs_publicadas}) classificados
+    WHERE uf=(SELECT uf FROM uf_alvo)
 ),
 """
 
 
-def _resolver_aliases_cadastrais(conn, visao, clausulas):
-    if not visao.materializada and not visao.aliases("ponto"):
-        return "", (), "candidatos"
-
-    aliases, params_aliases = aliases_ponto_sql(conn, visao)
+def _resolver_aliases_cadastrais(conn, clausulas, filtra_uf):
     visibilidade, params = clausulas
     visivel = " AND ".join(visibilidade) if visibilidade else "1=1"
-    uf_resolvida, unir_uf = _UF_PONTO, ""
-    if "uf_cadastral" in visao.validas:
-        uf_resolvida = "COALESCE(m.uf_sigla, u.uf_sigla)"
-        unir_uf = "LEFT JOIN UF_CADASTRAL_PUBLICADA u ON u.ponto_id=p.id"
+    sementes = """
+        SELECT c.id FROM candidatos c
+        WHERE EXISTS (SELECT 1 FROM membros_decididos m WHERE m.id=c.id)
+    """
+    grafo = componentes("ponto", sementes)
+    if filtra_uf:
+        cte_uf = ""
+        unir_uf = "LEFT JOIN candidatos_uf u ON u.id=p.id"
+        uf = "CASE WHEN u.id IS NOT NULL THEN 1 ELSE 0 END"
+    else:
+        consultados = uf_sem_municipio(postgres=dbmod.e_postgres(conn), recorte="JOIN ids_grupo i ON i.id=p.id")
+        cte_uf = f", ufs AS MATERIALIZED ({consultados})"
+        unir_uf = """LEFT JOIN ufs u ON u.ponto_id=p.id
+                     LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id"""
+        uf = "COALESCE(m.uf_sigla,u.uf)"
     igual = "IS NOT DISTINCT FROM" if dbmod.e_postgres(conn) else "IS"
     mesmos_campos = " AND ".join(f"x.{k} {igual} c.{k}"
                                 for k in ("codigo_ibge", "via_codigo", "km", "situacao_operacional", "uf"))
     sql = f"""
-        , aliases AS NOT MATERIALIZED ({aliases}),
-        grupo AS MATERIALIZED (
-            SELECT a.* FROM aliases a JOIN candidatos q ON q.id=a.ponto_id
+        , {grafo}, grupo AS MATERIALIZED (
+            SELECT entidade_id AS ponto_id, canonico_id FROM grupos_identidade
+            WHERE entidade_id<>canonico_id
         ), ids_grupo AS (
             SELECT ponto_id AS id FROM grupo UNION SELECT canonico_id FROM grupo
-        ), descricoes AS MATERIALIZED (
+        ) {cte_uf}, descricoes AS MATERIALIZED (
             SELECT p.id AS ponto_id, p.municipio_id AS codigo_ibge, p.km,
                    v.codigo AS via_codigo, so.codigo AS situacao_operacional,
-                   pos.latitude, pos.longitude, {uf_resolvida} AS uf,
+                   pos.latitude, pos.longitude, {uf} AS uf,
                    ({visivel}) AS visivel
             FROM PONTO_FISCALIZACAO p
             JOIN ids_grupo g ON g.id=p.id
-            LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
             LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id
             LEFT JOIN VIA v ON v.id=p.via_id
             LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
@@ -1929,14 +1938,14 @@ def _resolver_aliases_cadastrais(conn, visao, clausulas):
             LEFT JOIN descricoes c ON c.ponto_id=g.canonico_id
         )
     """
-    return sql, (*params_aliases, *params), "resolvidos"
+    return sql, params
 
 
 def buscar_cadastral(conn, filtros=None, limite=100, cursor=None):
     from .governanca import clausulas_consulta
 
     filtros = filtros or {}
-    visao = VisaoCanonica(conn)
+    visao = IdentidadeSQL(conn)
     offset = max(0, _offset_cursor(cursor))
     uf = filtros["uf"].upper() if filtros.get("uf") else None
     visibilidade, params_visibilidade = clausulas_consulta(conn)
@@ -1945,31 +1954,38 @@ def buscar_cadastral(conn, filtros=None, limite=100, cursor=None):
     params.extend(params_visibilidade)
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     # Conta e pagina IDs antes de carregar os demais campos.
-    uf_publicada = ("SELECT ponto_id FROM UF_CADASTRAL_PUBLICADA WHERE uf_sigla=?"
-                    if "uf_cadastral" in visao.validas else
-                    f"SELECT ponto_id FROM ({UF_SEM_MUNICIPIO}) classificados WHERE ordem=1 AND uf=?")
-    prefixo = _CANDIDATOS_UF.format(uf_publicada=uf_publicada) if uf else ""
+    prefixo = _CANDIDATOS_UF.format(ufs_publicadas=uf_sem_municipio(postgres=dbmod.e_postgres(conn))) if uf else ""
     recorte = "JOIN candidatos_uf u ON u.id=p.id" if uf else ""
-    selecao = _PONTO_SQL.replace(_UF_PONTO, "CAST(? AS TEXT)") if uf else _PONTO_SQL
-    resolver, params_alias, selecionados = _resolver_aliases_cadastrais(conn, visao, (visibilidade, params_visibilidade))
+    # A UF deve ser calculada para os IDs da página, depois do LIMIT.
+    # Vincular a subconsulta a pg.id impede sua avaliação nos demais pontos.
+    if uf:
+        uf_pagina = "SELECT id, CAST((SELECT uf FROM uf_alvo) AS TEXT) AS uf FROM pagina"
+    else:
+        publicado = _UF_PUBLICADA_PONTO.replace("vp.ponto_id=p.id", "vp.ponto_id=pg.id")
+        uf_pagina = f"""SELECT pg.id, COALESCE(m.uf_sigla, ({publicado})) AS uf
+            FROM pagina pg JOIN PONTO_FISCALIZACAO p ON p.id=pg.id
+            LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id"""
+    selecao = _PONTO_SQL.replace(_UF_PONTO, "pagina_territorio.uf")
+    resolver, params_alias = _resolver_aliases_cadastrais(conn, (visibilidade, params_visibilidade), bool(uf))
     pagina = dbmod.query_all(conn, f"""
-        WITH {prefixo} candidatos AS MATERIALIZED (
+        WITH RECURSIVE {prefixo} candidatos AS MATERIALIZED (
             SELECT p.id FROM PONTO_FISCALIZACAO p {recorte}
             LEFT JOIN VIA v ON v.id=p.via_id
             LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id
             {where}
         ) {resolver}, filtrados AS MATERIALIZED (
-            SELECT id FROM {selecionados} WHERE id IS NOT NULL
-        ), pagina AS MATERIALIZED (SELECT id FROM filtrados ORDER BY id LIMIT ? OFFSET ?)
+            SELECT id FROM resolvidos WHERE id IS NOT NULL
+        ), pagina AS MATERIALIZED (SELECT id FROM filtrados ORDER BY id LIMIT ? OFFSET ?),
+        pagina_territorio AS MATERIALIZED ({uf_pagina})
         SELECT total.quantidade, selecionados.*
         FROM (SELECT COUNT(*) AS quantidade FROM filtrados) total
         LEFT JOIN (
             {selecao}
-            JOIN pagina ON pagina.id=p.id
+            JOIN pagina_territorio ON pagina_territorio.id=p.id
         ) selecionados ON 1=1
         ORDER BY selecionados.ponto_id
-    """, [*([uf, uf] if uf else []), *params, *params_alias,
-          dbmod.limite_sql(conn, limite), offset, *([uf] if uf else [])])
+    """, [*([uf] if uf else []), *params, *params_alias,
+          dbmod.limite_sql(conn, limite), offset])
     total = pagina[0]["quantidade"]
     rows = [(r, None) for r in pagina if r["ponto_id"] is not None]
     recs = _montar_pontos(conn, rows, filtros.get("incluir_operacoes", True), visao)
@@ -1981,7 +1997,7 @@ def exportar_cadastral(conn, lote=200):
     """Projeção pública do cadastro num único snapshot, incluindo inativos."""
     clausulas, params = _filtros_extra({"incluir_inativos": True}, conn)
     sql = _PONTO_SQL + (" WHERE " + " AND ".join(clausulas) if clausulas else "")
-    visao = VisaoCanonica(conn)
+    visao = IdentidadeSQL(conn)
     rows = dbmod.query_all(conn, sql + " ORDER BY p.id", params)
     contexto = _contexto_canonico(conn, rows, visao)
     pontos = {}

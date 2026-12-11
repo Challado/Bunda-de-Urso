@@ -171,35 +171,46 @@ as tabelas nem altera os originais. A [correspondência cadastral sem série](JU
 física nem substitui os relacionamentos normalizados por cópias de atributos.
 
 
-## Projeções de leitura
+## Identidade, decisões e cobertura
 
-`CONFIRMACAO_ARTEFATO_ATUAL` tem granularidade de um artefato e guarda
-somente a chave da execução que o confirmou por último. O horário e o
-resultado continuam na execução. O histórico completo continua em
-`EXECUCAO_COLETA` e `EXECUCAO_ARTEFATO`.
+As migrações 0026 e 0027 substituem as projeções em tabelas da 0024 e da
+0025. O modelo canônico usa as seguintes chaves e dependências:
 
-`COBERTURA_RESUMO` guarda um agregado derivado do snapshot vigente.
-`COBERTURA_PONTO_RESUMO` tem uma linha por ponto canônico elegível e
-permite selecionar a UF pela chave de consulta `(uf, ponto_id)`. São
-projeções descartáveis, atualizadas na publicação e invalidadas pelas
-alterações do cadastro. A UF, o município e a esfera canônicos continuam
-sendo obtidos das relações de origem. Com o resumo ausente ou vencido,
-as contagens e os detalhes são calculados ao vivo em SQL.
-
-A migração 0025 usa as seguintes dependências nas projeções de consulta:
-
-| Relação | Granularidade e dependência |
+| Relação | Chave e dependência |
 |---|---|
-| `CANONICO_ENTIDADE` | `(tipo, entidade_id)` determina o ID canônico. O ID de destino pode ter vários membros. |
-| `CANONICO_ALIAS_EQUIPAMENTO` | `alias_id` determina o ID canônico. Um ID legado pode resolver o equipamento sem ser membro de um grupo de decisões. |
-| `SEPARACAO_CANONICA` | Uma linha por par ordenado de entidades canônicas e tipo. A chave é `(tipo, canonico_a, canonico_b)`. |
-| `UF_CADASTRAL_PUBLICADA` | `ponto_id` determina a UF publicada do ponto que não tem município resolvido. |
-| `PROJECAO_CONSULTA_INVALIDA` | Uma linha por projeção e transação de origem que a invalidou. A projeção volta a ser válida quando a reconstrução remove essas linhas. |
+| `DECISAO_DUPLICIDADE` | O ID da decisão determina escopo, autorização para forçar, autor, fundamento e datas da decisão. |
+| `DECISAO_DUPLICIDADE_PONTO` e `DECISAO_DUPLICIDADE_EQUIPAMENTO` | A chave é `(decisao_id, registro_id, ponto_id)` ou `(decisao_id, registro_id, equipamento_id)`. Uma linha registra uma entidade de um lado da decisão. |
+| `DECISAO_DUPLICIDADE_APLICACAO` | `decisao_id` determina o instante e o rótulo do aplicador. A reversão preserva esse fato histórico. |
+| `TRIAGEM_CANDIDATO` | `candidato_id` determina nível e encaminhamento globais. |
+| `AVALIACAO_CANDIDATO` | `(candidato_id, escopo)` determina nível e pontuação. Escopos recomendados derivam dos níveis moderado e forte. |
+| `BLOQUEADOR_CANDIDATO` | `(candidato_id, escopo, codigo)` registra um bloqueador. `geral` preserva a avaliação global para decisões legadas. |
+| `CANDIDATO_DUPLICIDADE` e `CANDIDATO_DUPLICIDADE_ESTADO` | `candidato_id → estado independente` para a triagem sem decisão, como `pendente`. A view deriva o estado efetivo do tipo da decisão vigente e da existência da aplicação. O banco impede gravar novamente os estados derivados no candidato. |
+| `OBSERVACAO_TRAFEGO` | O ID determina a observação e exatamente um local de origem, ponto ou faixa. Com faixa, a FK `FAIXA_FISCALIZACAO.ponto_id` determina o ponto na view `OBSERVACAO_TRAFEGO_LOCAL`. |
+| `OBSERVACAO_TRAFEGO_SEM_LOCAL` | O ID original determina uma observação histórica cuja fonte jamais informou ponto ou faixa. A view mantém esses registros consultáveis sem inferir localização. |
+| `SUBMISSAO_PUBLICA` | O ID determina três contagens independentes em lotes interrompidos. Com um item em área bloqueada, o lote inteiro é cancelado. Itens válidos que não estavam na área podem ficar fora de ambos os contadores `aceitos` e `rejeitados`. A diferença para `total` mede os itens não processados. |
 
-Cada célula guarda um valor escalar. Os campos que não pertencem à chave
-dependem da chave inteira. Fonte, município, decisões vigentes e evidências
-continuam nas relações de origem. A reconstrução lê o grafo inteiro para
-preservar reversões transitivas e separações. A consulta pública usa um
-snapshot transacional para que validade e linhas materializadas sejam lidas
-na mesma versão da base. Se uma escrita invalidar a projeção, consultas novas
-calculam o resultado ao vivo até a próxima reconstrução.
+As migrações recuperam o conteúdo antigo da decisão e da avaliação. O JSON
+permanece como evidência de auditoria. O vínculo de aplicação e as avaliações
+relacionais determinam o comportamento de aplicar e reverter. A migração de
+tráfego usa a faixa publicada quando o registro antigo guardava simultaneamente
+faixa e ponto.
+
+`IDENTIDADE_PONTO` e `IDENTIDADE_EQUIPAMENTO` calculam componentes conexos das
+decisões vigentes aplicadas. A preferência é o menor ID com vínculo original
+de fonte oficial, seguido do menor ID do componente. A API executa a mesma
+recursão com sementes nos pontos solicitados ou que podem afetar o filtro e
+a paginação. Os aliases legados ganham uma resolução pública em
+`IDENTIDADE_EQUIPAMENTO_PUBLICA`. `SEPARACAO_PONTO` e
+`SEPARACAO_EQUIPAMENTO` leem os pares registrados nas decisões vigentes.
+
+`ULTIMA_CONFIRMACAO_ARTEFATO` deriva o instante da última confirmação de
+`EXECUCAO_ARTEFATO` e `EXECUCAO_COLETA`. O recorte de evidências consulta
+somente os artefatos que aparecem na resposta.
+
+`COBERTURA_PONTO_ATUAL` deriva a cobertura em tempo de leitura.
+`COBERTURA_PONTO_PUBLICADA` é a view materializada nativa do PostgreSQL,
+com uma linha por ponto da cobertura publicada, inclusive os membros que
+contribuíram dados para o canônico. O coletor atualiza a view na mesma conexão
+depois de confirmar o snapshot. A leitura usa a view comum quando o snapshot
+da materialização está desatualizado ou há alterações ou transições de vigência
+registradas desde sua atualização. No SQLite a leitura usa SQL ao vivo.

@@ -305,10 +305,7 @@ class ColetorBase(object):
             self.conn.execute(
                 "INSERT OR IGNORE INTO SNAPSHOT_RECURSO "
                 "(snapshot_id, artefato_id) VALUES (?,?)", (snap_id, artefato_id))
-        if status == "publicado":
-            from core.painel_status import atualizar_resumo
-            atualizar_resumo(self.conn, snap_id)
-        dbmod.confirmar(self.conn)
+        dbmod.confirmar_publicacao(self.conn, status == "publicado")
         return snap_id, versao
 
     # -- a implementar por fonte ------------------------------------------

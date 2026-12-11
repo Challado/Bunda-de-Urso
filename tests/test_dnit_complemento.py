@@ -103,6 +103,8 @@ class DNITComplementoTest(unittest.TestCase):
                     'regra_id':regra,'estado':'decidido','gerado_em':'2026-01-01'})
                 db.insert(conn,'DECISAO_DUPLICIDADE', {'candidato_id':candidato,'decisao':'manter_separados',
                     'fundamentacao':'identidade nao confirmada','ator':'teste','decidida_em':'2026-01-01'})
+                from core.decisoes_identidade import migrar_historico
+                migrar_historico(conn)
                 self.assertIsNone(resolver())
                 self.assertIsNone(db.scalar(conn, 'SELECT numero_serie FROM EQUIPAMENTO WHERE id=?', (eid,)))
 

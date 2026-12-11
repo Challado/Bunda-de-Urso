@@ -22,10 +22,10 @@ class TestSchema(unittest.TestCase):
         for nome in ("UF", "MUNICIPIO", "PONTO_FISCALIZACAO",
                      "POSICAO_GEOGRAFICA", "EQUIPAMENTO", "FONTE",
                      "ARTEFATO_COLETA", "REGISTRO_FONTE", "NATUREZA_FONTE",
-                     "RECURSO_LICENCA", "COBERTURA_RESUMO", "COBERTURA_PONTO_RESUMO",
-                     "CONFIRMACAO_ARTEFATO_ATUAL"):
+                     "RECURSO_LICENCA", "DECISAO_DUPLICIDADE_PONTO", "DECISAO_DUPLICIDADE_EQUIPAMENTO",
+                     "DECISAO_DUPLICIDADE_APLICACAO"):
             self.assertIn(nome, nomes)
-        self.assertEqual(len(nomes), 87)
+        self.assertEqual(len(nomes), 91)
 
     def test_uf_check_sigla(self):
         with self.assertRaises(sqlite3.IntegrityError):

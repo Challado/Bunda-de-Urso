@@ -1,5 +1,19 @@
 # Histórico de alterações
 
+## Consultas em SQL e normalização da deduplicação
+
+- Resolva a identidade canônica com CTEs recursivas por tipo, com sementes
+  limitadas ao recorte da API. Remova as tabelas auxiliares de identidade,
+  território, cobertura e confirmação das migrações 0024 e 0025.
+- Use view nativa para a cobertura publicada no PostgreSQL. O coletor
+  atualiza a view após o commit do snapshot. O SQLite calcula a cobertura
+  por SQL na leitura, assim como o PostgreSQL quando a publicação está desatualizada.
+- Normalize escopo, autorização para forçar, entidades e aplicação da decisão,
+  além das avaliações e bloqueadores por escopo. Derive o estado efetivo do
+  candidato pela decisão vigente.
+- Observações de tráfego com faixa derivam o ponto dessa faixa. Preserve o
+  histórico que chegou sem ponto e sem faixa.
+
 ## Detalhes de pontos e equipamentos
 
 - Busque instalações, faixas, documentos, identificadores e verificações metrológicas em lote. O detalhe do ponto reutiliza os mesmos instrumentos para o cadastro agrupado e para os candidatos reconhecidos no local.

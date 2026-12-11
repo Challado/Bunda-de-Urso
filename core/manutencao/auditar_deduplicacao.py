@@ -13,23 +13,26 @@ import tempfile
 from core import caminhos
 
 
-from core import consultas, db, dedup
-from core.identidade import VisaoCanonica
+from core import consultas, db, dedup, governanca
+from core.identidade_leitura import IdentidadeSQL
 from core.contexto_api import operacao_local
 from core import db as dbmod
 
 
 def _resumo(conn):
     regras = {}
-    for row in conn.execute("""
-            SELECT r.versao, c.estado, c.evidencias_resumo
+    for versao, estado, nivel, quantidade in conn.execute("""
+            SELECT r.versao, e.estado, COALESCE(t.nivel,'desconhecido'), COUNT(*)
             FROM CANDIDATO_DUPLICIDADE c
-            JOIN REGRA_DEDUPLICACAO r ON r.id=c.regra_id ORDER BY c.id"""):
-        regra = regras.setdefault(row[0], {"total": 0, "por_estado": collections.Counter(),
+            JOIN CANDIDATO_DUPLICIDADE_ESTADO e ON e.id=c.id
+            JOIN REGRA_DEDUPLICACAO r ON r.id=c.regra_id
+            LEFT JOIN TRIAGEM_CANDIDATO t ON t.candidato_id=c.id
+            GROUP BY r.versao, e.estado, COALESCE(t.nivel,'desconhecido')"""):
+        regra = regras.setdefault(versao, {"total": 0, "por_estado": collections.Counter(),
                                           "por_nivel": collections.Counter()})
-        regra["total"] += 1
-        regra["por_estado"][row[1]] += 1
-        regra["por_nivel"][json.loads(row[2]).get("nivel", "desconhecido")] += 1
+        regra["total"] += quantidade
+        regra["por_estado"][estado] += quantidade
+        regra["por_nivel"][nivel] += quantidade
     return regras
 
 
@@ -50,13 +53,14 @@ def _inventario(conn):
 
 
 def _conservacao_consulta(conn):
-    visao = VisaoCanonica(conn)
+    visao = IdentidadeSQL(conn)
     clausulas, params = consultas._filtros_extra({"incluir_inativos": True}, conn)
     where = ["pos.latitude IS NOT NULL", "pos.longitude IS NOT NULL"] + clausulas
     rows = db.query_all(conn, consultas._PONTO_SQL + " WHERE " + " AND ".join(where), params)
+    contexto = consultas._contexto_canonico(conn, rows, visao)
     perdas, explicitas = [], 0
     for row in rows:
-        projetada = consultas._linha_canonica(conn, row, visao)
+        projetada = consultas._linha_canonica(conn, row, visao, contexto)
         if projetada is None:
             # Uma exclusao/moderacao explicita do mesmo local nao e perda acidental.
             canonico = visao.canonico("ponto", row["ponto_id"])
@@ -78,17 +82,16 @@ def _conservacao_consulta(conn):
 ##-- BUNDITA DE URSO #{4} -- Comparar uma nova regra nao deve sobrescrever fila historica ou banco de producao. ##
 ##-- BUNDITA DE URSO #{26} -- A fila precisa informar quantas propostas cabem em cada escopo e quantas sao apenas diagnostico. ##
 def _resumo_fila(conn):
-    revisao = dedup.candidatos(conn, estado="pendente")
+    revisao = list(dedup.candidatos_com_escopos(conn, estado="pendente"))
     todas = dedup.candidatos(conn, estado="pendente", incluir_diagnosticos=True)
     por_escopo = collections.Counter()
     por_origem = collections.Counter()
     fontes = dict(conn.execute("SELECT a.id, b.fonte_id FROM REGISTRO_FONTE a "
                                "JOIN ARTEFATO_COLETA b1 ON b1.id=a.artefato_id "
                                "JOIN RECURSO_FONTE b ON b.id=b1.recurso_id"))
-    for row in revisao:
-        ev = json.loads(row["evidencias_resumo"])
-        por_escopo.update(ev.get("escopos_sugeridos", ()))
-        if set(ev.get("escopos_sugeridos", ())) == {"ponto", "equipamento"}:
+    for row, escopos in revisao:
+        por_escopo.update(escopos)
+        if set(escopos) == {"ponto", "equipamento"}:
             por_escopo["ambos"] += 1
         por_origem["mesma_fonte" if fontes[row["registro_a_id"]] == fontes[row["registro_b_id"]]
                    else "fontes_distintas"] += 1
@@ -126,6 +129,7 @@ def auditar(caminho, salvar_copia=None):
                 fonte.backup(copia)
             finally:
                 fonte.close()
+            governanca.aplicar_migracoes(copia)
             antes = _resumo(copia)
             inventario_antes = _inventario(copia)
             resultado = dedup.gerar_candidatos(copia)

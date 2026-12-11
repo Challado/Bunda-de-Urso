@@ -643,6 +643,8 @@ add(T(70, "DECISAO_DUPLICIDADE", [
     C("ator", "TEXT", nn=True),
     C("decidida_em", "TS", nn=True),
     C("revertida_em", "TS"),
+    C("escopo", "TEXT", ck="escopo IN ('ponto','equipamento','ambos')"),
+    C("forcar", "INT", nn=True, default="0", ck="forcar IN (0,1)"),
     C("observacoes", "TEXT"),
 ], checks=["decisao IN ('unificar','manter_separados','revisar')"]))
 
@@ -758,27 +760,51 @@ add(T(80, "LIMITE_VELOCIDADE_REVISAO", [
 # ---------------------------------------------------------------------------
 # Ordenacao topologica (FK < tabela)
 # ---------------------------------------------------------------------------
-add(T(81, "COBERTURA_RESUMO", [
-    C("singleton", "INT", nn=True, pk=True, ck="singleton=1"),
-    C("snapshot_id", "ID", nn=True, fk=("SNAPSHOT_PUBLICADO", "id")),
-    C("valido_ate", "TS"),
-    C("resumo", "TEXT", nn=True),
+for num, tabela, chave, destino in (
+    (81, "DECISAO_DUPLICIDADE_PONTO", "ponto_id", "PONTO_FISCALIZACAO"),
+    (82, "DECISAO_DUPLICIDADE_EQUIPAMENTO", "equipamento_id", "EQUIPAMENTO"),
+):
+    add(T(num, tabela, [
+        C("decisao_id", "ID", nn=True, fk=("DECISAO_DUPLICIDADE", "id")),
+        C("registro_id", "ID", nn=True, fk=("REGISTRO_FONTE", "id")),
+        C(chave, "ID", nn=True, fk=(destino, "id")),
+    ], pk=("decisao_id", "registro_id", chave)))
+
+
+add(T(83, "DECISAO_DUPLICIDADE_APLICACAO", [
+    C("decisao_id", "ID", nn=True, pk=True, fk=("DECISAO_DUPLICIDADE", "id")),
+    C("aplicada_em", "TS", nn=True),
+    C("aplicada_por", "TEXT"),
 ]))
 
 
-add(T(82, "COBERTURA_PONTO_RESUMO", [
-    C("ponto_id", "ID", nn=True, pk=True),
-    C("uf", "CHAR2"),
-    C("municipio_id", "CHAR7"),
-    C("esfera", "TEXT", nn=True),
-    C("classificacao", "TEXT", nn=True),
+
+add(T(84, "TRIAGEM_CANDIDATO", [
+    C("candidato_id", "ID", nn=True, pk=True, fk=("CANDIDATO_DUPLICIDADE", "id")),
+    C("nivel", "TEXT"),
+    C("encaminhamento", "TEXT"),
 ]))
 
+add(T(85, "AVALIACAO_CANDIDATO", [
+    C("candidato_id", "ID", nn=True, fk=("CANDIDATO_DUPLICIDADE", "id")),
+    C("escopo", "TEXT", nn=True, ck="escopo IN ('ponto','equipamento')"),
+    C("nivel", "TEXT"),
+    C("score", "NUM5_4"),
+], pk=("candidato_id", "escopo")))
 
-add(T(83, "CONFIRMACAO_ARTEFATO_ATUAL", [
-    C("artefato_id", "ID", nn=True, pk=True, fk=("ARTEFATO_COLETA", "id")),
-    C("execucao_id", "ID", nn=True, fk=("EXECUCAO_COLETA", "id")),
-]))
+add(T(86, "BLOQUEADOR_CANDIDATO", [
+    C("candidato_id", "ID", nn=True, fk=("CANDIDATO_DUPLICIDADE", "id")),
+    C("escopo", "TEXT", nn=True, ck="escopo IN ('geral','ponto','equipamento')"),
+    C("codigo", "TEXT", nn=True),
+], pk=("candidato_id", "escopo", "codigo")))
+
+# Observação histórica cujo registro nunca publicou um local. Conserva o ID
+# para a exportação pública, em relação própria com granularidade de observação.
+observacao = next(t for t in TABLES if t.name == "OBSERVACAO_TRAFEGO")
+add(T(88, "OBSERVACAO_TRAFEGO_SEM_LOCAL",
+      [c for c in observacao.cols if c.name not in ("ponto_id", "faixa_id")],
+      checks=list(observacao.checks)))
+observacao.checks.append("(ponto_id IS NULL) <> (faixa_id IS NULL)")
 
 
 def topo_order(tables):
@@ -855,6 +881,8 @@ def col_sql(c, dialect, tname, is_composite_pk_col):
             parts.append("PRIMARY KEY")
     if c.nn:
         parts.append("NOT NULL")
+    if c.default is not None:
+        parts.append("DEFAULT " + c.default)
     if c.uq and not c.pk:
         parts.append("UNIQUE")
     if c.fk:
@@ -896,9 +924,10 @@ def emit(dialect):
         "",
     ]
     if dialect == "sqlite":
-        visoes, restricoes = VISOES, RESTRICOES_SQLITE
+        visoes, restricoes = VISOES + ULTIMA_CONFIRMACAO, RESTRICOES_SQLITE
     else:
-        visoes = VISOES.replace("CREATE VIEW IF NOT EXISTS", "CREATE OR REPLACE VIEW")
+        visoes = (VISOES + ULTIMA_CONFIRMACAO_POSTGRES).replace(
+            "CREATE VIEW IF NOT EXISTS", "CREATE OR REPLACE VIEW")
         restricoes = RESTRICOES_POSTGRES
     return "\n".join(header) + "\n\n".join(defs) + "\n" + visoes + restricoes
 
@@ -978,6 +1007,10 @@ BEGIN SELECT RAISE(ABORT, 'origem do artefato e imutavel'); END;
 """
 
 
+from core.candidato_sql import ESTADO_CANDIDATO, TRAFEGO_LOCAL
+from core.identidade_sql import VISOES as VISOES_IDENTIDADE, ULTIMA_CONFIRMACAO, ULTIMA_CONFIRMACAO_POSTGRES
+
+
 VISOES = """
 CREATE VIEW IF NOT EXISTS ARTEFATO_COLETA_DETALHE AS
 SELECT a.*, c.bytes_arquivo FROM ARTEFATO_COLETA a
@@ -1018,17 +1051,7 @@ SELECT rf.id AS recurso_id,
         WHERE e.recurso_id=rf.id ORDER BY e.id DESC LIMIT 1) AS execucao_id
 FROM RECURSO_FONTE rf;
 
-CREATE INDEX IF NOT EXISTS IX_EXECUCAO_ARTEFATO ON EXECUCAO_ARTEFATO(artefato_id, execucao_id);
-CREATE INDEX IF NOT EXISTS IX_COBERTURA_PONTO_UF ON COBERTURA_PONTO_RESUMO(uf, ponto_id);
-CREATE VIEW IF NOT EXISTS ULTIMA_CONFIRMACAO_ARTEFATO AS
-SELECT a.id AS artefato_id, COALESCE(ultima.iniciada_em,
-       (SELECT MAX(e.iniciada_em) FROM EXECUCAO_ARTEFATO ea
-        JOIN EXECUCAO_COLETA e ON e.id=ea.execucao_id
-        WHERE ea.artefato_id=a.id AND e.status IN ('ok','sem_mudanca','documentado'))) AS iniciada_em
-FROM ARTEFATO_COLETA a
-LEFT JOIN CONFIRMACAO_ARTEFATO_ATUAL ca ON ca.artefato_id=a.id
-LEFT JOIN EXECUCAO_COLETA ultima ON ultima.id=ca.execucao_id;
-"""
+""" + VISOES_IDENTIDADE + ESTADO_CANDIDATO + TRAFEGO_LOCAL
 
 
 @operacao_local

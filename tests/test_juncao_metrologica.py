@@ -2,7 +2,7 @@
 import json
 
 from core import consultas, db, dedup, governanca, metrologia
-from core.identidade import VisaoCanonica
+from core.identidade_leitura import IdentidadeSQL
 from tests import test_dedup as apoio
 
 
@@ -159,4 +159,4 @@ class TestJuncaoMetrologica(apoio.BaseDedup):
         plano = " ".join(str(tuple(r)) for r in self.con.execute(
             "EXPLAIN QUERY PLAN " + metrologia._RELACIONADOS_SQL.format(ids="?"), (self.a[1],)))
         self.assertIn("IX_EQUIPAMENTO_SERIE_TIPO", plano)
-        self.assertEqual(len(metrologia.equipamentos_relacionados(self.con, self.a[1], VisaoCanonica(self.con))), 1)
+        self.assertEqual(len(metrologia.equipamentos_relacionados(self.con, self.a[1], IdentidadeSQL(self.con))), 1)

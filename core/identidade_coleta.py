@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from . import db, dedup, identidade, projecoes_consulta
+from . import db, decisoes_identidade, dedup, identidade
 
 VERSAO = 'recoleta-exata-1'
 VERSAO_LOCAL_INMETRO = 'recoleta-local-inmetro-1'
@@ -193,7 +193,7 @@ def recuperar(conn, *, somente_local_inmetro=False):
                 conn.execute('SELECT pg_advisory_xact_lock(1919247471, ?)', (fid,))
         if db.scalar(conn, 'SELECT 1 FROM REGRA_DEDUPLICACAO WHERE versao=?', (versao,)):
             return {'pontos': 0, 'trechos': 0, 'ja_aplicado': True}
-        visao = identidade.VisaoCanonica(conn, ao_vivo=True)
+        visao = identidade.VisaoCanonica(conn)
         grupos = defaultdict(dict)
         historico = []
         locais = {}
@@ -266,7 +266,7 @@ def recuperar(conn, *, somente_local_inmetro=False):
                         obs['escopo'] = 'ambos'
                         obs['entidades']['equipamento'] = {str(a): [ia], str(b): [ib]}
                 propostas.setdefault((a,b), (valor, fid, obs))
-        candidatos = [(a,b,regra,1,'consolidado',agora,
+        candidatos = [(a,b,regra,1,'pendente',agora,
                        json.dumps({'regra':versao,'chave':valor,'fonte_id':fid}))
                       for (a,b),(valor,fid,obs) in propostas.items()]
         criados = _lote(conn, 'CANDIDATO_DUPLICIDADE',
@@ -274,10 +274,15 @@ def recuperar(conn, *, somente_local_inmetro=False):
                        candidatos, retorno=' RETURNING id,registro_a_id,registro_b_id')
         decisoes = [(r[0],'unificar',versao,
                      'Identidade e local exatos na recoleta ou instrumento já reconhecido no mesmo local.',
-                     agora,json.dumps(propostas[(r[1],r[2])][2])) for r in criados]
-        _lote(conn,'DECISAO_DUPLICIDADE',
-              ('candidato_id','decisao','ator','fundamentacao','decidida_em','observacoes'),decisoes)
-        visao_final = identidade.VisaoCanonica(conn, ao_vivo=True)
+                     agora,propostas[(r[1],r[2])][2]['escopo'],json.dumps(propostas[(r[1],r[2])][2])) for r in criados]
+        gravadas = _lote(conn, 'DECISAO_DUPLICIDADE',
+                         ('candidato_id','decisao','ator','fundamentacao','decidida_em','escopo','observacoes'),
+                         decisoes, retorno=' RETURNING id,candidato_id')
+        pares = {r[0]: (r[1], r[2]) for r in criados}
+        decisoes_identidade.registrar_entidades(conn, [
+            (did, propostas[pares[cid]][2]['entidades']) for did, cid in gravadas])
+        decisoes_identidade.registrar_aplicacoes(conn, [(did, agora, versao) for did, _ in gravadas])
+        visao_final = identidade.VisaoCanonica(conn)
         # Todos os vínculos originais ficam intactos. A projeção canônica
         # usa as decisões e os membros completos de cada grupo.
         for tipo, (tabela, coluna) in identidade.TIPOS.items():
@@ -312,7 +317,6 @@ def recuperar(conn, *, somente_local_inmetro=False):
         _lote(conn,'RADAR_ALTERACAO',('ponto_id','quem_rotulo','quando','tipo','motivo','campos_json'),eventos)
         quantidade = len(criados)
         trechos = 0 if somente_local_inmetro else recuperar_trechos(conn)
-        projecoes_consulta.atualizar(conn)
     return {'pontos': quantidade, 'trechos': trechos, 'ja_aplicado': False}
 
 

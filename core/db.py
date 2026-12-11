@@ -36,6 +36,7 @@ def transacao(conn):
 
 
 _ATOMICA = ContextVar("transacao_atomica", default=None)
+_PUBLICACOES = ContextVar("publicacoes_pendentes", default=None)
 
 
 def confirmacao_pendente(conn):
@@ -46,13 +47,40 @@ def confirmacao_pendente(conn):
 def operacao_atomica(conn):
     """Concentra a confirmação de uma operação que usa várias rotinas de escrita."""
     token = _ATOMICA.set(conn)
+    publicacoes = set()
+    pendentes = _PUBLICACOES.set(publicacoes)
     try:
         with transacao(conn):
             if not e_postgres(conn) and not conn.in_transaction:
                 conn.execute("BEGIN IMMEDIATE")
             yield
+        if conn in publicacoes:
+            _atualizar_cobertura_publicada(conn)
     finally:
+        _PUBLICACOES.reset(pendentes)
         _ATOMICA.reset(token)
+
+
+def confirmar_publicacao(conn, publicada):
+    confirmar(conn)
+    if not publicada or not e_postgres(conn):
+        return
+    if confirmacao_pendente(conn):
+        _PUBLICACOES.get().add(conn)
+    else:
+        _atualizar_cobertura_publicada(conn)
+
+
+def _atualizar_cobertura_publicada(conn):
+    from .atualizacoes import evento
+
+    try:
+        with transacao(conn):
+            conn.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY COBERTURA_PONTO_PUBLICADA")
+    except Exception as exc:
+        # A publicação já está confirmada. O painel volta à view comum até
+        # que a próxima publicação consiga atualizar a materialização.
+        evento("cobertura.atualizacao_erro", erro=str(exc))
 
 
 def confirmar(conn):
@@ -478,109 +506,15 @@ def inserir_artefato(conn, dados):
     return insert(conn, "ARTEFATO_COLETA", dados)
 
 
-def preparar_resumo_cobertura(conn):
-    # SQLite já serializa a publicação com os demais escritores. No PostgreSQL
-    # o gatilho de invalidação toma o lock compartilhado antes de cada escrita.
-    # Uma publicação concorrente deixa o resumo ausente para a leitura ao vivo.
-    if not tabela_existe(conn, "MIGRACAO_GOVERNANCA") or not scalar(conn,
-            "SELECT 1 FROM MIGRACAO_GOVERNANCA WHERE versao='0024'"):
-        return False
-    return travar_projecoes(conn)
-
-
-def travar_projecoes(conn):
-    return not e_postgres(conn) or scalar(conn, "SELECT pg_try_advisory_xact_lock(792078962)")
-
-
-def projecoes_validas(conn):
-    if not tabela_existe(conn, "PROJECAO_CONSULTA_INVALIDA"):
-        return set()
-    invalidas = {r[0] for r in conn.execute("""
-        SELECT 'identidade' WHERE EXISTS (
-            SELECT 1 FROM PROJECAO_CONSULTA_INVALIDA WHERE nome='identidade'
-        )
-        UNION ALL
-        SELECT 'uf_cadastral' WHERE EXISTS (
-            SELECT 1 FROM PROJECAO_CONSULTA_INVALIDA WHERE nome='uf_cadastral'
-        )
-    """)}
-    return {"identidade", "uf_cadastral"} - invalidas
-
-
-def gravar_projecao_identidade(conn, grupos, aliases_legados, separacoes):
-    def substituir(tabela, colunas, tipos, linhas):
-        conn.execute(f"DELETE FROM {tabela}")
-        if not linhas:
-            return
-        prefixo = f"INSERT INTO {tabela} ({colunas})"
-        if e_postgres(conn):
-            arrays = ", ".join(f"CAST(? AS {tipo}[])" for tipo in tipos)
-            conn.execute(f"{prefixo} SELECT * FROM unnest({arrays})", [list(c) for c in zip(*linhas)])
-        else:
-            params = ", ".join("?" for _ in tipos)
-            conn.executemany(f"{prefixo} VALUES ({params})", linhas)
-
-    substituir("CANONICO_ENTIDADE", "tipo, entidade_id, canonico_id", ("text", "bigint", "bigint"),
-               [(tipo, eid, cid) for tipo, por_cid in grupos.items()
-                for cid, membros in por_cid.items() for eid in membros])
-    substituir("CANONICO_ALIAS_EQUIPAMENTO", "alias_id, canonico_id", ("bigint", "bigint"),
-               list(aliases_legados.items()))
-    substituir("SEPARACAO_CANONICA", "tipo, canonico_a, canonico_b", ("text", "bigint", "bigint"),
-               [(tipo, a, b) for tipo, pares in separacoes.items() for a, b in pares])
-    marcar_projecao_valida(conn, "identidade")
-
-
-def marcar_projecao_valida(conn, nome):
-    conn.execute("DELETE FROM PROJECAO_CONSULTA_INVALIDA WHERE nome=?", (nome,))
-
-
-def limpar_invalidacoes_projecoes(conn):
-    conn.execute("DELETE FROM PROJECAO_CONSULTA_INVALIDA")
-
-
-def gravar_uf_cadastral(conn, sql):
-    conn.execute("DELETE FROM UF_CADASTRAL_PUBLICADA")
-    conn.execute(sql)
-    marcar_projecao_valida(conn, "uf_cadastral")
-
-
-def gravar_resumo_cobertura(conn, snapshot_id, resumo, calculado_em):
-    conn.execute("""
-        INSERT INTO COBERTURA_RESUMO (singleton, snapshot_id, valido_ate, resumo)
-        VALUES (1, ?, (SELECT MIN(instante) FROM (
-            SELECT MIN(inicio_em) AS instante FROM PONTO_ORGANIZACAO WHERE inicio_em>?
-            UNION ALL
-            SELECT MIN(fim_em) FROM PONTO_ORGANIZACAO WHERE fim_em>?
-        ) transicoes), ?)
-        ON CONFLICT (singleton) DO UPDATE SET snapshot_id=excluded.snapshot_id,
-            valido_ate=excluded.valido_ate, resumo=excluded.resumo
-    """, (snapshot_id, calculado_em, calculado_em, json.dumps(resumo, ensure_ascii=False)))
-
-
-
-def ultimo_snapshot_cobertura(conn):
-    return scalar(conn, """SELECT id FROM SNAPSHOT_PUBLICADO WHERE status='publicado'
-                           ORDER BY publicado_em DESC,id DESC LIMIT 1""")
-
-def ler_resumo_cobertura(conn, agora):
-    resultado = query_one(conn, """
-        SELECT snapshot_id, resumo FROM COBERTURA_RESUMO
-        WHERE snapshot_id=(SELECT id FROM SNAPSHOT_PUBLICADO WHERE status='publicado'
-                           ORDER BY publicado_em DESC, id DESC LIMIT 1)
-          AND (valido_ate IS NULL OR valido_ate>?)
-    """, (agora,))
-    return (resultado[0], json.loads(resultado[1])) if resultado is not None else None
-
-
-def gravar_pontos_cobertura(conn, sql, params):
-    conn.execute("DELETE FROM COBERTURA_PONTO_RESUMO")
-    conn.execute(sql + """
-        INSERT INTO COBERTURA_PONTO_RESUMO (ponto_id, uf, municipio_id, esfera, classificacao)
-        SELECT id, uf, municipio_id, esfera, classificacao FROM pontos
-    """, params)
-
-
-def limpar_resumo_cobertura(conn):
-    conn.execute("DELETE FROM COBERTURA_RESUMO")
-    conn.execute("DELETE FROM COBERTURA_PONTO_RESUMO")
-    conn.commit()
+def inserir_lote_relacional(conn, tabela, colunas, tipos, linhas):
+    """Grave fatos em lote sem duplicar chaves, nos dois motores."""
+    if not linhas:
+        return
+    prefixo = f"INSERT INTO {tabela} ({', '.join(colunas)})"
+    if e_postgres(conn):
+        arrays = ", ".join(f"CAST(? AS {tipo}[])" for tipo in tipos)
+        conn.execute(f"{prefixo} SELECT * FROM unnest({arrays}) ON CONFLICT DO NOTHING",
+                     [list(c) for c in zip(*linhas)])
+    else:
+        params = ", ".join("?" for _ in colunas)
+        conn.executemany(f"{prefixo} VALUES ({params}) ON CONFLICT DO NOTHING", linhas)

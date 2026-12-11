@@ -204,7 +204,7 @@ class TestCoberturaStatus(BaseDedup):
             vistos += [p['id'] for p in d['pontos']]
         self.assertEqual(vistos,['P-%s'%i for i in ids])
 
-    def test_publicacao_materializa_o_mesmo_painel_e_moderacao_invalida(self):
+    def test_painel_funciona_sem_publicacao_e_reflete_moderacao(self):
         governanca.garantir_esquema(self.con)
         estadual = self.fonte("Origem estadual", esfera="estadual")
         municipal = self.fonte("Fiscal municipal", esfera="municipal")
@@ -240,11 +240,9 @@ class TestCoberturaStatus(BaseDedup):
         self.assertEqual(restante['pontos'][0]['id'], f'P-{segundo}')
         self.assertEqual(vazio['pontos'], [])
         ColetorBase(conn=self.con).publicar_snapshot([])
-        with patch.object(status, "_resumo", side_effect=AssertionError("resumo não materializado")):
-            self.assertEqual(saidas(), antes)
+        self.assertEqual(saidas(), antes)
         self.con.execute("UPDATE PONTO_FISCALIZACAO SET verificacao_status='desabilitado' WHERE id=?",
                          (segundo,))
-        self.assertIsNone(db.scalar(self.con, "SELECT resumo FROM COBERTURA_RESUMO"))
         self.assertEqual(self.estado()["estado"]["total"], 1)
 
     def test_somente_leitura_sem_rede(self):

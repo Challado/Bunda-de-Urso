@@ -600,7 +600,8 @@ CREATE TABLE IF NOT EXISTS OBSERVACAO_TRAFEGO (
     velocidade_kmh DECIMAL(6,2),
     volume_total INTEGER,
     CHECK (volume_total IS NULL OR volume_total >= 0),
-    CHECK (velocidade_kmh IS NULL OR velocidade_kmh >= 0)
+    CHECK (velocidade_kmh IS NULL OR velocidade_kmh >= 0),
+    CHECK ((ponto_id IS NULL) <> (faixa_id IS NULL))
 );
 
 -- T55 COBERTURA_FONTE
@@ -717,6 +718,8 @@ CREATE TABLE IF NOT EXISTS DECISAO_DUPLICIDADE (
     ator TEXT NOT NULL,
     decidida_em TEXT NOT NULL,
     revertida_em TEXT,
+    escopo TEXT CHECK (escopo IN ('ponto','equipamento','ambos')),
+    forcar INTEGER NOT NULL DEFAULT 0 CHECK (forcar IN (0,1)),
     observacoes TEXT,
     CHECK (decisao IN ('unificar','manter_separados','revisar'))
 );
@@ -877,27 +880,67 @@ CREATE TABLE IF NOT EXISTS LIMITE_VELOCIDADE_REVISAO (
     PRIMARY KEY (limite_id)
 );
 
--- T81 COBERTURA_RESUMO
-CREATE TABLE IF NOT EXISTS COBERTURA_RESUMO (
-    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton=1),
-    snapshot_id INTEGER NOT NULL REFERENCES SNAPSHOT_PUBLICADO(id) ON DELETE RESTRICT,
-    valido_ate TEXT,
-    resumo TEXT NOT NULL
+-- T81 DECISAO_DUPLICIDADE_PONTO
+CREATE TABLE IF NOT EXISTS DECISAO_DUPLICIDADE_PONTO (
+    decisao_id INTEGER NOT NULL REFERENCES DECISAO_DUPLICIDADE(id) ON DELETE RESTRICT,
+    registro_id INTEGER NOT NULL REFERENCES REGISTRO_FONTE(id) ON DELETE RESTRICT,
+    ponto_id INTEGER NOT NULL REFERENCES PONTO_FISCALIZACAO(id) ON DELETE RESTRICT,
+    PRIMARY KEY (decisao_id, registro_id, ponto_id)
 );
 
--- T82 COBERTURA_PONTO_RESUMO
-CREATE TABLE IF NOT EXISTS COBERTURA_PONTO_RESUMO (
-    ponto_id INTEGER PRIMARY KEY NOT NULL,
-    uf CHAR(2),
-    municipio_id CHAR(7),
-    esfera TEXT NOT NULL,
-    classificacao TEXT NOT NULL
+-- T82 DECISAO_DUPLICIDADE_EQUIPAMENTO
+CREATE TABLE IF NOT EXISTS DECISAO_DUPLICIDADE_EQUIPAMENTO (
+    decisao_id INTEGER NOT NULL REFERENCES DECISAO_DUPLICIDADE(id) ON DELETE RESTRICT,
+    registro_id INTEGER NOT NULL REFERENCES REGISTRO_FONTE(id) ON DELETE RESTRICT,
+    equipamento_id INTEGER NOT NULL REFERENCES EQUIPAMENTO(id) ON DELETE RESTRICT,
+    PRIMARY KEY (decisao_id, registro_id, equipamento_id)
 );
 
--- T83 CONFIRMACAO_ARTEFATO_ATUAL
-CREATE TABLE IF NOT EXISTS CONFIRMACAO_ARTEFATO_ATUAL (
-    artefato_id INTEGER PRIMARY KEY NOT NULL REFERENCES ARTEFATO_COLETA(id) ON DELETE RESTRICT,
-    execucao_id INTEGER NOT NULL REFERENCES EXECUCAO_COLETA(id) ON DELETE RESTRICT
+-- T83 DECISAO_DUPLICIDADE_APLICACAO
+CREATE TABLE IF NOT EXISTS DECISAO_DUPLICIDADE_APLICACAO (
+    decisao_id INTEGER PRIMARY KEY NOT NULL REFERENCES DECISAO_DUPLICIDADE(id) ON DELETE RESTRICT,
+    aplicada_em TEXT NOT NULL,
+    aplicada_por TEXT
+);
+
+-- T84 TRIAGEM_CANDIDATO
+CREATE TABLE IF NOT EXISTS TRIAGEM_CANDIDATO (
+    candidato_id INTEGER PRIMARY KEY NOT NULL REFERENCES CANDIDATO_DUPLICIDADE(id) ON DELETE RESTRICT,
+    nivel TEXT,
+    encaminhamento TEXT
+);
+
+-- T85 AVALIACAO_CANDIDATO
+CREATE TABLE IF NOT EXISTS AVALIACAO_CANDIDATO (
+    candidato_id INTEGER NOT NULL REFERENCES CANDIDATO_DUPLICIDADE(id) ON DELETE RESTRICT,
+    escopo TEXT NOT NULL CHECK (escopo IN ('ponto','equipamento')),
+    nivel TEXT,
+    score DECIMAL(5,4),
+    PRIMARY KEY (candidato_id, escopo)
+);
+
+-- T86 BLOQUEADOR_CANDIDATO
+CREATE TABLE IF NOT EXISTS BLOQUEADOR_CANDIDATO (
+    candidato_id INTEGER NOT NULL REFERENCES CANDIDATO_DUPLICIDADE(id) ON DELETE RESTRICT,
+    escopo TEXT NOT NULL CHECK (escopo IN ('geral','ponto','equipamento')),
+    codigo TEXT NOT NULL,
+    PRIMARY KEY (candidato_id, escopo, codigo)
+);
+
+-- T88 OBSERVACAO_TRAFEGO_SEM_LOCAL
+CREATE TABLE IF NOT EXISTS OBSERVACAO_TRAFEGO_SEM_LOCAL (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    registro_fonte_id INTEGER NOT NULL REFERENCES REGISTRO_FONTE(id) ON DELETE RESTRICT,
+    equipamento_id INTEGER REFERENCES EQUIPAMENTO(id) ON DELETE RESTRICT,
+    categoria_veiculo_id INTEGER REFERENCES CATEGORIA_VEICULO(id) ON DELETE RESTRICT,
+    sentido_id INTEGER REFERENCES SENTIDO(id) ON DELETE RESTRICT,
+    instante_observacao TEXT,
+    data_observacao DATE,
+    velocidade_publicada TEXT,
+    velocidade_kmh DECIMAL(6,2),
+    volume_total INTEGER,
+    CHECK (volume_total IS NULL OR volume_total >= 0),
+    CHECK (velocidade_kmh IS NULL OR velocidade_kmh >= 0)
 );
 
 CREATE VIEW IF NOT EXISTS ARTEFATO_COLETA_DETALHE AS
@@ -939,16 +982,138 @@ SELECT rf.id AS recurso_id,
         WHERE e.recurso_id=rf.id ORDER BY e.id DESC LIMIT 1) AS execucao_id
 FROM RECURSO_FONTE rf;
 
+
+CREATE VIEW IF NOT EXISTS REGISTRO_FONTE_OFICIAL AS
+SELECT r.id AS registro_id FROM REGISTRO_FONTE r
+JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+JOIN FONTE f ON f.id=rf.fonte_id
+JOIN NATUREZA_FONTE n ON n.id=f.natureza_id AND n.codigo='oficial';
+
+CREATE INDEX IF NOT EXISTS IX_DECISAO_IDENTIDADE_PONTO
+    ON DECISAO_DUPLICIDADE_PONTO(ponto_id,decisao_id);
+CREATE VIEW IF NOT EXISTS IDENTIDADE_PONTO AS
+WITH RECURSIVE membros_decididos AS MATERIALIZED (
+        SELECT DISTINCT p.decisao_id, p.ponto_id AS id,
+               MIN(p.ponto_id) OVER (PARTITION BY p.decisao_id) AS primeiro_id
+        FROM DECISAO_DUPLICIDADE_PONTO p
+        JOIN DECISAO_DUPLICIDADE_VIGENTE d ON d.id=p.decisao_id AND d.decisao='unificar'
+        JOIN DECISAO_DUPLICIDADE_APLICACAO ap ON ap.decisao_id=d.id
+    ),
+    arestas_identidade AS MATERIALIZED (
+        SELECT primeiro_id AS origem, id AS destino FROM membros_decididos WHERE id<>primeiro_id
+        UNION ALL
+        SELECT id, primeiro_id FROM membros_decididos WHERE id<>primeiro_id
+    ),
+    sementes_identidade AS MATERIALIZED (SELECT DISTINCT id FROM membros_decididos),
+    alcance(semente, entidade_id) AS (
+        SELECT id, id FROM sementes_identidade
+        UNION
+        SELECT r.semente, a.destino
+        FROM alcance r
+        JOIN arestas_identidade a ON a.origem=r.entidade_id
+    ),
+    membros_identidade AS MATERIALIZED (
+        SELECT DISTINCT entidade_id FROM alcance
+    ),
+    preferencias AS MATERIALIZED (
+        SELECT m.entidade_id, CASE WHEN EXISTS (
+        SELECT 1 FROM VINCULO_REGISTRO_PONTO v JOIN REGISTRO_FONTE_OFICIAL o ON o.registro_id=v.registro_id
+        WHERE v.ponto_id=m.entidade_id AND v.decisao_id IS NULL
+    ) THEN 1 ELSE 0 END AS oficial
+        FROM membros_identidade m
+    ),
+    grupos_identidade AS (
+        SELECT a.semente AS entidade_id, COALESCE(
+                   MIN(CASE WHEN p.oficial=1 THEN a.entidade_id END), MIN(a.entidade_id)
+               ) AS canonico_id
+        FROM alcance a JOIN preferencias p ON p.entidade_id=a.entidade_id
+        GROUP BY a.semente
+    )
+SELECT entidade_id, canonico_id FROM grupos_identidade;
+CREATE VIEW IF NOT EXISTS SEPARACAO_PONTO AS
+SELECT a.ponto_id AS entidade_a, b.ponto_id AS entidade_b
+FROM DECISAO_DUPLICIDADE_VIGENTE d
+JOIN CANDIDATO_DUPLICIDADE c ON c.id=d.candidato_id
+JOIN DECISAO_DUPLICIDADE_PONTO a ON a.decisao_id=d.id AND a.registro_id=c.registro_a_id
+JOIN DECISAO_DUPLICIDADE_PONTO b ON b.decisao_id=d.id AND b.registro_id=c.registro_b_id
+WHERE d.decisao='manter_separados';
+
+CREATE INDEX IF NOT EXISTS IX_DECISAO_IDENTIDADE_EQUIPAMENTO
+    ON DECISAO_DUPLICIDADE_EQUIPAMENTO(equipamento_id,decisao_id);
+CREATE VIEW IF NOT EXISTS IDENTIDADE_EQUIPAMENTO AS
+WITH RECURSIVE membros_decididos AS MATERIALIZED (
+        SELECT DISTINCT p.decisao_id, p.equipamento_id AS id,
+               MIN(p.equipamento_id) OVER (PARTITION BY p.decisao_id) AS primeiro_id
+        FROM DECISAO_DUPLICIDADE_EQUIPAMENTO p
+        JOIN DECISAO_DUPLICIDADE_VIGENTE d ON d.id=p.decisao_id AND d.decisao='unificar'
+        JOIN DECISAO_DUPLICIDADE_APLICACAO ap ON ap.decisao_id=d.id
+    ),
+    arestas_identidade AS MATERIALIZED (
+        SELECT primeiro_id AS origem, id AS destino FROM membros_decididos WHERE id<>primeiro_id
+        UNION ALL
+        SELECT id, primeiro_id FROM membros_decididos WHERE id<>primeiro_id
+    ),
+    sementes_identidade AS MATERIALIZED (SELECT DISTINCT id FROM membros_decididos),
+    alcance(semente, entidade_id) AS (
+        SELECT id, id FROM sementes_identidade
+        UNION
+        SELECT r.semente, a.destino
+        FROM alcance r
+        JOIN arestas_identidade a ON a.origem=r.entidade_id
+    ),
+    membros_identidade AS MATERIALIZED (
+        SELECT DISTINCT entidade_id FROM alcance
+    ),
+    preferencias AS MATERIALIZED (
+        SELECT m.entidade_id, CASE WHEN EXISTS (
+        SELECT 1 FROM VINCULO_REGISTRO_EQUIPAMENTO v JOIN REGISTRO_FONTE_OFICIAL o ON o.registro_id=v.registro_id
+        WHERE v.equipamento_id=m.entidade_id AND v.decisao_id IS NULL
+    ) THEN 1 ELSE 0 END AS oficial
+        FROM membros_identidade m
+    ),
+    grupos_identidade AS (
+        SELECT a.semente AS entidade_id, COALESCE(
+                   MIN(CASE WHEN p.oficial=1 THEN a.entidade_id END), MIN(a.entidade_id)
+               ) AS canonico_id
+        FROM alcance a JOIN preferencias p ON p.entidade_id=a.entidade_id
+        GROUP BY a.semente
+    )
+SELECT entidade_id, canonico_id FROM grupos_identidade;
+CREATE VIEW IF NOT EXISTS SEPARACAO_EQUIPAMENTO AS
+SELECT a.equipamento_id AS entidade_a, b.equipamento_id AS entidade_b
+FROM DECISAO_DUPLICIDADE_VIGENTE d
+JOIN CANDIDATO_DUPLICIDADE c ON c.id=d.candidato_id
+JOIN DECISAO_DUPLICIDADE_EQUIPAMENTO a ON a.decisao_id=d.id AND a.registro_id=c.registro_a_id
+JOIN DECISAO_DUPLICIDADE_EQUIPAMENTO b ON b.decisao_id=d.id AND b.registro_id=c.registro_b_id
+WHERE d.decisao='manter_separados';
+
+CREATE VIEW IF NOT EXISTS CANDIDATO_DUPLICIDADE_ESTADO AS
+SELECT c.id, CASE d.decisao
+    WHEN 'unificar' THEN CASE WHEN a.decisao_id IS NULL THEN 'decidido_unificar' ELSE 'consolidado' END
+    WHEN 'manter_separados' THEN 'decidido_manter_separados'
+    WHEN 'revisar' THEN 'revisar'
+    ELSE c.estado
+END AS estado
+FROM CANDIDATO_DUPLICIDADE c
+LEFT JOIN DECISAO_DUPLICIDADE_VIGENTE d ON d.candidato_id=c.id
+LEFT JOIN DECISAO_DUPLICIDADE_APLICACAO a ON a.decisao_id=d.id;
+
+CREATE VIEW IF NOT EXISTS OBSERVACAO_TRAFEGO_LOCAL AS
+SELECT o.id, COALESCE(o.ponto_id, f.ponto_id) AS ponto_id, o.faixa_id,
+       o.equipamento_id, o.categoria_veiculo_id, o.sentido_id, o.instante_observacao, o.data_observacao, o.velocidade_publicada, o.velocidade_kmh, o.volume_total, o.registro_fonte_id
+FROM OBSERVACAO_TRAFEGO o
+LEFT JOIN FAIXA_FISCALIZACAO f ON f.id=o.faixa_id
+UNION ALL
+SELECT id, NULL, NULL, equipamento_id, categoria_veiculo_id, sentido_id, instante_observacao, data_observacao, velocidade_publicada, velocidade_kmh, volume_total, registro_fonte_id FROM OBSERVACAO_TRAFEGO_SEM_LOCAL;
+
 CREATE INDEX IF NOT EXISTS IX_EXECUCAO_ARTEFATO ON EXECUCAO_ARTEFATO(artefato_id, execucao_id);
-CREATE INDEX IF NOT EXISTS IX_COBERTURA_PONTO_UF ON COBERTURA_PONTO_RESUMO(uf, ponto_id);
 CREATE VIEW IF NOT EXISTS ULTIMA_CONFIRMACAO_ARTEFATO AS
-SELECT a.id AS artefato_id, COALESCE(ultima.iniciada_em,
+SELECT a.id AS artefato_id,
        (SELECT MAX(e.iniciada_em) FROM EXECUCAO_ARTEFATO ea
         JOIN EXECUCAO_COLETA e ON e.id=ea.execucao_id
-        WHERE ea.artefato_id=a.id AND e.status IN ('ok','sem_mudanca','documentado'))) AS iniciada_em
-FROM ARTEFATO_COLETA a
-LEFT JOIN CONFIRMACAO_ARTEFATO_ATUAL ca ON ca.artefato_id=a.id
-LEFT JOIN EXECUCAO_COLETA ultima ON ultima.id=ca.execucao_id;
+        WHERE ea.artefato_id=a.id AND e.status IN ('ok','sem_mudanca','documentado')) AS iniciada_em
+FROM ARTEFATO_COLETA a;
 
 CREATE TRIGGER IF NOT EXISTS CK_EXECUCAO_ARTEFATO_INSERT
 BEFORE INSERT ON EXECUCAO_ARTEFATO

@@ -6,7 +6,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from core import consultas, db, governanca, projecoes_consulta
+from core import consultas, db, decisoes_identidade, governanca
 from tests.test_dedup import BaseDedup
 from web import nucleo
 
@@ -68,22 +68,24 @@ def cadastrar_ponto_agrupado(conn, total):
     def vincular(a, b, escopo):
         candidato = db.insert(conn, "CANDIDATO_DUPLICIDADE", {
             "regra_id": regra, "registro_a_id": a[2], "registro_b_id": b[2],
-            "estado": "consolidado", "score": 1, "gerado_em": data,
+            "estado": "pendente", "score": 1, "gerado_em": data,
         })
         entidades = {"ponto": {str(a[2]): [a[0]], str(b[2]): [b[0]]}}
         if escopo == "ambos":
             entidades["equipamento"] = {str(a[2]): [a[1]], str(b[2]): [b[1]]}
-        db.insert(conn, "DECISAO_DUPLICIDADE", {
+        did = db.insert(conn, "DECISAO_DUPLICIDADE", {
             "candidato_id": candidato, "decisao": "unificar", "ator": "teste",
             "fundamentacao": "Prova de teste", "decidida_em": data,
             "observacoes": json.dumps({"escopo": escopo, "aplicada_em": data, "entidades": entidades}),
         })
 
+        decisoes_identidade.registrar_entidades(conn, [(did, entidades)])
+        decisoes_identidade.registrar_aplicacoes(conn, [(did, data, "teste")])
+
     membros = [observar(i, artefato, fonte) for i in range(total)]
     externos = [observar(i, laudo, metrologia, externo=True) for i in range(total)]
     for i, (anterior, atual) in enumerate(zip(membros, membros[1:])):
         vincular(anterior, atual, "ponto" if i % 2 else "ambos")
-    projecoes_consulta.atualizar(conn)
     conn.commit()
     return membros, externos
 
@@ -147,7 +149,6 @@ class TestEquipamentosEmLote(unittest.TestCase):
             canonico, membro = membros[0][1], membros[1][1]
             conn.execute("INSERT INTO EQUIPAMENTO_ALIAS (alias_id,equipamento_id,criterio) VALUES (1000,?,'legado')",
                          (membro,))
-            projecoes_consulta.atualizar(conn)
             ids = [1000, membro, externos[0][1], 9999, canonico]
             resultado = consultas.montar_equipamentos(conn, ids)
             self.assertEqual(resultado.keys(), set(ids) - {9999})
