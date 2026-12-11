@@ -165,15 +165,26 @@ class VisaoCanonica:
         self.precarregar(tipo, (a, b))
         raiz_a, raiz_b = self.canonico(tipo, a), self.canonico(tipo, b)
         if self.materializada:
-            separacoes = self._separacoes_lidas[tipo]
-            if raiz_a not in separacoes:
-                separacoes[raiz_a] = {r[0] for r in self.conn.execute("""
-                    SELECT canonico_b FROM SEPARACAO_CANONICA WHERE tipo=? AND canonico_a=?
-                    UNION ALL
-                    SELECT canonico_a FROM SEPARACAO_CANONICA WHERE tipo=? AND canonico_b=?
-                """, (tipo, raiz_a, tipo, raiz_a))}
-            return raiz_b in separacoes[raiz_a]
+            self.precarregar_separacoes(tipo, (a,))
+            return raiz_b in self._separacoes_lidas[tipo][raiz_a]
         return tuple(sorted((raiz_a, raiz_b))) in self._separacoes[tipo]
+
+    def precarregar_separacoes(self, tipo, ids):
+        if not self.materializada:
+            return
+        ids = set(ids)
+        self.precarregar(tipo, ids)
+        separacoes = self._separacoes_lidas[tipo]
+        pendentes = {self.canonico(tipo, eid) for eid in ids} - separacoes.keys()
+        separacoes.update((eid, set()) for eid in pendentes)
+        for origem, destino in db.consultar_ids(self.conn, """
+            SELECT origem, destino FROM (
+                SELECT tipo, canonico_a AS origem, canonico_b AS destino FROM SEPARACAO_CANONICA
+                UNION ALL
+                SELECT tipo, canonico_b, canonico_a FROM SEPARACAO_CANONICA
+            ) pares WHERE origem IN ({ids}) AND tipo=?
+        """, pendentes, (tipo,)):
+            separacoes[origem].add(destino)
 
     def canonico(self, tipo, entidade_id):
         if entidade_id is None:

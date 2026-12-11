@@ -381,10 +381,6 @@ def _identificadores_de(conn, tipo, ids):
     return grupos
 
 
-def _identificadores(conn, tipo, entidade_id):
-    return _identificadores_de(conn, tipo, [entidade_id])[entidade_id]
-
-
 def _primeira_url(documentos):
     return next((d["url"] for d in documentos if d["url"]), None)
 
@@ -629,7 +625,7 @@ def montar_registro(conn, r, distancia_metros=None, incluir_operacoes=True, visa
     return _montar_pontos(conn, [(r, distancia_metros)], incluir_operacoes, visao)[0]
 
 
-def _montar_pontos(conn, recorte, incluir_operacoes, visao):
+def _montar_pontos(conn, recorte, incluir_operacoes, visao, *, correspondencia=None):
     if not recorte:
         return []
     principais = {r["ponto_id"]: r for r, _ in recorte}
@@ -639,13 +635,30 @@ def _montar_pontos(conn, recorte, incluir_operacoes, visao):
     originais = {r["ponto_id"]: r for r in dbmod.consultar_ids(
         conn, _PONTO_SQL + " WHERE p.id IN ({ids})", outros)}
     dados = _dados_dos_pontos(conn, {**originais, **principais}, incluir_operacoes)
-    visao.precarregar("equipamento", (r["id"] for linhas in dados["equipamentos"].values() for r in linhas))
-    instrumentos = {}
-    return [_consolidar_ponto(conn, r, distancia, grupos[r["ponto_id"]], originais, dados, visao, instrumentos)
-            for r, distancia in recorte]
+    ids = {r["id"] for linhas in dados["equipamentos"].values() for r in linhas}
+    visao.precarregar("equipamento", ids)
+    canonicos = {visao.canonico("equipamento", eid) for eid in ids}
+    visao.precarregar("equipamento", canonicos)
+    agrupados = {eid for eid in canonicos if len(visao.membros("equipamento", eid)) > 1}
+    alvos = agrupados
+    if correspondencia is not None:
+        alvos = agrupados | ids | {_id_equipamento(c["equipamento_id"]) for c in correspondencia["candidatos"]}
+    instrumentos = montar_equipamentos(conn, alvos, visao)
+    instrumentos_agrupados = {eid: instrumentos[eid] for eid in agrupados & instrumentos.keys()}
+    pontos = [_consolidar_ponto(r, distancia, grupos[r["ponto_id"]], originais, dados, visao, instrumentos_agrupados)
+              for r, distancia in recorte]
+    if correspondencia is not None:
+        for ponto in pontos:
+            ponto["equipamentos"] = [instrumentos.get(_id_equipamento(e["id"]), e) for e in ponto["equipamentos"]]
+        for candidato in correspondencia["candidatos"]:
+            instrumento = instrumentos.get(_id_equipamento(candidato["equipamento_id"]), {})
+            registros = set(candidato["registros_origem"])
+            candidato["verificacoes_metrologicas"] = [v for v in instrumento.get("verificacoes_metrologicas", ())
+                                                    if v["fonte_registro_id"] in registros]
+    return pontos
 
 
-def _consolidar_ponto(conn, r, distancia_metros, membros, originais, dados, visao, instrumentos):
+def _consolidar_ponto(r, distancia_metros, membros, originais, dados, visao, instrumentos):
     pid = r["ponto_id"]
     reg = _montar_registro_original(r, dados, distancia_metros)
     campos_lista = ("faixas", "limites_velocidade", "regimes", "equipamentos",
@@ -687,11 +700,7 @@ def _consolidar_ponto(conn, r, distancia_metros, membros, originais, dados, visa
         if eid in vistos:
             continue
         vistos.add(eid)
-        if len(visao.membros("equipamento", eid)) > 1:
-            if eid not in instrumentos:
-                instrumentos[eid] = buscar_equipamento_por_id(conn, eid, visao=visao)
-            equip = instrumentos[eid]
-        equipamentos.append(equip)
+        equipamentos.append(instrumentos.get(eid, equip))
     reg["equipamentos"] = equipamentos
     reg["tipos_radar_presentes"] = sorted({e["tipo_radar"] for e in equipamentos if e["tipo_radar"]})
     resolvidos, conflitos = _resolver_velocidades(reg["limites_velocidade"])
@@ -941,23 +950,15 @@ def buscar_ponto_por_id(conn, pid_str, *, incluir_ocultos=False):
     r = _linha_canonica(conn, r, visao)
     if r is None:
         return None
-    registro = _montar_pontos(conn, [(r, None)], True, visao)[0]
+    from .metrologia import correspondencias_por_local
+    correspondencia = correspondencias_por_local(conn, pid, visao)
+    registro = _montar_pontos(conn, [(r, None)], True, visao, correspondencia=correspondencia)[0]
     if registro is not None:
         if r["qualidade"] == "inferida" and r["registro_posicao"] is not None:
             registro["localizacao"]["fonte_posicao"] = next(
                 iter(_fontes_por_registro(conn, r["registro_posicao"])), None)
-        # A lista do mapa usa um resumo. O detalhe precisa do mesmo historico
-        # metrologico e identificacao devolvidos no endpoint do instrumento.
-        registro["equipamentos"] = [buscar_equipamento_por_id(conn, e["id"], visao=visao) or e
-                                    for e in registro["equipamentos"]]
         verificacoes = [v for e in registro["equipamentos"] for v in e["verificacoes_metrologicas"]]
         origens = [origem for v in verificacoes for origem in v.get("origens", [v])]
-        from .metrologia import correspondencias_por_local
-        correspondencia = correspondencias_por_local(conn,pid,visao)
-        for candidato in correspondencia["candidatos"]:
-            instrumento = buscar_equipamento_por_id(conn,candidato["equipamento_id"],visao=visao)
-            candidato["verificacoes_metrologicas"] = [v for v in instrumento["verificacoes_metrologicas"]
-                if v["fonte_registro_id"] in candidato["registros_origem"]] if instrumento else []
         registro["correspondencia_metrologica"] = correspondencia
         registro["conflitos"] = _unicos(registro["conflitos"] + correspondencia["divergencias"])
         if correspondencia["divergencias"]:
@@ -1481,7 +1482,7 @@ LEFT JOIN TIPO_RADAR tr ON tr.id = e.tipo_radar_id
 LEFT JOIN MODELO_EQUIPAMENTO mo ON mo.id = e.modelo_id
 LEFT JOIN TECNOLOGIA_MEDICAO tm ON tm.id = mo.tecnologia_id
 LEFT JOIN ORGANIZACAO fa ON fa.id = mo.fabricante_id
-WHERE e.id = ?
+WHERE e.id IN ({ids})
 """
 
 
@@ -1516,49 +1517,46 @@ def _situacao_metrologica_atual(verificacoes):
     return "desconhecida"
 
 
-def _montar_equipamento_original(conn, r):
-    eid = r["equipamento_id"]
-    instalacoes = []
-    funcao = None
-    rows = dbmod.query_all(
-            conn, "SELECT i.id, i.ponto_id, i.inicio_em, i.fim_em, "
-            "i.data_inicio_autuacao, i.data_inicio_educativo, "
-            "so.codigo AS situacao, fe.descricao AS funcao "
-            "FROM INSTALACAO i "
-            "LEFT JOIN SITUACAO_OPERACIONAL so "
-            "ON so.id=i.situacao_operacional_id "
-            "LEFT JOIN FUNCAO_EQUIPAMENTO fe ON fe.id=i.funcao_equipamento_id "
-            "WHERE i.equipamento_id=? ORDER BY i.id", (eid,))
+def _dados_dos_equipamentos(conn, membros, relacionados, visao):
+    instalacoes = _agrupar_ids(conn, """
+        SELECT i.equipamento_id, i.id, i.ponto_id, i.inicio_em, i.fim_em,
+               i.data_inicio_autuacao, i.data_inicio_educativo, so.codigo AS situacao, fe.descricao AS funcao
+        FROM INSTALACAO i
+        LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=i.situacao_operacional_id
+        LEFT JOIN FUNCAO_EQUIPAMENTO fe ON fe.id=i.funcao_equipamento_id
+        WHERE i.equipamento_id IN ({ids}) ORDER BY i.id
+    """, membros, "equipamento_id")
+    visao.precarregar("ponto", (i["ponto_id"] for linhas in instalacoes.values() for i in linhas))
     faixas = _agrupar_ids(conn, """
         SELECT instalacao_id, faixa_id FROM INSTALACAO_FAIXA
         WHERE instalacao_id IN ({ids}) ORDER BY faixa_id
-    """, [i["id"] for i in rows], "instalacao_id")
-    for i in rows:
-        faixas_ids = ["F-%d" % f["faixa_id"] for f in faixas[i["id"]]]
-        instalacoes.append({
-            "id": "I-%d" % i["id"],
-            "ponto_id": ("P-%d" % i["ponto_id"]) if i["ponto_id"] else None,
-            "inicio_em": i["inicio_em"], "fim_em": i["fim_em"],
-            "situacao": i["situacao"], "faixas_ids": faixas_ids,
-            "data_inicio_educativo": i["data_inicio_educativo"],
-            "data_inicio_autuacao": i["data_inicio_autuacao"],
-        })
-        funcao = funcao or i["funcao"]
+    """, (i["id"] for linhas in instalacoes.values() for i in linhas), "instalacao_id")
+    verificacoes = _agrupar_ids(conn, """
+        SELECT v.equipamento_id, v.id, tv.codigo AS tipo, v.data_verificacao,
+               v.validade_ate, rv.codigo AS resultado, v.numero_certificado,
+               v.norma_aplicada, v.observacoes, v.registro_fonte_id, org.nome AS orgao
+        FROM VERIFICACAO_METROLOGICA v
+        LEFT JOIN TIPO_VERIFICACAO tv ON tv.id=v.tipo_verificacao_id
+        LEFT JOIN RESULTADO_VERIFICACAO rv ON rv.id=v.resultado_id
+        LEFT JOIN ORGANIZACAO org ON org.id=v.orgao_executor_id
+        WHERE v.equipamento_id IN ({ids}) ORDER BY v.id
+    """, membros | relacionados, "equipamento_id")
+    return {
+        "instalacoes": instalacoes, "faixas": faixas, "verificacoes": verificacoes,
+        "documentos": _documentos_de(conn, "equipamento", membros),
+        "identificadores": _identificadores_de(conn, "equipamento", membros),
+        "documentos_verificacao": _documentos_de(conn, "verificacao", (
+            v["id"] for linhas in verificacoes.values() for v in linhas)),
+        "fontes": _fontes_dos_registros(conn, (
+            v["registro_fonte_id"] for linhas in verificacoes.values()
+            for v in linhas if v["registro_fonte_id"] is not None)),
+    }
 
+
+def _montar_verificacoes(eid, dados):
     verificacoes = []
-    rows = dbmod.query_all(
-            conn, "SELECT v.id, tv.codigo AS tipo, v.data_verificacao, "
-            "v.validade_ate, rv.codigo AS resultado, v.numero_certificado, "
-            "v.norma_aplicada, v.observacoes, v.registro_fonte_id, org.nome AS orgao "
-            "FROM VERIFICACAO_METROLOGICA v "
-            "LEFT JOIN TIPO_VERIFICACAO tv ON tv.id=v.tipo_verificacao_id "
-            "LEFT JOIN RESULTADO_VERIFICACAO rv ON rv.id=v.resultado_id "
-            "LEFT JOIN ORGANIZACAO org ON org.id=v.orgao_executor_id "
-            "WHERE v.equipamento_id=? ORDER BY v.id", (eid,))
-    documentos = _documentos_de(conn, "verificacao", [v["id"] for v in rows])
-    fontes = _fontes_dos_registros(conn, [v["registro_fonte_id"] for v in rows if v["registro_fonte_id"] is not None])
-    for v in rows:
-        documentos_verificacao = documentos[v["id"]]
+    for v in dados["verificacoes"][eid]:
+        documentos_verificacao = dados["documentos_verificacao"][v["id"]]
         verificacoes.append({
             "id": "V-%d" % v["id"],
             "tipo_verificacao": v["tipo"],
@@ -1573,11 +1571,28 @@ def _montar_equipamento_original(conn, r):
                 v["validade_ate"]),
             "documentos": documentos_verificacao,
             "fonte_registro_id": v["registro_fonte_id"],
-            "fonte": (fontes[v["registro_fonte_id"]] or [None])[0],
+            "fonte": (dados["fontes"][v["registro_fonte_id"]] or [None])[0],
             "observacoes": v["observacoes"],
         })
 
-    identificadores = _identificadores(conn, "equipamento", eid)
+    return verificacoes
+
+
+def _montar_equipamento_original(r, dados):
+    eid = r["equipamento_id"]
+    instalacoes = []
+    funcao = None
+    for i in dados["instalacoes"][eid]:
+        faixas_ids = ["F-%d" % f["faixa_id"] for f in dados["faixas"][i["id"]]]
+        instalacoes.append({
+            "id": "I-%d" % i["id"],
+            "ponto_id": ("P-%d" % i["ponto_id"]) if i["ponto_id"] else None,
+            "inicio_em": i["inicio_em"], "fim_em": i["fim_em"],
+            "situacao": i["situacao"], "faixas_ids": faixas_ids,
+            "data_inicio_educativo": i["data_inicio_educativo"],
+            "data_inicio_autuacao": i["data_inicio_autuacao"],
+        })
+        funcao = funcao or i["funcao"]
 
     observacoes = r["observacoes"] if "observacoes" in r.keys() else None
     return {
@@ -1594,10 +1609,10 @@ def _montar_equipamento_original(conn, r):
         "ano_fabricacao": r["ano_fabricacao"],
         "registro_aprovacao_modelo": r["registro_aprovacao"],
         "portaria_aprovacao_modelo": r["portaria_aprovacao"],
-        "identificadores_oficiais": identificadores,
+        "identificadores_oficiais": list(dados["identificadores"][eid]),
         "instalacoes": instalacoes,
-        "verificacoes_metrologicas": verificacoes,
-        "documentos": _documentos(conn, "equipamento", eid),
+        "verificacoes_metrologicas": _montar_verificacoes(eid, dados),
+        "documentos": list(dados["documentos"][eid]),
         "proprietario": None,
         "mantenedor": None,
         "ultima_manutencao": None,
@@ -1606,33 +1621,46 @@ def _montar_equipamento_original(conn, r):
 
 
 ##-- BUNDITA DE URSO #{1} -- Um instrumento consolidado precisa manter todas as instalacoes e verificacoes. ##
-def montar_equipamento(conn, r, visao=None):
+def montar_equipamentos(conn, ids, visao=None):
+    """Monte detalhes em lote, com o ID solicitado como chave (inclusive aliases)."""
+    ids = set(ids)
+    if not ids:
+        return {}
+    from .metrologia import equipamentos_relacionados_em_lote
+
     visao = visao or VisaoCanonica(conn)
-    eid = visao.canonico("equipamento", r["equipamento_id"])
-    if eid != r["equipamento_id"]:
-        r = dbmod.query_one(conn, _EQUIP_SQL, (eid,))
-    reg = _montar_equipamento_original(conn, r)
-    membros = visao.membros("equipamento", eid)
-    for outro in membros:
-        if outro == eid:
-            continue
-        row = dbmod.query_one(conn, _EQUIP_SQL, (outro,))
-        original = _montar_equipamento_original(conn, row)
-        for campo in ("instalacoes", "verificacoes_metrologicas", "identificadores_oficiais", "documentos"):
-            reg[campo].extend(original[campo])
-    from .metrologia import equipamentos_relacionados
+    visao.precarregar("equipamento", ids)
+    canonicos = {eid: visao.canonico("equipamento", eid) for eid in ids}
+    visao.precarregar("equipamento", canonicos.values())
+    grupos = {eid: visao.membros("equipamento", eid) for eid in set(canonicos.values())}
+    membros = {membro for grupo in grupos.values() for membro in grupo} | grupos.keys()
+    linhas = {r["equipamento_id"]: r for r in dbmod.consultar_ids(conn, _EQUIP_SQL, membros)}
+    relacionados = equipamentos_relacionados_em_lote(
+        conn, {eid: r["numero_serie"] for eid, r in linhas.items()}, visao)
+    dados = _dados_dos_equipamentos(
+        conn, linhas.keys(), {eid for destinos in relacionados.values() for eid in destinos}, visao)
+    detalhes = {eid: _consolidar_equipamento(eid, grupo, linhas, dados, relacionados, visao)
+                for eid, grupo in grupos.items() if eid in linhas}
+    return {eid: detalhes[canonico] for eid, canonico in canonicos.items() if canonico in detalhes}
+
+
+def _consolidar_equipamento(eid, membros, linhas, dados, relacoes, visao):
+    reg = _montar_equipamento_original(linhas[eid], dados)
+    conjunto_membros = set(membros)
     relacionados = {}
     for membro in membros:
-        for outro, registros in equipamentos_relacionados(conn, membro, visao).items():
-            if outro not in membros:
+        if membro != eid and membro in linhas:
+            original = _montar_equipamento_original(linhas[membro], dados)
+            for campo in ("instalacoes", "verificacoes_metrologicas", "identificadores_oficiais", "documentos"):
+                reg[campo].extend(original[campo])
+        for outro, registros in relacoes.get(membro, {}).items():
+            if outro not in conjunto_membros:
                 relacionados.setdefault(outro, set()).update(registros)
     for outro in sorted(relacionados):
-        row = dbmod.query_one(conn, _EQUIP_SQL, (outro,))
-        original = _montar_equipamento_original(conn, row)
         # A juncao e do instrumento: nao copia GPS, limite da via ou instalacoes.
-        for v in original["verificacoes_metrologicas"]:
+        for v in _montar_verificacoes(outro, dados):
             if v["fonte_registro_id"] in relacionados[outro]:
-                v["equipamento_origem_id"] = original["id"]
+                v["equipamento_origem_id"] = "E-%d" % outro
                 reg["verificacoes_metrologicas"].append(v)
     if relacionados:
         reg["juncao_metrologica"] = {
@@ -1671,17 +1699,16 @@ def montar_equipamento(conn, r, visao=None):
 
 
 ##-- BUNDITA DE URSO #{1} -- IDs de equipamento reconciliados nao eram resolvidos nas consultas. ##
+def _id_equipamento(ident):
+    return int(str(ident).upper().replace("E-", ""))
+
+
 def buscar_equipamento_por_id(conn, ident, visao=None):
     try:
-        eid = int(str(ident).upper().replace("E-", ""))
+        eid = _id_equipamento(ident)
     except (TypeError, ValueError):
         return None
-    visao = visao or VisaoCanonica(conn)
-    eid = visao.canonico("equipamento", eid)
-    r = dbmod.query_one(conn, _EQUIP_SQL, (eid,))
-    if r is None:
-        return None
-    return montar_equipamento(conn, r, visao=visao)
+    return montar_equipamentos(conn, [eid], visao).get(eid)
 
 
 # =========================================================================

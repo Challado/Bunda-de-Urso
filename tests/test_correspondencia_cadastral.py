@@ -2,7 +2,7 @@
 import copy
 import json
 from pathlib import Path
-from core import consultas, db, governanca
+from core import consultas, db, governanca, projecoes_consulta
 from core.reparo_mapeamentos import reparar
 from core.manutencao.carregar_verificacao_metrologica import carregar
 from coletor.fontes.antt import ColetorANTT
@@ -135,6 +135,29 @@ class TestCorrespondenciaCadastral(apoio.BaseDedup):
         c=self.detalhe()['correspondencia_metrologica']
         self.assertEqual(c['estado'],'ambigua')
         self.assertEqual(len(c['candidatos']),2)
+
+    def test_correspondencia_carrega_candidatos_em_lote(self):
+        self.par()
+        contagens = []
+        for i in range(1, 20):
+            outro = copy.deepcopy(self.raw["inmetro"])
+            serie, numero = f"FSC110-{i:04d}", str(16177000 + i)
+            outro.update(NumeroSerie=serie, NumeroInmetro=numero)
+            for faixa in outro["Faixas"]:
+                faixa.update(NumeroSerie=serie, NumeroInmetro=numero)
+            self.observar("inmetro", outro)
+            if i in (1, 19):
+                projecoes_consulta.atualizar(self.con)
+                comandos = []
+                self.con.set_trace_callback(comandos.append)
+                try:
+                    candidatos = self.detalhe()["correspondencia_metrologica"]["candidatos"]
+                finally:
+                    self.con.set_trace_callback(None)
+                contagens.append(len(comandos))
+                self.assertEqual(len(candidatos), i + 1)
+                self.assertTrue(all(c["verificacoes_metrologicas"] for c in candidatos))
+        self.assertEqual(contagens[0], contagens[1], contagens)
 
     def test_fonte_comunitaria_nao_vira_correspondencia_oficial(self):
         self.par()

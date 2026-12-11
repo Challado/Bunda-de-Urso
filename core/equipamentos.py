@@ -32,21 +32,36 @@ def _decidido(conn, eid, registro_id=None):
                      (eid, eid, registro_id, registro_id)) is not None
 
 
-def _modelo(conn, mid):
-    row = db.query_one(conn, "SELECT m.nome_modelo, o.nome FROM MODELO_EQUIPAMENTO m "
-                       "LEFT JOIN ORGANIZACAO o ON o.id=m.fabricante_id WHERE m.id=?", (mid,))
+def modelos_por_id(conn, ids):
+    return {row["id"]: row for row in db.consultar_ids(conn, """
+        SELECT m.id, m.nome_modelo, o.nome AS fabricante, m.tecnologia_id,
+               m.registro_aprovacao_inmetro, m.portaria_aprovacao_modelo
+        FROM MODELO_EQUIPAMENTO m
+        LEFT JOIN ORGANIZACAO o ON o.id=m.fabricante_id WHERE m.id IN ({ids})
+    """, ids)}
+
+
+def _nome_e_fabricante(row):
     def conhecido(v):
         v = normalizar_texto(v)
         return v if v and v not in ('DESCONHECIDO', 'NAOINFORMADO') else None
-    return (conhecido(row[0]), conhecido(row[1])) if row else (None, None)
+
+    return (conhecido(row["nome_modelo"]), conhecido(row["fabricante"])) if row else (None, None)
+
+
+def _modelo(conn, mid):
+    return _nome_e_fabricante(modelos_por_id(conn, [mid]).get(mid)) if mid is not None else (None, None)
 
 
 def modelos_compativeis(conn, a, b):
-    ma, mb = _modelo(conn, a), _modelo(conn, b)
+    modelos = modelos_por_id(conn, {a, b} - {None})
+    return modelos_publicados_compativeis(modelos.get(a), modelos.get(b))
+
+
+def modelos_publicados_compativeis(ra, rb):
+    ma, mb = _nome_e_fabricante(ra), _nome_e_fabricante(rb)
     if any(x and y and x != y for x, y in zip(ma, mb)):
         return False
-    ra = db.query_one(conn, 'SELECT * FROM MODELO_EQUIPAMENTO WHERE id=?', (a,))
-    rb = db.query_one(conn, 'SELECT * FROM MODELO_EQUIPAMENTO WHERE id=?', (b,))
     if ra and rb:
         for campo in ('tecnologia_id', 'registro_aprovacao_inmetro', 'portaria_aprovacao_modelo'):
             if ra[campo] is not None and rb[campo] is not None and ra[campo] != rb[campo]:

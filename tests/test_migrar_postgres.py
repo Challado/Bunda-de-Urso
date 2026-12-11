@@ -56,6 +56,28 @@ class MigrarPostgresTest(unittest.TestCase):
     def esquema_existe(self):
         return self.pg.execute("SELECT to_regnamespace(%s) IS NOT NULL", (self.esquema,)).fetchone()[0]
 
+    def test_detalhe_de_ponto_equipamentos_em_lote_no_postgres(self):
+        from psycopg.conninfo import conninfo_to_dict
+        from core import postgres_runtime
+        from tests.test_equipamentos_lote import cadastrar_ponto_agrupado, corpo_detalhe
+
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        contagens = []
+        for total in (2, 20):
+            with closing(db.connect_sqlite(":memory:")) as origem:
+                governanca.garantir_esquema(origem)
+                membros, _ = cadastrar_ponto_agrupado(origem, total)
+                importar(origem, self.pg, self.esquema, recriar=bool(contagens))
+            with closing(postgres_runtime.conectar(db.connect_postgres, leitura=True, opcoes=opcoes)) as conn:
+                with patch.object(conn, "execute", wraps=conn.execute) as executar:
+                    corpo = json.loads(corpo_detalhe(conn, "radares", f"P-{membros[0][0]}"))
+                contagens.append(executar.call_count)
+                ponto = corpo["resultado"]["pontos"][0]
+                self.assertEqual(len(ponto["aliases"]), total - 1)
+                self.assertEqual(len(ponto["equipamentos"]), total // 2)
+                self.assertEqual(len(ponto["equipamentos"][0]["verificacoes_metrologicas"]), 3)
+        self.assertEqual(contagens[0], contagens[1], contagens)
+
     def test_consultas_publicas_indexadas_com_vinte_mil_decisoes(self):
         from psycopg import Connection
         from psycopg.conninfo import conninfo_to_dict

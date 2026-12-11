@@ -1,5 +1,10 @@
 # Histórico de alterações
 
+## Detalhes de pontos e equipamentos
+
+- Busque instalações, faixas, documentos, identificadores e verificações metrológicas em lote. O detalhe do ponto reutiliza os mesmos instrumentos para o cadastro agrupado e para os candidatos reconhecidos no local.
+- Busque em lote as evidências usadas para cruzar instrumentos, incluindo números do Inmetro, sentidos, modelos e decisões de separação.
+
 ## Identidade canônica e busca cadastral
 
 - Materialize os grupos de pontos e equipamentos e as separações aprovadas. A migração 0025 preenche as projeções e as consultas leem apenas os membros pertinentes ao resultado. Decisões, coletas e alterações de origem invalidam a projeção na mesma transação.
