@@ -15,10 +15,11 @@ import json
 import os
 
 from coletor.fontes.antt import ColetorANTT
+from coletor.fontes.antt_sinalizacao import ColetorANTTSinalizacao
 from coletor.fontes.recife import ColetorRecife
 from coletor.fontes.dnit import ColetorDNIT, ColetorDNITEquipamentos
 from coletor.fontes.dersp import ColetorDERSP
-from coletor.fontes.derpr import ColetorDERPR
+from coletor.fontes.derpr import ColetorDERPR, ColetorDERPRLocais
 from coletor.fontes.dermg import ColetorDERMG
 from coletor.fontes.pbh import ColetorPBH
 from coletor.fontes.prf import (ColetorPRFFixos, ColetorPRFPortateis,
@@ -27,7 +28,7 @@ from coletor.fontes.osm import ColetorOSM
 from coletor.fontes.inmetro import ColetorINMETRO
 from coletor.fontes.goinfra import ColetorGOINFRA
 from coletor.fontes.seinfra_ba import ColetorSEINFRABA
-from coletor.fontes.amc_ce import ColetorAMCCE
+from coletor.fontes.amc_ce import ColetorAMCCatalogo, ColetorAMCCE
 from coletor.fontes.der_rj import ColetorDERRJ
 from coletor.fontes.daer_rs import ColetorDAERRS
 from coletor.fontes.cariacica_es import ColetorCariacica
@@ -69,6 +70,13 @@ AGENDA_PADRAO = {
         "url_direta": ColetorANTT.URL_ATIVIDADES,
         "ativo": True,
     },
+    "antt_sinalizacao": {
+        "rotulo": ColetorANTTSinalizacao.RECURSO["nome"],
+        "conector": ColetorANTTSinalizacao,
+        "intervalo_s": SEMANA,
+        "url_direta": ColetorANTTSinalizacao.URL_CATALOGO,
+        "ativo": True,
+    },
     "recife": {
         "rotulo": "Recife - equipamentos de fiscalizacao",
         "conector": ColetorRecife,
@@ -101,6 +109,13 @@ AGENDA_PADRAO = {
     "derpr": {
         "rotulo": "DER-PR - fiscalizacao fixa e portatil",
         "conector": ColetorDERPR,
+        "intervalo_s": SEMANA,
+        "url_direta": None,
+        "ativo": True,
+    },
+    "derpr_locais": {
+        "rotulo": ColetorDERPRLocais.RECURSO["nome"],
+        "conector": ColetorDERPRLocais,
         "intervalo_s": SEMANA,
         "url_direta": None,
         "ativo": True,
@@ -174,6 +189,13 @@ AGENDA_PADRAO = {
         "conector": ColetorAMCCE,
         "intervalo_s": SEMANA,
         "url_direta": None,
+        "ativo": True,
+    },
+    "amc_ce_catalogo": {
+        "rotulo": ColetorAMCCatalogo.RECURSO["nome"],
+        "conector": ColetorAMCCatalogo,
+        "intervalo_s": 30 * DIA,
+        "url_direta": ColetorAMCCatalogo.URL_DADOS,
         "ativo": True,
     },
     "der_rj": {

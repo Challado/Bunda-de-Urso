@@ -41,7 +41,7 @@
   function erro(id, e) {$(id).hidden=!e;$(id).textContent=e ? 'Não foi possível carregar: '+e.message : '';}
   function totais(d) {
     $('totais').replaceChildren();
-    for(const [k,n] of [['total','Total de pontos'],['federal','Federais'],['estadual','Estaduais / distritais'],['municipal','Municipais'],['nao_classificado','Sem classificação'],['municipios_com_pontos','Municípios com pontos'],['sem_coordenadas','Sem coordenadas']]) {
+    for(const [k,n] of [['total','Total de pontos'],['federal','Federais'],['estadual','Estaduais / distritais'],['municipal','Municipais'],['nao_classificado','Sem classificação'],['municipios_com_pontos','Municípios com pontos'],['coordenadas_oficiais','Coordenadas oficiais'],['coordenadas_inferidas','Coordenadas estimadas'],['sem_coordenadas','Sem coordenadas']]) {
       if(d[k]==null)continue;
       const c=el('div',null,'numero');c.append(el('strong',numero(d[k])),el('span',n));$('totais').append(c);
     }

@@ -34,7 +34,7 @@ SELECT p.id AS ponto_id, p.km AS km, p.tipo_pista AS tipo_pista,
        p.data_inativacao AS data_inativacao,
        pos.id AS posicao_id, pos.latitude AS latitude,
        pos.longitude AS longitude, pos.precisao_metros AS precisao_metros,
-       pos.metodo_obtencao AS metodo_obtencao,
+       pos.metodo_obtencao AS metodo_obtencao, pos.registro_fonte_id AS registro_posicao,
        qp.codigo AS qualidade,
        p.municipio_id AS codigo_ibge, m.nome AS municipio,
        {_UF_PONTO} AS uf,
@@ -883,8 +883,14 @@ def buscar_ponto_por_id(conn, pid_str, *, incluir_ocultos=False):
     r = dbmod.query_one(conn, sql, [pid] + params)
     if r is None:
         return None
-    registro = montar_registro(conn, r, visao=visao)
+    r = _linha_canonica(conn, r, visao)
+    if r is None:
+        return None
+    registro = _montar_pontos(conn, [(r, None)], True, visao)[0]
     if registro is not None:
+        if r["qualidade"] == "inferida" and r["registro_posicao"] is not None:
+            registro["localizacao"]["fonte_posicao"] = next(
+                iter(_fontes_por_registro(conn, r["registro_posicao"])), None)
         # A lista do mapa usa um resumo. O detalhe precisa do mesmo historico
         # metrologico e identificacao devolvidos no endpoint do instrumento.
         registro["equipamentos"] = [buscar_equipamento_por_id(conn, e["id"], visao=visao) or e
@@ -1423,14 +1429,34 @@ WHERE e.id = ?
 
 
 def _situacao_metrologica(validade_ate):
-    if not validade_ate:
-        return "desconhecida"
-    hoje = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     try:
-        vencida = str(validade_ate)[:10] < hoje
-    except (TypeError, ValueError):
+        validade = datetime.date.fromisoformat(str(validade_ate)[:10])
+    except ValueError:
         return "desconhecida"
-    return "vencida" if vencida else "valida"
+    hoje = datetime.datetime.now(datetime.timezone.utc).date()
+    return "vencida" if validade < hoje else "valida"
+
+
+def _situacao_metrologica_atual(verificacoes):
+    por_data = defaultdict(set)
+    hoje = datetime.datetime.now(datetime.timezone.utc).date()
+    for verificacao in verificacoes:
+        try:
+            data = datetime.date.fromisoformat(str(verificacao["data_verificacao"])[:10])
+        except ValueError:
+            continue
+        if data <= hoje:
+            situacao = verificacao["situacao_metrologica_derivada"]
+            if verificacao["resultado"] == "nao_conforme":
+                situacao = "nao_conforme"
+            elif situacao == "valida" and verificacao["resultado"] != "conforme":
+                situacao = "desconhecida"
+            por_data[data].add(situacao)
+    if por_data:
+        mais_recentes = por_data[max(por_data)]
+        if len(mais_recentes) == 1:
+            return next(iter(mais_recentes))
+    return "desconhecida"
 
 
 def _montar_equipamento_original(conn, r):
@@ -1581,6 +1607,7 @@ def montar_equipamento(conn, r, visao=None):
             vistos[chave] = verificacao
             verificacoes.append(verificacao)
     reg["verificacoes_metrologicas"] = verificacoes
+    reg["situacao_metrologica_atual"] = _situacao_metrologica_atual(verificacoes)
     if len(membros) > 1:
         reg["aliases"] = ["E-%d" % i for i in membros if i != eid]
     return reg

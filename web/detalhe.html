@@ -143,7 +143,7 @@
 
   // ---- rotulos amigaveis para as chaves da API (fallback = chave bonitinha) ----
   var LABELS = {
-    equipamento_id:"ID do equipamento",tipo_verificacao:"Tipo de verificação",data_verificacao:"Data da verificação",validade_ate:"Válido até",situacao_metrologica_derivada:"Situação da verificação",id:"ID", tipo_registro:"Tipo de registro", situacao_operacional:"Situação operacional",
+    equipamento_id:"ID do equipamento",tipo_verificacao:"Tipo de verificação",data_verificacao:"Data da verificação",validade_ate:"Válido até",situacao_metrologica_derivada:"Situação da verificação",situacao_metrologica_atual:"Situação metrológica atual",id:"ID", tipo_registro:"Tipo de registro", situacao_operacional:"Situação operacional",
     situacao_original:"Situação (texto original da fonte)",
     localizacao:"Localização", latitude:"Latitude", longitude:"Longitude",
     distancia_metros:"Distância do ponto de consulta", precisao_metros:"Precisão da posição (m)",
@@ -371,7 +371,7 @@
     var instrumentos=(p.equipamentos || []).filter(function(e){return preenchido(e.verificacoes_metrologicas) || e.numero_serie;});
     instrumentos=instrumentos.concat(candidatos);
     instrumentos.forEach(function(e){
-      var dados=escolher(e,["numero_serie","fabricante","modelo","registro_aprovacao_modelo","portaria_aprovacao_modelo","identificadores_oficiais"]);
+      var dados=escolher(e,["numero_serie","fabricante","modelo","registro_aprovacao_modelo","portaria_aprovacao_modelo","identificadores_oficiais","situacao_metrologica_atual"]);
       dados.equipamento_id=e.equipamento_id || e.id;
       dados.ponto_id=e.ponto_id || p.id;
       h+="<article class='instrumento'><h3>"+(e.numero_serie?"Aparelho · série "+esc(e.numero_serie):"Aparelho "+esc(dados.equipamento_id))+"</h3>";
@@ -533,6 +533,10 @@
     if(/inferida|estimada|aproximada/.test(loc.qualidade || "")) {
       h+="<p class='alerta-fontes'>Localização aproximada. ";
       h+=loc.metodo_obtencao ? esc(loc.metodo_obtencao) + "." : "Confira o endereço e a referência da via nas fontes.";
+      if (loc.fonte_posicao) {
+        var fontePosicao=linkFonte(loc.fonte_posicao.recurso_url,loc.fonte_posicao.nome);
+        if(fontePosicao)h+=" "+fontePosicao;
+      }
       h+="</p>";
     }
     h += renderDivergencias(p);

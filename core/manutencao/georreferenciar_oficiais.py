@@ -86,7 +86,7 @@ def _referencia(conn, classe, corpo, formato, mime):
                                       {"url": classe.RECURSO["url_recurso"]})
 
 
-def _aplicar_pontos(conn, planos, qualidade, registro, metodo):
+def _aplicar_pontos(conn, planos, qualidade, registro, metodo, *, vincular_fonte=True):
     aplicados = 0
     for alvo, coordenada in planos:
         posicao = _posicao(conn, coordenada, qualidade, registro, metodo)
@@ -96,9 +96,10 @@ def _aplicar_pontos(conn, planos, qualidade, registro, metodo):
         if resultado.rowcount == 0:
             conn.execute("DELETE FROM POSICAO_GEOGRAFICA WHERE id=?", (posicao,))
             continue
-        conn.execute("INSERT INTO VINCULO_REGISTRO_PONTO (registro_id, ponto_id) "
-                     "VALUES (?, ?) ON CONFLICT (registro_id, ponto_id) DO NOTHING",
-                     (registro, alvo))
+        if vincular_fonte:
+            conn.execute("INSERT INTO VINCULO_REGISTRO_PONTO (registro_id, ponto_id) "
+                         "VALUES (?, ?) ON CONFLICT (registro_id, ponto_id) DO NOTHING",
+                         (registro, alvo))
         aplicados += 1
     return aplicados
 

@@ -151,6 +151,8 @@ def _contagem(pontos):
     total = Counter(p["esfera"] for p in pontos)
     return dict(total=len(pontos), **{e: total[e] for e in ESFERAS},
                 municipios_com_pontos=len({p["municipio_ibge"] for p in pontos if p["municipio_ibge"]}),
+                coordenadas_oficiais=sum(p["qualidade_posicao"] in ("oficial", "oficial_imprecisa") for p in pontos),
+                coordenadas_inferidas=sum(p["qualidade_posicao"] in ("inferida", "estimada") for p in pontos),
                 sem_coordenadas=sum(p["latitude"] is None or p["longitude"] is None for p in pontos))
 
 
@@ -290,7 +292,7 @@ def coletores(conn, agenda=None, *, diagnostico=True):
         ultima = r.pop("ultima_id")
         sucesso = r.pop("sucesso_id")
         sucesso_documental = r.pop("sucesso_documental_id")
-        modo = getattr(item.get("conector"), "MODO_COLETA", "cadastro")
+        modo = _modo_coleta(item, execucoes.get(sucesso_documental))
         leitores.append(_leitor(r, chave, item, diario.get(str(r["id"])), execucoes.get(ultima),
                                execucoes.get(sucesso_documental if modo == "documental" else sucesso),
                                erros[ultima]))
@@ -370,9 +372,16 @@ def _leitor_publico(leitor, urls):
     return copia
 
 
+def _modo_coleta(item, execucao):
+    classe = item.get("conector")
+    if classe is None and execucao and execucao["status"] == "documentado":
+        return "documental"
+    return getattr(classe, "MODO_COLETA", "cadastro")
+
+
 def _leitor(r, chave, item, diario, ultima=None, sucesso=None, erros=()):
     classe = item.get("conector")
-    modo = getattr(classe, "MODO_COLETA", "cadastro")
+    modo = _modo_coleta(item, sucesso)
     ativo = bool(r["ativo"]) and r["situacao"] == "ativa" and item.get("ativo", True)
     estado = ultima["status"] if ultima else "nunca_coletado"
     diario = diario if isinstance(diario, dict) and ultima and diario.get("execucao_id") == ultima["id"] else {}

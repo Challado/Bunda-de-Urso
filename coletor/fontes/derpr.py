@@ -4,8 +4,7 @@
 Pagina institucional: https://www.der.pr.gov.br/Pagina/Fiscalizacao-de-velocidade
 A pagina de equipamento FIXO publica um PDF por concessionaria (ex.: "EPR
 Litoral Pioneiro"), cujo nome e datado; a URL e descoberta na propria pagina.
-A pagina de equipamento PORTATIL nao publica arquivo baixavel (apenas links
-institucionais) -- registrado como limitacao.
+O planejamento de locais portáteis é coletado em um recurso separado.
 
 O PDF e um relatorio tabular simples; o texto e extraido com a biblioteca
 padrao (zlib) por `planilha.ler_pdf_texto` e as linhas sao reconhecidas por
@@ -58,7 +57,7 @@ class ColetorDERPR(ColetorBase):
                         "Fiscalizacao-por-Equipamento-Fixo"),
         "formato_origem": "pdf",
         "periodicidade_segundos": 2592000,
-        "status_integracao": "parcial",   # so equipamento fixo; portatil sem arquivo
+        "status_integracao": "ok",
     }
 
     PAGINA_FIXO = ("https://www.der.pr.gov.br/Pagina/"
@@ -156,4 +155,105 @@ class ColetorDERPR(ColetorBase):
                 ("Validade: %s" % raw.get("validade"))
                 if raw.get("validade") else None,
             ) if x) or None,
+        }
+
+
+class ColetorDERPRLocais(ColetorDERPR):
+    """Planejamento de fiscalização portátil publicado pelo DER-PR."""
+
+    PAGINA = "https://www.der.pr.gov.br/Pagina/Fiscalizacao-de-velocidade-Locais-de-fiscalizacao"
+    RECURSO = {
+        "nome": "DER-PR - Locais planejados de fiscalização portátil (PDF)",
+        "url_recurso": PAGINA,
+        "formato_origem": "pdf",
+        "uf_publicacao_sigla": "PR",
+        "periodicidade_segundos": 604800,
+        "status_integracao": "ok",
+    }
+
+    _COMPANHIA = re.compile(r"\b(\d{1,2})\s*[ªº]\s+CIA\b", re.I)
+    _ORDEM = re.compile(r"\b(\d{1,3})\s+(SR\s+(?:Campos Gerais|Noroeste|Norte|Oeste|Leste))\s+", re.I)
+    _MARCO = r"\d{1,4}(?:\s*\+\s*\d{1,3}\s*m?|[,.]\d{1,3})?"
+    _LOCAL = re.compile(
+        rf"(?P<cidade>.+?)\s+(?P<via>PRC?-\d{{3}})\s+km\s*(?P<inicio>{_MARCO})"
+        rf"(?:\s+(?:ao|a|até)\s+(?:km\s*)?(?P<fim>{_MARCO}))?"
+        r"\s*(?:\((?P<sentido>[^)]+)\)\s*)?(?P<velocidade>\d{2,3}(?:\s*/\s*\d{2,3})?)\s*km(?:\s*/\s*h)?\b",
+        re.I)
+
+    @classmethod
+    def resolver_url(cls):
+        return cls.PAGINA
+
+    @classmethod
+    def _descobrir_pdf(cls):
+        from datetime import date
+        from urllib.parse import urlsplit
+
+        corpo, _, destino = http.baixar(cls.PAGINA)
+        candidatos = []
+        for href in re.findall(r'href="([^"]+\.pdf)"', corpo.decode("utf-8", "replace"), re.I):
+            url = urljoin(destino, href)
+            partes = urlsplit(url)
+            if partes.scheme != "https" or partes.netloc != "www.der.pr.gov.br":
+                continue
+            nome = partes.path.rsplit("/", 1)[-1]
+            edicao = re.fullmatch(r"Planejamento_?Operacional_?Radar_?BPRv(\d{2})(\d{2})(\d{4})\.pdf", nome, re.I)
+            if edicao:
+                dia, mes, ano = map(int, edicao.groups())
+                try:
+                    candidatos.append((date(ano, mes, dia), url))
+                except ValueError:
+                    continue
+        if not candidatos:
+            raise http.ErroFonte("A página do DER-PR não publicou um PDF datado de planejamento portátil")
+        return max(candidatos)[1]
+
+    def carregar(self, origem):
+        if not origem or origem == self.PAGINA:
+            origem = self._descobrir_pdf()
+        if hasattr(self, "_diario_coleta"):
+            self._diario_coleta["origem"] = origem
+        return super().carregar(origem)
+
+    @classmethod
+    def extrair_registros(cls, texto):
+        partes = cls._COMPANHIA.split(texto)
+        registros = []
+        for companhia, grupo in zip(partes[1::2], partes[2::2]):
+            linhas = cls._ORDEM.split(grupo)
+            for ordem, regional, linha in zip(linhas[1::3], linhas[2::3], linhas[3::3]):
+                linha = linha.replace(r"\(", "(").replace(r"\)", ")")
+                m = cls._LOCAL.match(linha.strip())
+                registros.append({
+                    "identificador": f"{companhia}-{ordem}", "companhia": companhia,
+                    "regional": regional, "uf": "PR",
+                    **(m.groupdict() if m else {"texto_publicado": linha.strip()}),
+                })
+        return registros
+
+    def validar_coleta(self, conteudo, registros):
+        if not registros or not any("via" in r for r in registros):
+            raise http.ErroFonte("O documento do DER-PR não contém trechos reconhecíveis")
+
+    @staticmethod
+    def _km(marco):
+        partes = marco.lower().rstrip(" m").split("+")
+        if len(partes) == 2:
+            return (int(partes[0]) * 1000 + int(partes[1])) / 1000
+        return float(partes[0].replace(",", "."))
+
+    def normalizar(self, idx, raw):
+        if "via" not in raw:
+            raise ValueError("Trecho portátil do DER-PR sem marco quilométrico reconhecível")
+        inicio = self._km(raw["inicio"])
+        fim = self._km(raw["fim"]) if raw["fim"] else inicio
+        orientacao = raw.get("sentido") or ""
+        sentido = nz.normalizar_sentido(orientacao) if not orientacao.lower().startswith("lado ") else None
+        return {
+            "tipo_registro": "trecho_elegivel", "uf": "PR", "via_codigo": raw["via"].upper(),
+            "via_tipo": "estadual", "municipio_nome": raw["cidade"],
+            "km_inicio": min(inicio, fim), "km_fim": max(inicio, fim),
+            "sentido": sentido, "situacao": "planejado",
+            "indicador": "pode_haver_fiscalizacao", "radar_instalado_confirmado": None,
+            "criterio_inclusao": "Planejamento oficial do DER-PR para medidores portáteis",
         }

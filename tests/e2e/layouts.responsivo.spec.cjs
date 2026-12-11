@@ -303,7 +303,7 @@ test('status permite rolar estados, abrir detalhes e recolher leitores',async({p
   const municipio=ce.locator('.municipio-leitores[data-municipio="2304400"]');
   await expect(municipio).toBeVisible();
   await expect(municipio.locator(':scope > summary')).toContainText('Fortaleza');
-  const leitor=municipio.locator('.leitor');
+  const leitor=municipio.locator('.leitor').filter({hasText:'(GeoJSON)'});
   await acionar(leitor.locator(':scope > summary'),info);
   await expect(leitor).toContainText('Última tentativa');
   await expect(leitor.locator('.urls a').first()).toHaveAttribute('href',/fortaleza/);

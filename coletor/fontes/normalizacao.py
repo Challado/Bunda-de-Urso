@@ -772,6 +772,11 @@ def inserir_trecho(conn, registro_id, d, fonte_id=None):
         trecho_id = dbmod.insert(conn, 'TRECHO_ELEGIVEL', {**campos, 'registro_fonte_id': registro_id})
     conn.execute('INSERT OR IGNORE INTO VINCULO_REGISTRO_TRECHO(registro_id,trecho_id) VALUES (?,?)',
                  (registro_id, trecho_id))
+    if uf and d.get("municipio_nome"):
+        municipio = buscar_municipio_por_nome(conn, uf, d["municipio_nome"])
+        if municipio is not None:
+            conn.execute("INSERT INTO TRECHO_MUNICIPIO(trecho_id,municipio_id) VALUES (?,?) "
+                         "ON CONFLICT (trecho_id,municipio_id) DO NOTHING", (trecho_id, municipio))
     return {"trecho_id": trecho_id, "trecho_criado": existente is None,
             "indicador": d.get("indicador"),
             "radar_instalado_confirmado": d.get("radar_instalado_confirmado")}

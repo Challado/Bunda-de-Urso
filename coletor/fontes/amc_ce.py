@@ -250,3 +250,29 @@ class ColetorAMCCE(ColetorBase):
             "sentido_original": None,
             "observacoes": observacoes,
         }
+
+
+class ColetorAMCCatalogo(ColetorAMCCE):
+    """Publicação anterior da AMC, preservada como evidência documental."""
+
+    URL_DADOS = ("https://dados.fortaleza.ce.gov.br/dataset/c773f0cc-7ea0-44be-a6dc-41a4e485ce06/"
+                 "resource/ab407f64-1635-480f-8bc5-bd8730896d11/download/"
+                 "dadosabertos_equipfisceletronica.geojson")
+    RECURSO = dict(ColetorAMCCE.RECURSO, nome="Cadastro de fiscalização da AMC (CKAN, documental)",
+                   url_recurso=URL_DADOS)
+    MODO_COLETA = "documental"
+
+    @classmethod
+    def resolver_url(cls):
+        return cls.URL_DADOS
+
+    def validar_coleta(self, conteudo, registros):
+        if not registros or not any(self.identificador(r) and
+                                    nz.pick(r, "LATITUDE") is not None and
+                                    nz.pick(r, "LONGITUDE") is not None for r in registros):
+            raise http.ErroFonte("O GeoJSON do catálogo da AMC não contém locais válidos")
+
+    def normalizar(self, idx, raw):
+        if super().normalizar(idx, raw) is None or not self.identificador(raw):
+            raise ValueError("Registro do catálogo da AMC sem identificador ou coordenadas")
+        return None

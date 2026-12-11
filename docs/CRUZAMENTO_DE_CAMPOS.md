@@ -223,7 +223,10 @@ atualidade devem ser reconferidas a cada execução.
   concessionária (fixo). Relatório tabular (concessionária, tipo, série,
   identificação, município, rodovia, `km+metros`, registro IPEM/PR, datas).
   **Sem coordenada** → `POSICAO_GEOGRAFICA` ausente; `km` = km + metros/1000.
-  A página de **portátil** não publica arquivo baixável (limitação registrada).
+  O planejamento portátil é lido por `ColetorDERPRLocais`. O PDF publica
+  município, rodovia, quilometragem, limites e referências de sentido. Os
+  locais entram em `TRECHO_ELEGIVEL` com situação `planejado`.
+  [Planejamento portátil do DER-PR](https://www.der.pr.gov.br/Pagina/Fiscalizacao-de-velocidade-Locais-de-fiscalizacao)
 - **DER-MG** (`ColetorDERMG`): página
   https://der.mg.gov.br/transportes/localizacao-de-radares-fixos-e-portateis
   → tabela HTML (`URG`, `Rodovia`, `km`, `Município`, `Velocidade`, `Nº do
@@ -242,10 +245,10 @@ atualidade devem ser reconferidas a cada execução.
   (sem `pyproj`). `DESC_TIPO_CONTROLADOR_TRANSITO`, `VELOCIDADE_REGULAMENTAR`,
   `SENTIDO`(FISCALIZADO), `NUM_SERIE_ATUAL`.
 
-Nesta versão **não** há conectores para **Curitiba (F11)**, **demais 26 UF /
-DF / municípios (F14)**. A
-cobertura nacional é **PARCIAL**. **A ausência de resultado NÃO prova
-ausência de fiscalização.**
+A cobertura varia por UF e município. Consulte o painel para ver os
+cadastros disponíveis e o histórico de cada leitor. O catálogo identifica
+as fontes já integradas, incluindo a Setran de Curitiba.
+[Cobertura das 27 UFs](COBERTURA_27_UFS.md)
 
 ## F15 — OpenStreetMap / Overpass (complementar, NÃO oficial)
 

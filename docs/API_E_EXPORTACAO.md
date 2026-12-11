@@ -104,6 +104,11 @@ o contrato desses parâmetros da API.
 | `/api/v1/atualizacoes/status` | Relatório consolidado com credencial de moderador. |
 | `/health/live` e `/health/ready` | Sinais de vida e prontidão, em JSON. |
 
+O equipamento em JSON inclui `situacao_metrologica_atual`, calculada pelas
+verificações publicadas, e mantém as situações operacionais nas instalações.
+O detalhe do ponto inclui `localizacao.fonte_posicao` quando há uma estimativa
+com referência rastreável, como um arquivo de endereços do IBGE.
+
 Os IDs dependem da base consultada; os exemplos não reservam um ID específico.
 
 ### Parâmetros de `/radares`

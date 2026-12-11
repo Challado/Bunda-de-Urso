@@ -91,7 +91,10 @@ test('status: 27 UFs, detalhes em nova aba, leitores e recolhimento',async({page
   await expect(page.locator('#coletores .leitor')).toHaveCount(leitores.resultado.total);
   await expect(page.locator('#erro-leitores')).toBeHidden();
   await page.locator('#filtro-leitores').fill('ANTT');
-  const leitor=page.locator('#coletores .leitor:visible');
+  const antt=page.locator('#coletores .leitor:visible');
+  await expect(antt).toHaveCount(2);
+  await expect(antt.filter({hasText:'Sinalização das concessões'})).toHaveCount(1);
+  const leitor=antt.filter({hasText:'dados-dos-radares'});
   await expect(leitor).toHaveCount(1);
   await leitor.locator('summary').click();
   await expect(leitor).toContainText('Última leitura bem-sucedida');
@@ -238,12 +241,15 @@ test('fontes ficam na arvore Federal, estado e municipio com busca e aberturas p
   const amc=fortaleza.locator('.fonte-leitores').filter({has:page.locator(':scope > summary',{hasText:'AMC Fortaleza'})});
   await expect(amc).toHaveCount(1);
   await expect(ce.locator(':scope > .filhos-leitores > .vazio-grupo').first()).toContainText('Nenhuma fonte estadual');
-  await page.locator('#atualizar').click();
+  const atualizar=page.locator('#atualizar');
+  await atualizar.click();
+  await expect(atualizar).toBeEnabled();
   await expect(ce).toHaveAttribute('open','');
   await expect(fortaleza).toHaveAttribute('open','');
   await page.locator('#filtro-leitores').fill('fortaleza');
   await expect(page.locator('.estado-leitores:visible')).toHaveCount(1);
-  await expect(page.locator('.leitor:visible')).toHaveCount(1);
+  await expect(page.locator('.leitor:visible')).toHaveCount(2);
+  await expect(amc.locator('.leitor').filter({hasText:'CKAN, documental'})).toHaveCount(1);
   await validarCaixasStatus(page);
   await page.screenshot({path:test.info().outputPath('caixas-aninhadas.png'),fullPage:true});
   await ce.locator(':scope > summary').click();
@@ -251,7 +257,7 @@ test('fontes ficam na arvore Federal, estado e municipio com busca e aberturas p
   await ce.locator(':scope > summary').click();
   await expect(fortaleza).toBeVisible();
   await expect(fortaleza).toHaveAttribute('open','');
-  await expect(page.locator('#resumo-leitores')).toContainText('1 de ');
+  await expect(page.locator('#resumo-leitores')).toContainText('2 de ');
   await page.locator('#filtro-leitores').fill('Sao Paulo');
   await expect(page.locator('.estado-leitores:visible')).toHaveCount(1);
   await expect(page.locator('.estado-leitores:visible')).toHaveAttribute('data-uf','SP');

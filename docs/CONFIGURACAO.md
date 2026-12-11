@@ -446,3 +446,40 @@ fiscalização portátil, sem afirmar que há um equipamento instalado.
 
 
 Em `[maparadar]`, o padrão `habilitado = 1` importa radares fixos, móveis e semáforos com radar como contribuições não verificadas. Use `habilitado = 0` para desligar a coleta e a ingestão. A atualização preserva o valor já configurado.
+
+
+### Sinalização e referências de endereço
+
+A agenda coleta a sinalização federal publicada pela ANTT em KMZ. As placas
+de velocidade por sentido são evidências documentais. Cada entrada conserva
+rodovia, sentido, posição publicada, velocidades e o arquivo de origem.
+A coleta aparece no painel federal e as placas não entram na contagem de
+radares. [Sinalização das concessões](https://dados.antt.gov.br/dataset/sinalizacao)
+
+Em Fortaleza, o mapa oficial da AMC alimenta o cadastro corrente. A coleção
+CKAN fica disponível como evidência documental da publicação anterior.
+[Mapa da AMC](https://mapas.fortaleza.ce.gov.br/mapa/538/equipamentos-de-fiscalizacao-eletronica) ·
+[GeoJSON do catálogo](https://dados.fortaleza.ce.gov.br/dataset/fiscalizacao-eletronica/resource/ab407f64-1635-480f-8bc5-bd8730896d11)
+
+O planejamento de fiscalização portátil do DER-PR entra em `/api/v1/trechos`
+com situação `planejado`, via, marcos quilométricos e município publicado.
+Os trechos não entram na contagem de radares instalados.
+[Planejamento do DER-PR](https://www.der.pr.gov.br/Pagina/Fiscalizacao-de-velocidade-Locais-de-fiscalizacao)
+
+Em municípios sem uma lista própria com coordenadas, use o código IBGE para
+simular a resolução de endereços de radares fixos do PSIE. A ferramenta
+exige município e UF publicados, um número exato ou um cruzamento inequívoco
+no CNEFE e confirmação pela malha municipal. Acrescente `--aplicar` para
+gravar as estimativas nos pontos já cadastrados. O detalhe mostra o método e o
+arquivo original do IBGE. [PSIE](https://psie.inmetro.gov.br/Instrumento) ·
+[CNEFE](https://ftp.ibge.gov.br/Cadastro_Nacional_de_Enderecos_para_Fins_Estatisticos/Censo_Demografico_2022/Arquivos_CNEFE/CSV/Municipio/)
+
+```sh
+./api.pse ferramenta georreferenciar_psie --municipio 4104808
+./api.pse ferramenta georreferenciar_psie --municipio 4104808 --aplicar
+```
+
+O detalhe dos equipamentos apresenta a situação metrológica atual a partir
+da verificação mais recente com data conhecida. A situação operacional e o
+limite regulamentar continuam baseados nas publicações que os comprovam.
+A velocidade nominal do PSIE descreve o aparelho.

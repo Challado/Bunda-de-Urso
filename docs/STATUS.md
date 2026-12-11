@@ -22,8 +22,12 @@ para ver as UFs sem pontos municipais na base. Clique em um cabeçalho ou use
 acima da tabela mostram o total nacional, incluindo os pontos sem UF.
 
 A coluna **Municípios com pontos** conta os municípios identificados com ao
-menos um ponto cadastrado. **Sem coordenadas** conta os pontos sem latitude
-ou longitude cadastrada.
+menos um ponto cadastrado. **Coordenadas oficiais** conta as posições
+publicadas pela fonte, inclusive as de precisão reduzida. **Coordenadas
+estimadas** conta as posições inferidas por quilometragem, endereço ou outra
+referência espacial. **Sem coordenadas** conta os pontos sem latitude ou
+longitude cadastrada. Posições conflitantes continuam identificadas no
+detalhe do estado.
 
 A esfera vem dos vínculos vigentes de órgão fiscalizador. Na ausência deles,
 usa a esfera da fonte oficial que cadastrou o ponto. **Inmetro comprova

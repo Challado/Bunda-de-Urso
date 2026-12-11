@@ -264,6 +264,8 @@ class TestEndpoints(unittest.TestCase):
         ver = eq["verificacoes_metrologicas"]
         self.assertEqual(len(ver), 1)
         self.assertEqual(ver[0]["situacao_metrologica_derivada"], "vencida")
+        self.assertEqual(eq["situacao_metrologica_atual"], "vencida")
+        self.assertEqual(eq["instalacoes"][0]["situacao"], "ativo")
 
     def test_equipamento_nao_encontrado(self):
         status, _h, _c = self._req("/api/v1/equipamentos/E-99999")
