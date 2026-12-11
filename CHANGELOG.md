@@ -1,5 +1,17 @@
 # Histórico de alterações
 
+## Validação dos navegadores e layouts
+
+- Prepare o banco dos testes de navegador pelo inicializador do instalador e
+  confira na API se o ponto da ANTT tem procedência oficial. Os testes mantêm
+  a verificação da cor do marcador. O cenário de metrologia carrega os dois
+  pontos legados antes da inicialização para testar a reconciliação do instalador.
+- Nos testes da árvore de leitores, acione o título para recolher o Ceará.
+  O toque no centro do cabeçalho atingia o botão de filtrar pendentes em
+  algumas larguras. Verifique o fechamento do grupo e que o filtro segue desmarcado.
+- Confira a suíte Python, os testes de navegador e os três workflows de cada
+  commit publicado antes de concluir.
+
 ## Consultas em SQL e normalização da deduplicação
 
 - Resolva a identidade canônica com CTEs recursivas por tipo, com sementes

@@ -235,9 +235,10 @@ test('fontes ficam na arvore Federal, estado e municipio com busca e aberturas p
   await cabecalho.press('Enter');
   await expect(raiz.locator(':scope > .filhos-leitores > .fonte-leitores').filter({hasText:'ANTT'})).toHaveCount(1);
   const ce=page.locator('.estado-leitores[data-uf="CE"]');
-  await ce.locator(':scope > summary').click();
+  const tituloCe=ce.locator(':scope > summary > .titulo-grupo');
+  await tituloCe.click();
   const fortaleza=ce.locator('.municipio-leitores[data-municipio="2304400"]');
-  await fortaleza.locator(':scope > summary').click();
+  await fortaleza.locator(':scope > summary > .titulo-grupo').click();
   const amc=fortaleza.locator('.fonte-leitores').filter({has:page.locator(':scope > summary',{hasText:'AMC Fortaleza'})});
   await expect(amc).toHaveCount(1);
   await expect(ce.locator(':scope > .filhos-leitores > .vazio-grupo').first()).toContainText('Nenhuma fonte estadual');
@@ -252,9 +253,9 @@ test('fontes ficam na arvore Federal, estado e municipio com busca e aberturas p
   await expect(amc.locator('.leitor').filter({hasText:'CKAN, documental'})).toHaveCount(1);
   await validarCaixasStatus(page);
   await page.screenshot({path:test.info().outputPath('caixas-aninhadas.png'),fullPage:true});
-  await ce.locator(':scope > summary').click();
+  await tituloCe.click();
   await expect(fortaleza).toBeHidden();
-  await ce.locator(':scope > summary').click();
+  await tituloCe.click();
   await expect(fortaleza).toBeVisible();
   await expect(fortaleza).toHaveAttribute('open','');
   await expect(page.locator('#resumo-leitores')).toContainText('2 de ');

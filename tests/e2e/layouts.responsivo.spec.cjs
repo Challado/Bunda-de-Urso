@@ -309,7 +309,11 @@ test('status permite rolar estados, abrir detalhes e recolher leitores',async({p
   await expect(leitor.locator('.urls a').first()).toHaveAttribute('href',/fortaleza/);
   await require('./caixas-status.cjs').validarCaixasStatus(page);
   await semOverflowHorizontal(page);
-  await acionar(ce.locator(':scope > summary'),info);
+  const tituloCe=ce.locator(':scope > summary > .titulo-grupo');
+  await expect(ce).toHaveAttribute('open','');
+  await acionar(tituloCe,info);
+  await expect(ce).not.toHaveAttribute('open');
+  await expect(ce.locator(':scope > summary button[aria-pressed="true"]')).toHaveCount(0);
   await expect(municipio).toBeHidden();
   await page.locator('#filtro-leitores').clear();
   await acionar(page.locator('#expandir-leitores'),info);

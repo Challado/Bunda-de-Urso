@@ -43,19 +43,25 @@ def main():
         ambiente = {k:v for k,v in os.environ.items() if not k.startswith(('RADAR_', 'OLLAMA_')) and
                     k not in ('REQUEST_METHOD','GATEWAY_INTERFACE','QUERY_STRING','PATH_INFO')}
         ambiente.update(RADAR_CONF=str(conf), PYTHONDONTWRITEBYTECODE='1')
+        com_metrologia = '--com-metrologia' in sys.argv
         fixture = base / 'oficial.json'
         oficial = {'Codigo':'E2E-OFICIAL', 'UF':'PR', 'Municipio':'Cascavel', 'CodigoIBGE':'4104808', 'Latitude':-24.9556,
             'Longitude':-53.4552, 'Rodovia':'BR-277', 'Km':580.5, 'VelocidadeLeves':80}
         if '--correspondencia-cadastral' in sys.argv:
             dados_reais=json.loads((ROOT/'tests'/'fixtures'/'novos'/'correspondencia_e604.json').read_text())
             oficial=dict(dados_reais['antt'], CodigoIBGE='4104808')
-        elif '--com-metrologia' in sys.argv:
+        elif com_metrologia:
             oficial.update(UF='PR', Municipio='Cascavel', CodigoIBGE='4104808',
                            NumeroSerie='E2E118690160', Tipo='Fixo')
         fixture.write_text(json.dumps([oficial]))
+        # A metrologia exercita a reconciliação de dois cadastros legados.
+        # Nesse cenário, o instalador precisa encontrar os dois pontos na base.
+        if not com_metrologia:
+            subprocess.run([sys.executable, str(API), 'ferramenta', 'inicializar_banco'],
+                           env=ambiente, check=True, capture_output=True, timeout=15)
         subprocess.run([sys.executable, str(API), 'sync', '--fonte','antt', '--arquivo',str(fixture),
                         '--sem-publicar'], env=ambiente, check=True, capture_output=True, timeout=15)
-        if '--com-metrologia' in sys.argv:
+        if com_metrologia:
             fixture_inmetro = base / 'inmetro.json'
             fixture_inmetro.write_text(json.dumps([{'SiglaUf':'PR', 'Estado':'Paraná',
                 'Municipio':'CASCAVEL', 'LocalVerificacao':'BR-277, KM 580+500M',

@@ -4,9 +4,11 @@ async function preparar(page,quantidade,config={mapa_min_percentual:50,mapa_min_
   await page.context().route('https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',r=>r.fulfill({path:require.resolve('leaflet/dist/leaflet.js'),contentType:'application/javascript'}));
   await page.context().route('https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',r=>r.fulfill({path:require.resolve('leaflet/dist/leaflet.css'),contentType:'text/css'}));
   await page.context().route('https://*.tile.openstreetmap.org/**',r=>r.fulfill({status:204}));
-  const doc=await (await page.request.get('api.pse?rota=/api/v1/radares&lat=-24.9556&lon=-53.4552&raio=2000')).json();
+  const resposta=await page.request.get('api.pse?rota=/api/v1/radares&lat=-24.9556&lon=-53.4552&raio=2000');
+  await expect(resposta).toBeOK();
+  const doc=await resposta.json();
   const ponto=doc.resultado.pontos[0];
-  expect(ponto).toBeTruthy();
+  expect(ponto?.procedencia).toBe('oficial');
   const estado={quantidade,erroConsulta:false};
   await page.route('**/api.pse?**',async r=>{
     const rota=new URL(r.request().url()).searchParams.get('rota');

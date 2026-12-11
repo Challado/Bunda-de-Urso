@@ -32,3 +32,31 @@ terceira formas normais em SQLite e PostgreSQL.
   publicação do snapshot pelo coletor, sem agendamento à parte.
 
 Veja [Normalização relacional](docs/NORMALIZACAO_RELACIONAL.md).
+
+## Antes de concluir
+
+- Rode a suíte Python e os testes de navegador com os mesmos comandos do CI.
+
+  ```sh
+  python3 .github/scripts/rodar_suite.py
+  npm ci --ignore-scripts --no-audit --no-fund
+  npx playwright install --with-deps chromium
+  npx playwright test --project="chromium-*"
+  npx playwright test --config=playwright.layouts.config.cjs --project="chromium-*"
+  ```
+
+- Quando a mudança afetar página, CSS ou JavaScript, instale também Firefox e
+  WebKit e rode os projetos desses navegadores definidos nos workflows.
+
+  ```sh
+  npx playwright install --with-deps firefox webkit
+  npx playwright test --project="firefox-*"
+  npx playwright test --config=playwright.layouts.config.cjs --project="firefox-*" --project="webkit-*"
+  ```
+
+- Depois do push, confira os workflows **Validação**, **Navegadores** e
+  **Layouts e interacoes** para o commit publicado. Só declare o trabalho
+  concluído com os três verdes. Corrija qualquer falha antes da próxima tarefa.
+- Nunca pule, desative, marque como `skip` ou afrouxe um teste para deixá-lo
+  verde. Se uma mudança intencional tornar um teste desatualizado, atualize-o
+  no mesmo commit e explique o motivo no `CHANGELOG.md`.
