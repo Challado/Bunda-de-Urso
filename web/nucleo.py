@@ -549,18 +549,11 @@ def _base_meta():
     }
 
 
-def _conn():
+def _conn(*, leitura=False):
     path = config.DB_PATH
     if not dbmod.postgres_ativo() and not os.path.exists(path):
         return None
-    conn = dbmod.connect(path)
-    try:
-        if dbmod.e_postgres(conn):
-            conn.execute("SELECT set_config('statement_timeout', ?, false)", (str(politica_acesso.timeout() * 1000),))
-    except BaseException:
-        conn.close()
-        raise
-    return conn
+    return dbmod.connect(path, leitura=leitura, timeout_ms=politica_acesso.timeout() * 1000)
 
 
 def _headers_radar(meta, status_code):
@@ -1396,7 +1389,7 @@ def handle_request(environ, stdin_bytes=b""):
         ##-- BUNDITA DE URSO #{11} -- Arquivo existente nao comprova banco legivel nem schema inicializado. ##
         conn = None
         try:
-            conn = _conn()
+            conn = _conn(leitura=True)
             pronto = conn is not None and dbmod.esquema_carregado(conn)
             if pronto and dbmod.e_postgres(conn):
                 governanca.aplicar_migracoes(conn)
@@ -1410,7 +1403,15 @@ def handle_request(environ, stdin_bytes=b""):
                 {"status": "not-ready", "motivo": "banco ausente, ilegivel ou nao inicializado"}
         return 200, {"Content-Type": "application/json; charset=utf-8"}, {"status": "ready"}
 
-    conn = _conn()
+    # Essas rotas públicas só consultam. Use o mesmo snapshot do banco para
+    # verificar a validade das projeções e ler seus resultados.
+    consulta_publica = (
+        rota in ("/api/v1/radares", "/api/v1/radares/busca", "/api/v1/status",
+                 "/api/v1/status/leituras", "/api/v1/status/estados")
+        or rota.startswith(("/api/v1/equipamentos/", "/api/v1/status/estados/"))
+        or re.fullmatch(r"/api/v1/radares/(?:P-)?\d+", rota, re.I) is not None
+    )
+    conn = _conn(leitura=consulta_publica)
 
     if conn is None:
         return _erro(503, "snapshot_indisponivel",

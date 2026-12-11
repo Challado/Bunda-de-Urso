@@ -185,3 +185,21 @@ projeções descartáveis, atualizadas na publicação e invalidadas pelas
 alterações do cadastro. A UF, o município e a esfera canônicos continuam
 sendo obtidos das relações de origem. Com o resumo ausente ou vencido,
 as contagens e os detalhes são calculados ao vivo em SQL.
+
+A migração 0025 usa as seguintes dependências nas projeções de consulta:
+
+| Relação | Granularidade e dependência |
+|---|---|
+| `CANONICO_ENTIDADE` | `(tipo, entidade_id)` determina o ID canônico. O ID de destino pode ter vários membros. |
+| `CANONICO_ALIAS_EQUIPAMENTO` | `alias_id` determina o ID canônico. Um ID legado pode resolver o equipamento sem ser membro de um grupo de decisões. |
+| `SEPARACAO_CANONICA` | Uma linha por par ordenado de entidades canônicas e tipo. A chave é `(tipo, canonico_a, canonico_b)`. |
+| `UF_CADASTRAL_PUBLICADA` | `ponto_id` determina a UF publicada do ponto que não tem município resolvido. |
+| `PROJECAO_CONSULTA_INVALIDA` | Uma linha por projeção e transação de origem que a invalidou. A projeção volta a ser válida quando a reconstrução remove essas linhas. |
+
+Cada célula guarda um valor escalar. Os campos que não pertencem à chave
+dependem da chave inteira. Fonte, município, decisões vigentes e evidências
+continuam nas relações de origem. A reconstrução lê o grafo inteiro para
+preservar reversões transitivas e separações. A consulta pública usa um
+snapshot transacional para que validade e linhas materializadas sejam lidas
+na mesma versão da base. Se uma escrita invalidar a projeção, consultas novas
+calculam o resultado ao vivo até a próxima reconstrução.

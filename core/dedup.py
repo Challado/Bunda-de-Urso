@@ -36,9 +36,8 @@ import math
 import re
 import unicodedata
 
-from . import db as dbmod
+from . import db as dbmod, identidade, projecoes_consulta
 from . import geo
-from . import identidade
 from .domains import UFS
 
 __all__ = [
@@ -1114,7 +1113,8 @@ def decidir(conn, candidato_id, decisao, usuario, motivo, observacoes=None,
         })
         conn.execute("UPDATE CANDIDATO_DUPLICIDADE SET estado = ? WHERE id = ?",
                      (_ESTADO_POR_DECISAO[decisao], candidato_id))
-        identidade.VisaoCanonica(conn)
+        identidade.VisaoCanonica(conn, ao_vivo=True)
+        projecoes_consulta.atualizar(conn, incluir_uf=False)
     return decisao_id
 
 
@@ -1245,6 +1245,7 @@ def aplicar(conn, candidato_id=None, usuario=None, agora=None):
                                "decisao_id": dec["id"], "divergencia": div})
         visao = identidade.reconstruir_vinculos(conn)
         _atualizar_canonicos(conn, visao)
+        projecoes_consulta.atualizar(conn)
         for res in resultados:
             if not res["aplicado"]:
                 continue
@@ -1296,6 +1297,7 @@ def reverter_decisao(conn, decisao_id, usuario, motivo=None, agora=None):
         for tabela in ("VINCULO_REGISTRO_OPERACAO", "VINCULO_REGISTRO_TRECHO"):
             cur = conn.execute("DELETE FROM %s WHERE decisao_id=?" % tabela, (decisao_id,))
             removidos += cur.rowcount
+        projecoes_consulta.atualizar(conn)
         estado = dbmod.scalar(conn, "SELECT estado FROM CANDIDATO_DUPLICIDADE WHERE id=?",
                               (dec["candidato_id"],))
     return {"decisao_id": decisao_id, "revertida": True,

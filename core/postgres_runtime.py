@@ -48,9 +48,9 @@ def _parametros(comando):
                   lambda m: "%s" if m[0] == "?" else m[0], texto)
 
 
-def conectar(conector, leitura=False, opcoes=None):
+def conectar(conector, leitura=False, opcoes=None, timeout_ms=None):
     """Abra a base configurada. Falhas não selecionam outro banco."""
-    from psycopg import ClientCursor, IntegrityError, sql
+    from psycopg import ClientCursor, IntegrityError
     from .db import ErroIntegridade
 
     class Cursor(ClientCursor):
@@ -73,17 +73,15 @@ def conectar(conector, leitura=False, opcoes=None):
 
     parametros = dict(caminhos.postgres() if opcoes is None else opcoes)
     esquema = parametros.pop("esquema")
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", esquema):
+        raise ValueError("Nome de esquema PostgreSQL inválido.")
+    options = [parametros.pop("options", ""), f"-c search_path={esquema}", "-c TimeZone=UTC"]
+    if timeout_ms is not None:
+        options.append(f"-c statement_timeout={int(timeout_ms)}")
+    if leitura:
+        options += ["-c default_transaction_read_only=on",
+                    r"-c default_transaction_isolation=repeatable\ read"]
     conn = conector(**parametros, cursor_factory=Cursor, row_factory=_linhas,
-                    autocommit=True)
-    try:
-        conn.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(esquema)))
-        conn.execute("SET TimeZone TO 'UTC'")
-        if leitura:
-            conn.execute("SET default_transaction_read_only TO on")
-        if conn.execute("SELECT current_schema()").fetchone()[0] != esquema:
-            raise RuntimeError("Esquema PostgreSQL ausente ou inacessível. Execute o migrador primeiro.")
-        conn.autocommit = False
-        return conn
-    except BaseException:
-        conn.close()
-        raise
+                    options=" ".join(filter(None, options)), autocommit=False)
+    conn._radar_esquema_leitura = esquema if leitura else None
+    return conn

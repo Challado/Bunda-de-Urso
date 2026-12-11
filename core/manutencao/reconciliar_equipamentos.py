@@ -5,7 +5,7 @@ import datetime
 import json
 from pathlib import Path
 
-from core import caminhos, db, governanca
+from core import caminhos, db, governanca, projecoes_consulta
 from core.contexto_api import operacao_local
 from core.equipamentos import reconciliar
 
@@ -38,6 +38,8 @@ def main(argv=None):
             mapeamentos = reparar(conn)
             resumo = reconciliar(conn)
             resumo["mapeamentos"] = mapeamentos
+            if args.aplicar:
+                projecoes_consulta.atualizar(conn)
             db.verificar_integridade(conn)
             if args.aplicar:
                 conn.commit()

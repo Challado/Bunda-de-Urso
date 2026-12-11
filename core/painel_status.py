@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from . import atualizacoes, caminhos, cobertura_sql, db, fontes_auxiliares, governanca
 from .domains import UFS
 from .identidade import VisaoCanonica, aliases_ponto_sql
+from .projecoes_consulta import atualizar as atualizar_projecoes
 
 NOMES = dict(UFS, AP="Amapá", CE="Ceará", ES="Espírito Santo", GO="Goiás",
              MA="Maranhão", PA="Pará", PB="Paraíba", PR="Paraná", PI="Piauí",
@@ -32,9 +33,9 @@ def _sql_base(conn, hoje, uf=None, *, cache=False):
     from coletor.fontes.inmetro import ColetorINMETRO
 
     visao = VisaoCanonica(conn)
-    aliases, mapa = aliases_ponto_sql(conn, visao)
+    aliases, params_alias = aliases_ponto_sql(conn, visao)
     inmetro = ColetorINMETRO.FONTE["organizacao"]
-    parametros = [mapa]
+    parametros = list(params_alias)
     if cache:
         sql = cobertura_sql.CACHE_UF.format(aliases=aliases, fontes=cobertura_sql.FONTES)
     else:
@@ -95,6 +96,7 @@ def _detalhe(conn, uf, limite, depois, hoje, snapshot_id=None):
 
 
 def atualizar_resumo(conn, snapshot_id):
+    atualizar_projecoes(conn)
     hoje = dt.datetime.now(dt.timezone.utc).isoformat()
     if db.preparar_resumo_cobertura(conn):
         sql, params = _sql_base(conn, hoje)
@@ -106,12 +108,13 @@ def atualizar_resumo(conn, snapshot_id):
 def aquecer_resumo(conn):
     """Prepara a projeção após a instalação ou a invalidação entre snapshots."""
     hoje = dt.datetime.now(dt.timezone.utc).isoformat()
-    if db.ler_resumo_cobertura(conn, hoje) is not None:
-        return
-    snapshot_id = db.ultimo_snapshot_cobertura(conn)
-    if snapshot_id is not None:
-        with db.operacao_atomica(conn):
-            atualizar_resumo(conn, snapshot_id)
+    with db.operacao_atomica(conn):
+        if db.ler_resumo_cobertura(conn, hoje) is None:
+            snapshot_id = db.ultimo_snapshot_cobertura(conn)
+            if snapshot_id is not None:
+                atualizar_resumo(conn, snapshot_id)
+                return
+        atualizar_projecoes(conn)
 
 
 def cobertura(conn, uf=None, limite=100, depois=0):

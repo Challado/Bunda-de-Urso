@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## Identidade canônica e busca cadastral
+
+- Materialize os grupos de pontos e equipamentos e as separações aprovadas. A migração 0025 preenche as projeções e as consultas leem apenas os membros pertinentes ao resultado. Decisões, coletas e alterações de origem invalidam a projeção na mesma transação.
+- Indexe a UF que a fonte publicou para pontos sem município. A busca mantém a precedência do município, do documento e da abrangência da fonte.
+- Aplique os parâmetros de sessão no início da conexão PostgreSQL e reúna as verificações do catálogo em uma consulta por conexão pública de leitura.
+
 ## Desempenho de fontes e cobertura
 
 - Mostre uma entrada por recurso, com o artefato mais recente e a última confirmação. Vincule as recoletas sem alteração à publicação que confirmaram.

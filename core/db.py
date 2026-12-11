@@ -60,17 +60,21 @@ def confirmar(conn):
         conn.commit()
 
 
-def _servico_postgres(path, *, leitura=False):
+def _servico_postgres(path, *, leitura=False, timeout_ms=None):
     from .postgres_runtime import conectar
 
     if path is not None:
         raise ValueError("Uma instalação PostgreSQL usa o banco de radar.conf, sem arquivo --db.")
-    return conectar(connect_postgres, leitura=leitura)
+    return conectar(connect_postgres, leitura=leitura, timeout_ms=timeout_ms)
 
 
-def connect(path=None, *, uri=False):
+def connect(path=None, *, uri=False, leitura=False, timeout_ms=None):
     if postgres_ativo():
-        return _servico_postgres(path)
+        return _servico_postgres(path, leitura=leitura, timeout_ms=timeout_ms)
+    if leitura:
+        conn = connect_sqlite_readonly(path or caminhos.banco())
+        conn.execute("BEGIN")
+        return conn
     return connect_sqlite(path, uri=uri)
 
 
@@ -140,14 +144,43 @@ def limite_sql(conn, limite):
     return limite or (None if e_postgres(conn) else -1)
 
 
+def _catalogo_leitura(conn):
+    esquema = getattr(conn, "_radar_esquema_leitura", None)
+    if esquema is None:
+        return None
+    catalogo = getattr(conn, "_radar_catalogo", None)
+    if catalogo is None:
+        # Uma vez por conexão de leitura. O catálogo e as consultas veem o
+        # mesmo snapshot. Conexões de DDL continuam consultando o estado atual.
+        linhas = list(conn.execute("""
+            SELECT c.relname, array_agg(a.attname::text ORDER BY a.attnum)
+            FROM pg_namespace n
+            LEFT JOIN pg_class c ON c.relnamespace=n.oid AND c.relkind IN ('r','p')
+            LEFT JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+            WHERE n.nspname=? AND has_schema_privilege(n.oid, 'USAGE')
+            GROUP BY c.relname
+        """, (esquema,)))
+        if not linhas:
+            raise RuntimeError("Esquema PostgreSQL ausente ou inacessível. Execute o migrador primeiro.")
+        catalogo = {nome: tuple(colunas) for nome, colunas in linhas if nome is not None}
+        conn._radar_catalogo = catalogo
+    return catalogo
+
+
 def tabela_existe(conn, tabela):
     if e_postgres(conn):
+        catalogo = _catalogo_leitura(conn)
+        if catalogo is not None:
+            return tabela.lower() in catalogo
         return bool(scalar(conn, "SELECT to_regclass(?) IS NOT NULL", (tabela.lower(),)))
     return bool(scalar(conn, "SELECT 1 FROM sqlite_master WHERE type='table' AND upper(name)=?", (tabela.upper(),)))
 
 
 def colunas(conn, tabela):
     if e_postgres(conn):
+        catalogo = _catalogo_leitura(conn)
+        if catalogo is not None:
+            return list(catalogo.get(tabela.lower(), ()))
         return [r[0] for r in conn.execute(
             "SELECT column_name FROM information_schema.columns "
             "WHERE table_schema=current_schema() AND table_name=? ORDER BY ordinal_position",
@@ -452,7 +485,63 @@ def preparar_resumo_cobertura(conn):
     if not tabela_existe(conn, "MIGRACAO_GOVERNANCA") or not scalar(conn,
             "SELECT 1 FROM MIGRACAO_GOVERNANCA WHERE versao='0024'"):
         return False
+    return travar_projecoes(conn)
+
+
+def travar_projecoes(conn):
     return not e_postgres(conn) or scalar(conn, "SELECT pg_try_advisory_xact_lock(792078962)")
+
+
+def projecoes_validas(conn):
+    if not tabela_existe(conn, "PROJECAO_CONSULTA_INVALIDA"):
+        return set()
+    invalidas = {r[0] for r in conn.execute("""
+        SELECT 'identidade' WHERE EXISTS (
+            SELECT 1 FROM PROJECAO_CONSULTA_INVALIDA WHERE nome='identidade'
+        )
+        UNION ALL
+        SELECT 'uf_cadastral' WHERE EXISTS (
+            SELECT 1 FROM PROJECAO_CONSULTA_INVALIDA WHERE nome='uf_cadastral'
+        )
+    """)}
+    return {"identidade", "uf_cadastral"} - invalidas
+
+
+def gravar_projecao_identidade(conn, grupos, aliases_legados, separacoes):
+    def substituir(tabela, colunas, tipos, linhas):
+        conn.execute(f"DELETE FROM {tabela}")
+        if not linhas:
+            return
+        prefixo = f"INSERT INTO {tabela} ({colunas})"
+        if e_postgres(conn):
+            arrays = ", ".join(f"CAST(? AS {tipo}[])" for tipo in tipos)
+            conn.execute(f"{prefixo} SELECT * FROM unnest({arrays})", [list(c) for c in zip(*linhas)])
+        else:
+            params = ", ".join("?" for _ in tipos)
+            conn.executemany(f"{prefixo} VALUES ({params})", linhas)
+
+    substituir("CANONICO_ENTIDADE", "tipo, entidade_id, canonico_id", ("text", "bigint", "bigint"),
+               [(tipo, eid, cid) for tipo, por_cid in grupos.items()
+                for cid, membros in por_cid.items() for eid in membros])
+    substituir("CANONICO_ALIAS_EQUIPAMENTO", "alias_id, canonico_id", ("bigint", "bigint"),
+               list(aliases_legados.items()))
+    substituir("SEPARACAO_CANONICA", "tipo, canonico_a, canonico_b", ("text", "bigint", "bigint"),
+               [(tipo, a, b) for tipo, pares in separacoes.items() for a, b in pares])
+    marcar_projecao_valida(conn, "identidade")
+
+
+def marcar_projecao_valida(conn, nome):
+    conn.execute("DELETE FROM PROJECAO_CONSULTA_INVALIDA WHERE nome=?", (nome,))
+
+
+def limpar_invalidacoes_projecoes(conn):
+    conn.execute("DELETE FROM PROJECAO_CONSULTA_INVALIDA")
+
+
+def gravar_uf_cadastral(conn, sql):
+    conn.execute("DELETE FROM UF_CADASTRAL_PUBLICADA")
+    conn.execute(sql)
+    marcar_projecao_valida(conn, "uf_cadastral")
 
 
 def gravar_resumo_cobertura(conn, snapshot_id, resumo, calculado_em):

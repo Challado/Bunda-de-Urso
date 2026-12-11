@@ -91,6 +91,7 @@ def equipamentos_relacionados(conn, eid, visao):
                 conjunto.add(valor)
     if len(modelos) > 1 or len(fabricantes) > 1:
         return {}
+    visao.precarregar("equipamento", (row["id"] for row in candidatos))
     membros = set(visao.membros("equipamento", eid))
     relacionados = {}
     for row in candidatos:
@@ -160,6 +161,8 @@ def correspondencias_por_local(conn, pid, visao):
                       WHERE v.registro_id=r.id AND v.velocidade_kmh=?)
         """ + (' AND '+' AND '.join(clausulas) if clausulas else '')
     rows = db.query_all(conn,sql,[origem['municipio_id'],origem['via_id'],origem['km'],pid,next(iter(velocidades))]+params)
+    visao.precarregar("ponto", (row["ponto_id"] for row in rows))
+    visao.precarregar("equipamento", (row["equipamento_id"] for row in rows))
     candidatos = {}
     desconhecido = db.domain_id(conn,'TIPO_RADAR','desconhecido',criar=False)
     for row in rows:

@@ -42,6 +42,9 @@ def preparar_origem(origem, destino):
         if not db.esquema_carregado(copia):
             raise ErroMigracao("A origem não contém o esquema canônico do Radar Brasil.")
         governanca.aplicar_migracoes(copia)
+        from core.projecoes_consulta import atualizar
+        with db.operacao_atomica(copia):
+            atualizar(copia)
         db.limpar_resumo_cobertura(copia)
         verificar_sqlite(copia)
 
@@ -230,13 +233,15 @@ def importar(origem, destino, esquema, simular=False, progresso=None, *, recriar
         colunas, ordem = catalogo_postgres(destino, esquema)
         conferir_colunas(origem, nomes, colunas)
 
-        # A cópia já contém a fila de eventos e os ponteiros de confirmação.
-        # Suspenda somente os gatilhos que os reconstruiriam durante a cópia.
+        # A cópia já contém as filas, as confirmações e o estado das projeções.
+        # Retire o estado inicial do destino e preserve o estado da origem.
+        db.limpar_invalidacoes_projecoes(destino)
         gatilhos = list(destino.execute("""
             SELECT c.relname, t.tgname FROM pg_trigger t
             JOIN pg_class c ON c.oid=t.tgrelid
             WHERE c.relnamespace=%s::regnamespace AND NOT t.tgisinternal
-              AND (left(t.tgname, 9)='traseiro_' OR left(t.tgname, 12)='confirmacao_')
+              AND (left(t.tgname, 9)='traseiro_' OR left(t.tgname, 12)='confirmacao_'
+                   OR t.tgname='projecao_consulta_invalidar')
         """, (esquema,)))
         for tabela, gatilho in gatilhos:
             destino.execute(sql.SQL("ALTER TABLE {} DISABLE TRIGGER {}").format(

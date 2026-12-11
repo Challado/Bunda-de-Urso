@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from . import db, dedup, identidade
+from . import db, dedup, identidade, projecoes_consulta
 
 VERSAO = 'recoleta-exata-1'
 VERSAO_LOCAL_INMETRO = 'recoleta-local-inmetro-1'
@@ -193,7 +193,7 @@ def recuperar(conn, *, somente_local_inmetro=False):
                 conn.execute('SELECT pg_advisory_xact_lock(1919247471, ?)', (fid,))
         if db.scalar(conn, 'SELECT 1 FROM REGRA_DEDUPLICACAO WHERE versao=?', (versao,)):
             return {'pontos': 0, 'trechos': 0, 'ja_aplicado': True}
-        visao = identidade.VisaoCanonica(conn)
+        visao = identidade.VisaoCanonica(conn, ao_vivo=True)
         grupos = defaultdict(dict)
         historico = []
         locais = {}
@@ -277,7 +277,7 @@ def recuperar(conn, *, somente_local_inmetro=False):
                      agora,json.dumps(propostas[(r[1],r[2])][2])) for r in criados]
         _lote(conn,'DECISAO_DUPLICIDADE',
               ('candidato_id','decisao','ator','fundamentacao','decidida_em','observacoes'),decisoes)
-        visao_final = identidade.VisaoCanonica(conn)
+        visao_final = identidade.VisaoCanonica(conn, ao_vivo=True)
         # Todos os vínculos originais ficam intactos. A projeção canônica
         # usa as decisões e os membros completos de cada grupo.
         for tipo, (tabela, coluna) in identidade.TIPOS.items():
@@ -312,6 +312,7 @@ def recuperar(conn, *, somente_local_inmetro=False):
         _lote(conn,'RADAR_ALTERACAO',('ponto_id','quem_rotulo','quando','tipo','motivo','campos_json'),eventos)
         quantidade = len(criados)
         trechos = 0 if somente_local_inmetro else recuperar_trechos(conn)
+        projecoes_consulta.atualizar(conn)
     return {'pontos': quantidade, 'trechos': trechos, 'ja_aplicado': False}
 
 

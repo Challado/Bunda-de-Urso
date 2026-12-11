@@ -175,6 +175,9 @@ def aplicar_migracoes(conn):
             conn.execute(
                 "INSERT INTO MIGRACAO_GOVERNANCA (versao, aplicada_em) "
                 "VALUES (?, ?)", (versao, _agora()))
+            if versao == "0025":
+                from .projecoes_consulta import atualizar
+                atualizar(conn)
             conn.commit()
         except BaseException:
             conn.rollback()
@@ -204,6 +207,9 @@ def atualizar_esquema_postgres(conn):
             conn.execute(caminho.read_text(encoding="utf-8"))
             conn.execute("INSERT INTO MIGRACAO_GOVERNANCA(versao,aplicada_em) VALUES (?,?)",
                          (versao, _agora()))
+            if versao == "0025":
+                from .projecoes_consulta import atualizar
+                atualizar(conn)
     garantir_esquema(conn)
     dbmod.verificar_integridade(conn)
     conn.commit()

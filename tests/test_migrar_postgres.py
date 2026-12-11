@@ -56,6 +56,70 @@ class MigrarPostgresTest(unittest.TestCase):
     def esquema_existe(self):
         return self.pg.execute("SELECT to_regnamespace(%s) IS NOT NULL", (self.esquema,)).fetchone()[0]
 
+    def test_consultas_publicas_indexadas_com_vinte_mil_decisoes(self):
+        from psycopg import Connection
+        from psycopg.conninfo import conninfo_to_dict
+        from core import caminhos, config, postgres_runtime
+        from core.identidade import VisaoCanonica
+        from tests.test_projecoes_consulta import cadastrar_volume_postgres
+        from web import nucleo
+
+        with closing(db.connect_readonly(self.copia)) as origem:
+            importar(origem, self.pg, self.esquema)
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        comandos = []
+
+        class ConexaoMedida(Connection):
+            def execute(self, query, params=None, **kwargs):
+                comandos.append(str(query).lower())
+                return super().execute(query, params, **kwargs)
+
+        def rota(caminho, consulta=""):
+            status, _, corpo = nucleo.handle_request({
+                "REQUEST_METHOD": "GET", "PATH_INFO": caminho, "QUERY_STRING": consulta,
+            })
+            self.assertEqual(status, 200)
+            dados = json.loads(corpo)
+            dados.pop("consultado_em")
+            dados["base"].pop("idade_snapshot_segundos", None)
+            return dados
+
+        with closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as escrita:
+            cadastrar_volume_postgres(escrita, 20_000)
+            with (patch.object(caminhos, "motor_banco", return_value="postgres"),
+                  patch.object(caminhos, "postgres", return_value=opcoes),
+                  patch.object(config, "DB_PATH", None),
+                  patch.object(db, "connect_postgres", side_effect=ConexaoMedida.connect)):
+                casos = [("/api/v1/radares/P-225", ""), ("/api/v1/radares/busca", "uf=MG&limite=200")]
+                ao_vivo = [rota(*caso) for caso in casos]
+                self.assertTrue(any("decisao_duplicidade_vigente" in sql for sql in comandos))
+                escrita.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0025'")
+                governanca.atualizar_esquema_postgres(escrita)
+                for caso, esperado in zip(casos, ao_vivo):
+                    comandos.clear()
+                    self.assertEqual(rota(*caso), esperado)
+                    self.assertFalse(any("decisao_duplicidade_vigente" in sql or
+                                         "select distinct v.ponto_id" in sql or
+                                         "select distinct v.equipamento_id" in sql for sql in comandos))
+                    self.assertEqual(sum("from pg_namespace" in sql for sql in comandos), 1)
+                    self.assertFalse(any("information_schema" in sql or "to_regclass" in sql
+                                         or "current_schema()" in sql or "set_config(" in sql
+                                         for sql in comandos))
+
+            with closing(postgres_runtime.conectar(db.connect_postgres, leitura=True, opcoes=opcoes,
+                                                    timeout_ms=17000)) as leitura:
+                self.assertEqual(db.scalar(leitura, "SHOW statement_timeout"), "17s")
+                self.assertEqual(db.scalar(leitura, "SHOW transaction_read_only"), "on")
+                visao = VisaoCanonica(leitura)
+                self.assertTrue(visao.materializada)
+                escrita.execute("UPDATE DECISAO_DUPLICIDADE SET revertida_em='2026-12-02' WHERE id=1")
+                escrita.commit()
+                self.assertEqual(visao.canonico("ponto", 2), 1)
+            with closing(postgres_runtime.conectar(db.connect_postgres, leitura=True, opcoes=opcoes)) as leitura:
+                visao = VisaoCanonica(leitura)
+                self.assertFalse(visao.materializada)
+                self.assertEqual(visao.canonico("ponto", 2), 2)
+
     def test_copia_simula_publica_preserva_e_recusa_repeticao(self):
         with closing(db.connect_readonly(self.copia)) as c:
             totais = importar(c, self.pg, self.esquema, simular=True)
@@ -133,6 +197,7 @@ class MigrarPostgresTest(unittest.TestCase):
             importar(origem, self.pg, self.esquema)
         self.pg.execute(self.sql.SQL("SET search_path TO {}").format(self.sql.Identifier(self.esquema)))
         try:
+            self.pg.execute("DROP TRIGGER projecao_consulta_invalidar ON PAYLOAD_FONTE")
             self.pg.execute("ALTER TABLE PAYLOAD_FONTE DROP COLUMN uf_publicada_sigla, DROP COLUMN serie_cadastral")
             exemplos = ('{" UF ": " go ", "NumeroSerie": " s123 "}',
                         '{"UF": "XX", "Sigla UF": "PR", "NumeroSerie": "", "EQUIPAMENTO": "x321"}',
@@ -168,8 +233,9 @@ class MigrarPostgresTest(unittest.TestCase):
             fonte_prf = dados.fonte("PRF")
             registro = dados.registro(dados.artefato(dados.recurso(fonte_prf)), {"codigo": "RAL001"})
             portatil = inserir_normalizado(conn, registro, {"tipo_radar": "portatil"}, fonte_prf)["ponto_id"]
+            conn.execute("DROP TRIGGER projecao_consulta_invalidar ON RECURSO_FONTE")
             conn.execute("ALTER TABLE RECURSO_FONTE DROP COLUMN uf_publicacao_sigla")
-            conn.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0019'")
+            conn.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao IN ('0019','0025')")
             conn.commit()
 
             governanca.atualizar_esquema_postgres(conn)
