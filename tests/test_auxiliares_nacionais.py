@@ -101,4 +101,6 @@ class TestAuxiliaresNacionais(BaseDedup):
         self.assertEqual([f["secundaria"] for f in nacionais], [False, True])
         for f in nacionais:
             self.assertTrue(f["nacional"]["ativo"])
+            self.assertEqual(f["ufs"], [])
+            self.assertEqual(f["intervalo_segundos"], 604800)
             self.assertNotIn(f["nome"], {r["fonte"] for r in painel["coletores"]})

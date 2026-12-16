@@ -249,7 +249,8 @@ def coletores(conn, agenda=None, *, diagnostico=True):
         if cls:
             urls = (cls.FONTE["url_institucional"], cls.RECURSO["url_recurso"])
             auxiliares.append(dict(nome=leitor["fonte"], nacional=_leitor_publico(leitor, urls),
-                                   secundaria=cls.SECUNDARIO))
+                                   secundaria=cls.SECUNDARIO, ufs=[],
+                                   intervalo_segundos=leitor["intervalo_s"]))
     if not diagnostico:
         leitores = [r for r in leitores if (r["fonte"], r["recurso"]) not in nacionais]
     resultado = {"gerado_em": atualizacoes.agora(), "total": len(leitores),
