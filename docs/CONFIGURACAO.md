@@ -423,6 +423,45 @@ access_log /var/log/nginx/radar-etag.log radar_etag if=$radar_etag_bloqueado;
 Essa linha registra apenas o evento de bloqueio, sem parâmetros da URL,
 tokens ou valores de ETag. O arquivo adicional precisa de rotação própria.
 
+## Cruzamento nacional de fontes auxiliares
+
+O `cron tick` existente consulta as duas fontes semanalmente. As entradas
+`osm` e `recurso_multa` vêm ativas em `coletor/agenda.py`. Podem receber
+`ativo` e `intervalo_s` em `coletor/agenda.json` e regras de rede na seção
+`[consultas]` de `radar.conf`. A coleta ocorre em segundo plano.
+
+- **OpenStreetMap** busca radares de velocidade no recorte brasileiro da
+  [API Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API).
+  O limite padrão do pedido HTTP é 150 segundos. O coletor recusa respostas
+  parciais sinalizadas por `remark`. Dados © colaboradores do OpenStreetMap,
+  [ODbL 1.0](https://www.openstreetmap.org/copyright).
+- **Recurso de Multa** consulta o [mapa nacional](https://recursodemulta.com.br/radares)
+  pelo [JSON do mapa](https://recursodemulta.com.br/data/radares-map.json).
+  Considera somente radares fixos e semáforos com radar. Revalida a cópia
+  local por ETag e Last-Modified quando disponíveis. Um HTTP 304 permite
+  refazer o cruzamento sem baixar o arquivo novamente.
+
+Para antecipar as leituras, na raiz da instalação, execute na ordem abaixo.
+
+```bash
+runuser -u www-data -- ./api.pse sync --fonte osm
+runuser -u www-data -- ./api.pse sync --fonte recurso_multa
+```
+
+O relatório fica em `[dados] dir/fontes-auxiliares/<fonte>/candidatos.json`.
+Cada leitura compara as posições com os pontos visíveis dentro de
+`[governanca] raio_correspondencia_m`. Primeiro vêm os oficiais com publicação
+comprovada, depois os demais cadastros visíveis. O Recurso de Multa também
+consulta a última leitura nacional válida do OSM quando falta um vizinho no
+cadastro. Dentro de cada grupo, vence a menor distância e, em caso de empate,
+o menor identificador. Se ainda não houve sucesso do OSM, `osm_id` fica nulo.
+
+O campo `proximo` indica uma sugestão para conferência. `sem_vizinho` conta
+observações sem candidato próximo. Esse número pode incluir posições repetidas
+e divergências entre levantamentos. Os dois leitores preservam evidências
+no banco e os arquivos brutos no cache. Não alteram coordenadas oficiais,
+limites de velocidade, decisões de moderação, fila do Bundita ou mapa público.
+
 ## Coleta e conferência com o MapaRadar
 
 A ferramenta local `extrair_maparadar` obtém as coordenadas e os campos

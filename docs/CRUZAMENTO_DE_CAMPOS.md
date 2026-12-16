@@ -252,13 +252,17 @@ as fontes já integradas, incluindo a Setran de Curitiba.
 
 ## F15 — OpenStreetMap / Overpass (complementar, NÃO oficial)
 
-`ColetorOSM`: Overpass API (`highway=speed_camera`; `enforcement=maxspeed`).
-Base colaborativa (ODbL 1.0). Serve para **sugerir** pontos candidatos e
-complementar posição, com qualidade marcada e nunca como confirmação
-governamental. Câmeras de semáforo / luz vermelha (`traffic_signals`,
-`red_light_camera`) **não** são radares de velocidade e são descartadas. O
-ID do OSM é guardado como `osm:<node|way|relation>/<id>`. fonte **desligada
-por padrão** na agenda (`ativo: False`, opt-in).
+`ColetorOSMNacional` consulta a área do Brasil no Overpass. Reaproveita a
+leitura regional de `ColetorOSM` e mantém um histórico documental separado.
+A coleta preserva a atribuição aos colaboradores do OpenStreetMap (ODbL 1.0),
+o identificador `osm:<node|way|relation>/<id>`, a versão e a data disponíveis.
+Exclui câmeras de placa e de sinal vermelho. Centros de vias e relações são
+referências aproximadas.
+
+O Recurso de Multa serve como fonte secundária. Uma mesma posição repetida
+nas duas fontes permanece uma sugestão. A coincidência não comprova que
+os levantamentos são independentes, nem confirma velocidade, funcionamento
+ou aferição. Consulte a [ordem de comparação](CONFIGURACAO.md#cruzamento-nacional-de-fontes-auxiliares).
 
 ---
 

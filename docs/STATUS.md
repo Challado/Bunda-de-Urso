@@ -59,7 +59,12 @@ da planilha mantém a data original. Consulte os equipamentos no leitor
 do DNIT Multas. Se ambos falharem, o painel mostra o erro. Veja os
 [critérios da contingência](DNIT_EQUIPAMENTOS_COMPLEMENTO.md#indisponibilidade-da-planilha-pncv).
 
-**Fontes auxiliares** abre uma seção separada por fonte e UF. O MapaRadar
+**Fontes auxiliares** separa as leituras nacionais do OpenStreetMap e do
+Recurso de Multa das coletas por UF. As nacionais mostram intervalo, última
+tentativa, último sucesso, posições aceitas e links da fonte. O resultado
+`documentado` indica que as evidências estão disponíveis para
+[cruzamento](CONFIGURACAO.md#cruzamento-nacional-de-fontes-auxiliares).
+O MapaRadar
 mostra a última tentativa, a última leitura bem-sucedida, a próxima coleta
 prevista, contagens por categoria, URLs e histórico recente. O rodízio consulta
 uma UF a cada 53 minutos pelo `cron tick` já instalado. Os marcadores ficam

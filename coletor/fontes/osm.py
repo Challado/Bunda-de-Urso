@@ -4,8 +4,7 @@
 O OSM e uma base colaborativa (licenca ODbL 1.0): serve para SUGERIR pontos
 candidatos e complementar posicao com qualidade indicada, nunca como
 confirmacao governamental (spec 17.2 / 17.4).  Este coletor NAO faz parte da
-lista de fontes oficiais e seus registros saem marcados como
-"nao_confirmado".
+lista de fontes oficiais. Suas posições são registradas como "nao_confirmada".
 
 Evidencia coletada em 10/10/2026 (POST data=<query> em
 https://overpass-api.de/api/interpreter, User-Agent "RadarBrasil/1.0",
@@ -25,18 +24,15 @@ Regras implementadas:
   - id OSM guardado JUNTO com o tipo de elemento: "osm:<node|way|relation>/<id>"
     (ids de tipos diferentes nunca colidem) + versao/data quando houver;
   - respeita rate limit: backoff exponencial e Retry-After em 429/5xx;
-  - area limitada a uma bbox (nao faz consulta global);
+  - área brasileira limitada por ISO 3166-1 ou por caixa explícita;
   - atribuicao ODbL nos metadados (FONTE.licenca + campo ATRIBUICAO).
 """
 import json
-import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
-from core import config
 from coletor import http
 from coletor.base import ColetorBase
+from .auxiliares import ColetorCandidatos
 from coletor.fontes import normalizacao as nz
 
 ATRIBUICAO = "(c) OpenStreetMap contributors, ODbL 1.0"
@@ -62,6 +58,7 @@ def _espera_backoff(tentativa, retry_after=None):
 
 
 class ColetorOSM(ColetorBase):
+    """Importador regional. A agenda nacional usa ColetorOSMNacional."""
 
     FONTE = {
         "nome": "OpenStreetMap / Overpass - radares de velocidade (complementar)",
@@ -87,35 +84,31 @@ class ColetorOSM(ColetorBase):
     }
 
     ENDPOINT = RECURSO["url_recurso"]
-    TENTATIVAS = 3
-    # bbox de teste (Sao Paulo).  Nao fazer consulta global (spec 17.5).
-    BBOX_TESTE = (-23.70, -46.80, -23.45, -46.45)
+    BBOX_PADRAO = (-23.70, -46.80, -23.45, -46.45)
 
     @classmethod
     def resolver_url(cls):
         return cls.ENDPOINT
 
-    # -- consulta ----------------------------------------------------------
     def montar_query(self, bbox=None):
-        sul, oeste, norte, leste = bbox or self.BBOX_TESTE
-        area = "(%.2f,%.2f,%.2f,%.2f)" % (sul, oeste, norte, leste)
+        bbox = bbox or self.BBOX_PADRAO
+        if bbox is None:
+            limite = 'area["ISO3166-1"="BR"]["admin_level"="2"]->.br;'
+            area = "(area.br)"
+        else:
+            limite = ""
+            area = "(%.2f,%.2f,%.2f,%.2f)" % tuple(bbox)
         return (
-            "[out:json][timeout:25];\n"
-            "(\n"
-            "  node[\"highway\"=\"speed_camera\"]%s;\n"
-            "  way[\"highway\"=\"speed_camera\"]%s;\n"
-            "  relation[\"highway\"=\"speed_camera\"]%s;\n"
-            "  relation[\"type\"=\"enforcement\"]%s;\n"
-            ");\n"
-            "out meta center;\n" % (area, area, area, area)
+            f'[out:json][timeout:120];\n{limite}\n(\n'
+            f' nwr["highway"="speed_camera"]{area};\n'
+            f' relation["type"="enforcement"]["enforcement"~"^(maxspeed|speed|average_speed)"]{area};\n'
+            ');\nout meta center;\n'
         )
 
-    def _consultar_overpass(self, query, bbox=None):
-        """POST na Overpass via coletor.http (retry/Retry-After no downloader)."""
-        corpo = urllib.parse.urlencode({"data": query}).encode("utf-8")
-        baixado, _headers, _url_final = http.baixar(
-            self.ENDPOINT, method="POST", data=corpo)
-        return baixado
+    def _consultar_overpass(self, query):
+        url = self.ENDPOINT + "?" + urllib.parse.urlencode({"data": query})
+        corpo, _, _ = http.baixar(url, timeout=150, tentativas=2)
+        return corpo
 
     # -- carregar ----------------------------------------------------------
     def carregar(self, origem):
@@ -147,6 +140,8 @@ class ColetorOSM(ColetorBase):
     def _parse(conteudo):
         dados = json.loads(conteudo.decode("utf-8-sig"))
         if isinstance(dados, dict):
+            if dados.get("remark"):
+                raise ValueError("Resposta incompleta do Overpass: " + str(dados["remark"])[:200])
             return dados.get("elements", [])
         return dados
 
@@ -171,9 +166,9 @@ class ColetorOSM(ColetorBase):
             if str(tags.get(chave) or "").strip().lower() in (
                     "alpr", "anpr", "plate", "plate_reader"):
                 return None
+        if any(t in enf for t in _ENFORCEMENT_NAO_VELOCIDADE):
+            return None
         if hw == "speed_camera":
-            if any(t in enf for t in _ENFORCEMENT_NAO_VELOCIDADE):
-                return None            # semaforo/luz vermelha, nao velocidade
             return "speed_camera"
         if tipo == "enforcement":
             if any(enf == t or enf.startswith(t)
@@ -203,7 +198,7 @@ class ColetorOSM(ColetorBase):
             if tags.get(chave):
                 return None
         lat, lon, qualidade = self._coordenadas(raw)
-        if lat is None or lon is None:
+        if lat is None or lon is None or not (-34 <= lat <= 6 and -74 <= lon <= -28):
             return None
         return {
             "procedencia": "comunitaria",
@@ -234,3 +229,24 @@ class ColetorOSM(ColetorBase):
                             "oficial; highway=%s" % (tags.get("highway")
                                                      or tags.get("type"))),
         }
+
+
+class ColetorOSMNacional(ColetorCandidatos, ColetorOSM):
+    """Reutiliza a leitura do Overpass, com ingestão exclusivamente documental."""
+    CHAVE = "osm"
+    BBOX_PADRAO = None
+    RECURSO = dict(ColetorOSM.RECURSO, nome="Overpass - fiscalização de velocidade no Brasil")
+
+    def coordenadas(self, raw):
+        return self._coordenadas(raw)[:2]
+
+    def validar_coleta(self, conteudo, registros):
+        filtrados = []
+        for i, raw in enumerate(registros):
+            if (not isinstance(raw, dict) or raw.get("type") not in ("node", "way", "relation")
+                    or type(raw.get("id")) is not int or raw["id"] <= 0):
+                raise ValueError("Elemento Overpass sem identidade válida.")
+            if self.normalizar(i, raw) is not None:
+                filtrados.append(raw)
+        registros[:] = filtrados
+        super().validar_coleta(conteudo, registros)

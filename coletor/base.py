@@ -342,6 +342,9 @@ class ColetorBase(object):
                           (registro_id,))
         dbmod.registrar_erro_validacao(self.conn, registro_id, exec_id, codigo, descricao)
 
+    def registrar_documentos(self, artefato_id, lote):
+        dbmod.inserir_documentos(self.conn, artefato_id, lote)
+
     def _ingerir_registros(self, conteudo, ext, mime, registros, exec_id,
                            recurso_id, publicar=True, fonte_id=None):
         """Ingere uma lista de registros ja parseados (nucleo reutilizavel).
@@ -367,7 +370,7 @@ class ColetorBase(object):
             for raw in registros:
                 texto = json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
                 lote.append((self.identificador(raw), sha256_bytes(texto.encode("utf-8")), texto))
-            dbmod.inserir_documentos(self.conn, artefato_id, lote)
+            self.registrar_documentos(artefato_id, lote)
             documentos = len(lote)
             individuais = ()
         for idx, raw in enumerate(individuais):

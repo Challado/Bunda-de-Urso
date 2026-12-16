@@ -303,6 +303,23 @@
       const box=el('details',null,'grupo-leitores fonte-leitores');
       box.dataset.chave='fonte:'+fonte.nome;
       const conteudo=el('div',null,'filhos-leitores');
+      if(fonte.nacional){
+        const r=fonte.nacional, titulo=el('summary',fonte.nome+' ');
+        const estado=r.ativo?(estadosLeitura[r.estado]||r.estado):'Desativado';
+        titulo.append(el('span',estado,'selo '+(['erro','interrompido'].includes(r.estado)?'falha':'espera')));
+        const papel=fonte.secundaria?'Fonte secundária.':'Fonte complementar.';
+        conteudo.append(el('p',papel+' Cruzamento nacional para conferência. As posições não alteram o cadastro oficial.','suave'));
+        conteudo.append(campos([
+          ['Intervalo de coleta',numero(r.intervalo_s/3600)+' h'],
+          ['Última tentativa',data(r.ultima_tentativa?.iniciada_em)],
+          ['Última leitura bem-sucedida',data(r.ultimo_sucesso?.terminada_em)],
+          ['Posições aceitas na última tentativa',quantidade(r.ultima_tentativa?.linhas_validas)],
+        ]));
+        conteudo.append(link('Página da fonte',r.url_institucional),document.createTextNode(' · '),link('Recurso consultado',r.url_recurso));
+        box.append(titulo,conteudo);
+        caixas.push(box);
+        continue;
+      }
       const falhas=fonte.ufs.filter(uf=>['erro','interrompido','parcial','sem_dados'].includes(uf.estado)).length;
       const titulo=el('summary',fonte.nome+' ');
       titulo.append(el('span',numero(fonte.ufs.length)+' UFs','selo'));

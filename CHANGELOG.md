@@ -1,5 +1,15 @@
 # Histórico de alterações
 
+## Fontes auxiliares nacionais
+
+- Ative a leitura semanal do OpenStreetMap para o Brasil e a comparação
+  secundária com o Recurso de Multa. Preserve a importação regional do OSM.
+- Guarde evidências e posições não confirmadas. Priorize o cadastro oficial
+  comprovado, respeite a moderação e gere relatórios locais sem publicar
+  duplicatas nem alterar a fila do Bundita.
+- Exiba os dois leitores em Fontes auxiliares. O teste de navegador agora
+  confere as três seções e continua verificando as 27 UFs do MapaRadar.
+
 ## Leituras federais da ANTT e do DNIT
 
 - Leia as placas de velocidade da ANTT em CSV, JSON ou KMZ. Valide os

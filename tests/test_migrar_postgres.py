@@ -56,6 +56,17 @@ class MigrarPostgresTest(unittest.TestCase):
     def esquema_existe(self):
         return self.pg.execute("SELECT to_regnamespace(%s) IS NOT NULL", (self.esquema,)).fetchone()[0]
 
+    def test_cruzar_fontes_auxiliares_no_postgres(self):
+        from psycopg.conninfo import conninfo_to_dict
+        from core import postgres_runtime
+        from tests.test_auxiliares_nacionais import conferir_cruzamento
+
+        with closing(db.connect_sqlite_readonly(self.copia)) as origem:
+            importar(origem, self.pg, self.esquema)
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        with closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as conn:
+            conferir_cruzamento(self, conn, self.origem.parent)
+
     def test_sinalizacao_da_antt_em_lotes_no_postgres(self):
         from psycopg.conninfo import conninfo_to_dict
         from coletor.fontes.antt_sinalizacao import ColetorANTTSinalizacao

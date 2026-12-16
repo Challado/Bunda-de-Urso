@@ -173,9 +173,13 @@ def coletores(conn, agenda=None, *, diagnostico=True):
         LEFT JOIN ULTIMA_EXECUCAO_RECURSO ult ON ult.recurso_id=rf.id
         ORDER BY rf.id
     """)]
+    nacionais = {(item["conector"].FONTE["nome"], item["conector"].RECURSO["nome"]): item["conector"]
+                 for item in AGENDA_PADRAO.values() if getattr(item["conector"], "AUXILIAR_NACIONAL", False)}
     if not diagnostico:
-        recursos = [r for r in recursos if r["natureza"] == "oficial"]
-        itens = {k: v for k, v in itens.items() if v[1]["conector"].FONTE.get("natureza") == "oficial"}
+        recursos = [r for r in recursos if r["natureza"] == "oficial"
+                    or (r["fonte"], r["recurso"]) in nacionais]
+        itens = {k: v for k, v in itens.items()
+                 if k in nacionais or v[1]["conector"].FONTE.get("natureza") == "oficial"}
     execucoes = {e["id"]: e for e in db.consultar_ids(
         conn, "SELECT * FROM EXECUCAO_COLETA WHERE id IN ({ids})",
         {r[k] for r in recursos for k in ("ultima_id", "sucesso_id", "sucesso_documental_id")
@@ -239,9 +243,18 @@ def coletores(conn, agenda=None, *, diagnostico=True):
     for leitor in leitores:
         leitor['localidades'] = cadastrados.get(leitor['fonte_id']) or por_nome.get(leitor['fonte'], [])
     leitores.sort(key=lambda r: (r["fonte"] or "", r["recurso"] or ""))
+    auxiliares = fontes_auxiliares.status()
+    for leitor in leitores:
+        cls = nacionais.get((leitor["fonte"], leitor["recurso"]))
+        if cls:
+            urls = (cls.FONTE["url_institucional"], cls.RECURSO["url_recurso"])
+            auxiliares.append(dict(nome=leitor["fonte"], nacional=_leitor_publico(leitor, urls),
+                                   secundaria=cls.SECUNDARIO))
+    if not diagnostico:
+        leitores = [r for r in leitores if (r["fonte"], r["recurso"]) not in nacionais]
     resultado = {"gerado_em": atualizacoes.agora(), "total": len(leitores),
                  "resumo": dict(Counter(r["estado"] for r in leitores)),
-                 "fontes_auxiliares": fontes_auxiliares.status(),
+                 "fontes_auxiliares": auxiliares,
                  "estados": [{"uf": uf, "nome": NOMES[uf]} for uf, _ in UFS]}
     if diagnostico:
         return dict(resultado, erro_agenda=erro_agenda, erro_relatorio=erro_relatorio,

@@ -24,7 +24,8 @@ from coletor.fontes.dermg import ColetorDERMG
 from coletor.fontes.pbh import ColetorPBH
 from coletor.fontes.prf import (ColetorPRFFixos, ColetorPRFPortateis,
                                 ColetorPRFTrechos)
-from coletor.fontes.osm import ColetorOSM
+from coletor.fontes.osm import ColetorOSMNacional
+from coletor.fontes.recurso_multa import ColetorRecursoMulta
 from coletor.fontes.inmetro import ColetorINMETRO
 from coletor.fontes.goinfra import ColetorGOINFRA
 from coletor.fontes.seinfra_ba import ColetorSEINFRABA
@@ -359,13 +360,20 @@ AGENDA_PADRAO = {
         "url_direta": None,
         "ativo": False,
     },
-    # -- complementar (nao oficial) — opt-in ----------------------------
+    # -- auxiliares documentais, sem publicação de pontos ----------------------------
     "osm": {
         "rotulo": "OpenStreetMap/Overpass - radares (complementar)",
-        "conector": ColetorOSM,
+        "conector": ColetorOSMNacional,
         "intervalo_s": SEMANA,
         "url_direta": None,
-        "ativo": False,        # complementar: ligar so quando quiser
+        "ativo": True,
+    },
+    "recurso_multa": {
+        "rotulo": "Recurso de Multa - fonte secundária",
+        "conector": ColetorRecursoMulta,
+        "intervalo_s": SEMANA,
+        "url_direta": ColetorRecursoMulta.URL,
+        "ativo": True,
     },
 }
 

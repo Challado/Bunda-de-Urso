@@ -126,6 +126,11 @@ A coleta do MapaRadar vem habilitada e libera automaticamente seus pontos como
 colaborativos de fonte externa. A vistoria no painel do Bundita de Urso é para
 os cadastros enviados pelo formulário público. [Configuração](docs/CONFIGURACAO.md#coleta-e-conferência-com-o-maparadar)
 
+A agenda também consulta o **OpenStreetMap** e, como fonte secundária, o
+**Recurso de Multa**. Essas leituras nacionais geram listas de candidatos
+para conferência. A proximidade preserva o cadastro existente e as decisões
+de revisão. [Ordem de comparação e relatórios](docs/CONFIGURACAO.md#cruzamento-nacional-de-fontes-auxiliares)
+
 ## Arquitetura
 
 O projeto separa duas responsabilidades:

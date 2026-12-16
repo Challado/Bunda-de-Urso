@@ -42,7 +42,15 @@ test('fontes auxiliares ficam recolhidas e exibem a coleta de cada UF',async({pa
   await expect(auxiliares.locator(':scope > summary')).toBeVisible();
   await expect(auxiliares.getByText('MapaRadar',{exact:false})).toBeHidden();
   await auxiliares.locator(':scope > summary').click();
-  const maparadar=auxiliares.locator('.fonte-leitores');
+  const fontes=auxiliares.locator('.fonte-leitores');
+  await expect(fontes).toHaveCount(3);
+  for(const [nome,papel] of [['OpenStreetMap','Fonte complementar'],['Recurso de Multa','Fonte secundária']]){
+    const leitor=fontes.filter({hasText:nome});
+    await leitor.locator(':scope > summary').click();
+    await expect(leitor).toContainText(papel);
+    await expect(leitor.getByRole('link',{name:'Recurso consultado'})).toBeVisible();
+  }
+  const maparadar=fontes.filter({hasText:'MapaRadar'});
   await expect(maparadar.locator(':scope > summary')).toContainText('MapaRadar');
   await maparadar.locator(':scope > summary').click();
   await expect(maparadar.locator('.auxiliar-uf')).toHaveCount(27);
