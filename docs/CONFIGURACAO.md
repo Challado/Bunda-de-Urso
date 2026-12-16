@@ -342,6 +342,7 @@ liberacoes = [
 janela_segundos = 600
 max_paginas_grandes = 12
 pagina_grande_min = 150
+max_downloads_por_etag = 2
 ```
 
 - Em `redes`, use endereços individuais, CIDR como `192.0.2.0/24` ou
@@ -368,6 +369,59 @@ pagina_grande_min = 150
   chama `api.pse cron dump` a cada 15 minutos e publica uma cópia por dia UTC
   em `<dados.dir>/exportacao/radares.json.gz`. Se a geração falhar, mantém a
   cópia anterior.
+
+### Bloqueio de downloads repetidos
+
+Em `[abuso]`, `max_downloads_por_etag = 2` permite a primeira transferência
+e uma tentativa de recuperação. Use valores de 1 a 10.000 ou `0` para
+desativar apenas essa cota. O instalador acrescenta a opção ausente sem
+alterar os valores já configurados.
+
+- A API conta cada transferência iniciada por GET ou POST, inclusive se o
+  cliente interromper a conexão. `HEAD`, respostas `304` e arquivos ainda
+  indisponíveis não contam.
+- A identidade é a chave válida de `X-Radar-Leitura` ou o IP individual
+  reconhecido pela API. Clientes sem chave que compartilham um IP dividem
+  a cota. Só configure proxies confiáveis que informem o IP real.
+- A versão vem do ETag do arquivo aberto pelo servidor. Mudar o navegador,
+  omitir o cabeçalho ou enviar uma etiqueta incorreta não cria nova cota.
+  Uma nova versão ou o início de outro dia UTC libera novas transferências.
+- Os contadores em `<dados.dir>/abuso/downloads/` são compartilhados entre
+  processos CGI. As liberações manuais da rota de download têm prioridade
+  sobre o bloqueio e a cota. As demais rotas continuam independentes.
+
+### Nginx e FastCGI
+
+A API aplica o bloqueio e devolve o erro antes de transferir o arquivo. O
+Nginx deve encaminhar os cabeçalhos condicionais ao CGI e preservar o HTTP
+`429` com `Retry-After`. O fluxo FastCGI padrão já faz isso. Evite servir o
+arquivo diretamente ou reutilizar uma resposta em cache compartilhado.
+Uma regra baseada apenas na ausência de `If-None-Match` bloquearia também a
+primeira transferência. `limit_req` controla frequência, sem conhecer a
+versão que a API entregou.
+
+Para registrar separadamente os bloqueios, o operador pode usar este exemplo
+opcional. A instalação não edita nem recarrega o Nginx. No contexto `http`,
+defina o indicador e o formato de log.
+
+```nginx
+map $upstream_http_x_radar_bloqueio $radar_etag_bloqueado {
+    default 0;
+    etag    1;
+}
+log_format radar_etag '$time_iso8601 $status $request_method $uri motivo=etag';
+```
+
+No mesmo nível da diretiva `access_log` que já atende o CGI, **mantenha o log
+atual** e acrescente a linha abaixo. Uma diretiva em nível mais específico
+substitui a herança dos logs do nível anterior. Adapte o destino à instalação.
+
+```nginx
+access_log /var/log/nginx/radar-etag.log radar_etag if=$radar_etag_bloqueado;
+```
+
+Essa linha registra apenas o evento de bloqueio, sem parâmetros da URL,
+tokens ou valores de ETag. O arquivo adicional precisa de rotação própria.
 
 ## Coleta e conferência com o MapaRadar
 

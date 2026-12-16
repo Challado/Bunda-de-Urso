@@ -33,6 +33,7 @@ NUMEROS = {**{("governanca", k): (1, 1000000000)
            ("abuso", "janela_segundos"): (60, 86400),
            ("abuso", "max_paginas_grandes"): (0, 10000),
            ("abuso", "pagina_grande_min"): (1, 200),
+           ("abuso", "max_downloads_por_etag"): (0, 10000),
            ("coleta", "max_bytes"): (1024, 1073741824),
            ("coleta", "timeout"): (1, 300),
            ("coleta", "tentativas"): (1, 10),

@@ -9,10 +9,16 @@ async function exibirLimites() {
   if (!resultado) return;
   const {limite_consulta, cursor_publico_max, timeout_consulta_segundos, cota_paginas} = resultado;
   if (![limite_consulta, cursor_publico_max, timeout_consulta_segundos].every(Number.isInteger)) return;
-  let texto = `Limite positivo de até ${limite_consulta} registros por página. Cursor sem chave até ${cursor_publico_max}. Prazo por consulta de ${timeout_consulta_segundos} segundos.`;
+  const maximo = resultado.download?.max_downloads_por_etag;
+  if (Number.isInteger(maximo)) {
+    document.querySelector('#cota-download').textContent = maximo === 0
+      ? 'O bloqueio por repetição de downloads está desativado nesta instalação.'
+      : `Após ${maximo} ${maximo === 1 ? 'transferência iniciada' : 'transferências iniciadas'} da mesma versão, a API bloqueia novos downloads até a meia-noite UTC ou até o arquivo mudar. A cota vale por chave de leitura válida ou por IP. Pedidos HEAD e respostas 304 não entram na contagem.`;
+  }
+  let texto = `Peça até ${limite_consulta} registros por página. Sem chave, use um cursor de até ${cursor_publico_max}. Cada consulta pode levar no máximo ${timeout_consulta_segundos} segundos.`;
   if (cota_paginas && cota_paginas.max_paginas_grandes > 0) {
     const {pagina_grande_min, max_paginas_grandes, janela_segundos} = cota_paginas;
-    texto += ` Nas buscas de radares, pedidos de ${pagina_grande_min} registros ou mais contam na cota de páginas grandes (${max_paginas_grandes} a cada ${janela_segundos} segundos por chave ou rede de origem).`;
+    texto += ` Pedidos de ${pagina_grande_min} registros ou mais contam como páginas grandes. A cota é de ${max_paginas_grandes} a cada ${janela_segundos} segundos por chave ou rede de origem.`;
   }
   document.querySelector('#valores').textContent = texto;
 }

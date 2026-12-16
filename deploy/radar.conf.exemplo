@@ -84,6 +84,8 @@ liberacoes = []
 janela_segundos = 600
 max_paginas_grandes = 12
 pagina_grande_min = 150
+# Transferências por versão, por chave ou IP e por dia UTC. Zero desativa.
+max_downloads_por_etag = 2
 
 [maparadar]
 habilitado = 1

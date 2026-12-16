@@ -189,6 +189,84 @@ limite_consulta = 100
             self.assertEqual(self.req(rota, HTTP_IF_MODIFIED_SINCE=headers["Last-Modified"])[0], 304)
             self.assertEqual(self.req(rota, metodo="HEAD")[1]["Content-Length"], headers["Content-Length"])
 
+    def _preparar_download(self):
+        arquivo = dump_radares.arquivo()
+        arquivo.parent.mkdir(exist_ok=True)
+        arquivo.write_bytes(gzip.compress(b'{"pontos":[]}'))
+        return arquivo
+
+    def _baixar(self, ip='192.0.2.4', metodo='GET', **headers):
+        status, cabecalhos, corpo = self.req(
+            politica_acesso.ROTA_DUMP, metodo=metodo, REMOTE_ADDR=ip, **headers)
+        if isinstance(corpo, dump_radares.Conteudo):
+            saida = io.BytesIO()
+            corpo.copiar(saida)
+            self.assertTrue(gzip.decompress(saida.getvalue()))
+        return status, cabecalhos, corpo
+
+    def test_download_bloqueia_repeticao_sem_atingir_validacoes(self):
+        arquivo = self._preparar_download()
+        with patch.object(nucleo, "_conn", side_effect=AssertionError("abriu o banco")), \
+             patch('core.politica_acesso.time.time', return_value=86390):
+            self.assertEqual(self.req("/api/v1/interface")[2]["resultado"]["download"]["max_downloads_por_etag"], 2)
+            status, h, _ = self._baixar()
+            self.assertEqual(status, 200)
+            etag = h['ETag']
+            for _ in range(3):
+                self.assertEqual(self._baixar(metodo='HEAD')[0], 200)
+                self.assertEqual(self._baixar(HTTP_IF_NONE_MATCH='"outro", W/'+etag)[0], 304)
+                self.assertEqual(self._baixar(HTTP_IF_MODIFIED_SINCE=h['Last-Modified'])[0], 304)
+            # Uma tentativa de recuperação. Um ETag desatualizado exige o corpo.
+            self.assertEqual(self._baixar(metodo='POST', HTTP_IF_NONE_MATCH='"velho"')[0], 200)
+            for headers in ({}, {'HTTP_IF_NONE_MATCH':'"inventado"'},
+                            {'HTTP_USER_AGENT':'outro', 'HTTP_X_FORWARDED_FOR':'192.0.2.7'},
+                            {'HTTP_X_RADAR_LEITURA':'sem-validade'}):
+                status, bloqueio, corpo = self._baixar(**headers)
+                self.assertEqual(status, 429)
+                self.assertEqual(bloqueio['Retry-After'], '10')
+                self.assertEqual(bloqueio['X-Radar-Bloqueio'], 'etag')
+                self.assertNotIn('Content-Disposition', bloqueio)
+                self.assertEqual(corpo['erro']['codigo'], 'cota_download_etag')
+            self.assertEqual(self._baixar(metodo='HEAD')[0], 200)
+            self.assertEqual(self._baixar(HTTP_IF_NONE_MATCH=etag)[0], 304)
+            self.assertEqual(self._baixar(HTTP_IF_MODIFIED_SINCE=h['Last-Modified'])[0], 304)
+            self.assertEqual(self._baixar(ip='192.0.2.5')[0], 200)
+            novo = arquivo.with_suffix('.novo')
+            novo.write_bytes(gzip.compress(b'{"pontos":[1]}'))
+            novo.replace(arquivo)
+            status, h, _ = self._baixar(HTTP_IF_NONE_MATCH=etag)
+            self.assertEqual(status, 200)
+            self.assertNotEqual(h['ETag'], etag)
+            self.assertEqual(self._baixar()[0], 200)
+            self.assertEqual(self._baixar()[0], 429)
+        with patch('core.politica_acesso.time.time', return_value=86400):
+            self.assertEqual(self._baixar()[0], 200)
+
+    def test_download_concorrente_conta_uma_vez_por_resposta_com_corpo(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self._preparar_download()
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            resultados = list(executor.map(lambda _: self._baixar()[0], range(6)))
+        self.assertEqual(sorted(resultados), [200, 200, 429, 429, 429, 429])
+
+    def test_download_respeita_chave_liberacao_bloqueio_e_desativacao(self):
+        self.gravar('[abuso]\nmax_downloads_por_etag = 1\n'
+                    'liberacoes = [{"rota":"/api/v1/radares/download","redes":["192.0.2.10"]}]\n'
+                    'bloqueios = [{"rota":"/api/v1/radares/download","redes":["192.0.2.10-192.0.2.11"]}]\n')
+        self.assertEqual(self._baixar()[0], 503)
+        self._preparar_download()
+        chave = 'leitura-de-teste'
+        (self.raiz / 'chaves_leitura.sha256').write_text(hashlib.sha256(chave.encode()).hexdigest()+'\n')
+        self.assertEqual(self._baixar(HTTP_X_RADAR_LEITURA=chave)[0], 200)
+        self.assertEqual(self._baixar(ip='192.0.2.8', HTTP_X_RADAR_LEITURA=chave)[0], 429)
+        self.assertEqual(self._baixar()[0], 200)
+        self.assertEqual(self._baixar(metodo='POST')[0], 429)
+        for _ in range(3):
+            self.assertEqual(self._baixar(ip='192.0.2.10')[0], 200)
+            self.assertEqual(self._baixar(ip='192.0.2.11')[0], 403)
+        self.gravar('[abuso]\nmax_downloads_por_etag = 0\n')
+        self.assertEqual(self._baixar()[0], 200)
+
     def test_prazo_cgi_interrompe_processo_de_consulta(self):
         self.gravar("[api]\ntimeout_consulta = 1\n")
         script = ("import time; from web import nucleo; "

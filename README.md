@@ -18,15 +18,22 @@ de uma localização, consultar os detalhes e conferir a origem dos dados.
 
 ## Uso da instância pública
 
-A API pública permite consultas pontuais e o uso em programas particulares
-e pequenas aplicações com **baixo volume diário**. Por exemplo, um programa
-pode consultar os radares próximos de um endereço escolhido pelo usuário.
+**Quer consultar os radares perto de um endereço?** Use a API pública.
+Ela atende consultas individuais e programas particulares com baixo volume diário.
 
-Para sistemas complexos, navegação contínua, serviços com vários usuários
-ou grandes volumes, [baixe o arquivo diário de radares](https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/radares/download)
-e consulte os dados localmente. Isso vale também para projetos sem fins lucrativos.
+**Seu sistema acompanha viagens, atende vários usuários ou precisa da base inteira?**
+[Baixe o arquivo diário](https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/radares/download)
+e faça as buscas localmente. Isso vale também para projetos gratuitos.
+
+**Downloads repetidos da mesma versão serão bloqueados.** Guarde o `ETag`
+da cópia válida e envie-o em `If-None-Match` na próxima atualização. Se a
+base continuar igual, você recebe HTTP `304` e mantém a cópia local.
+Por padrão, há uma transferência inicial e uma segunda tentativa por chave
+ou IP a cada dia UTC. A terceira recebe HTTP `429`. Uma versão nova libera o
+download. [Veja como automatizar a atualização](docs/API_E_EXPORTACAO.md#atualização-automática-com-etag).
+
 Raspagem, cópia da base por paginação, tentativas de contornar limites e
-redistribuição sem atribuição podem levar ao bloqueio do acesso.
+redistribuição sem atribuição podem levar à suspensão do acesso.
 
 A compilação do projeto é oferecida sob [CC BY 4.0](LICENSE-DATA.md).
 Credite o Bunda de Urso e as fontes originais. Verifique as condições de

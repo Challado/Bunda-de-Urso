@@ -16,20 +16,21 @@
   </header>
   <main>
     <article class="painel">
-      <h2>Quando usar a API pública</h2>
-      <p>A API permite consultas individuais e o uso em programas particulares e aplicações de pequeno porte com baixo volume diário de consultas. Um exemplo é pesquisar os radares próximos de um endereço escolhido pelo usuário.</p>
-      <p>Consulte apenas os dados necessários, reutilize resultados recentes e respeite os <a href="desenvolvedores.html#limites">limites da instância</a>. Considere o consumo de todos os usuários da aplicação em conjunto.</p>
-      <h2>Quando baixar o arquivo diário</h2>
-      <p>Para sistemas complexos, navegação contínua, serviços com vários usuários, sincronização de bases ou consultas em grande volume, <a href="api.pse?rota=/api/v1/radares/download">baixe o arquivo diário de radares</a> e faça as consultas na sua infraestrutura. Isso vale inclusive para projetos sem fins lucrativos.</p>
-      <p>Verifique uma vez por dia se há uma nova versão. O <a href="desenvolvedores.html#download">guia de integração</a> explica como evitar transferências repetidas.</p>
-      <h2>Uso abusivo e restrições de acesso</h2>
-      <p>É proibido copiar a base por raspagem, paginação automatizada ou sucessivas consultas por região, assim como contornar limites ou bloqueios. A disponibilidade de <code>limite=0</code> não autoriza extração em massa pela API de consulta.</p>
-      <p>O mantenedor pode ajustar os limites e restringir, suspender ou revogar o acesso em caso de abuso, redistribuição sem atribuição ou comprometimento do serviço. Para necessidades específicas, <a href="https://servidor.lucas.inf.br/site/contato">fale com o mantenedor</a>.</p>
-      <h2>Dados, atribuição e software</h2>
-      <p>A <a href="https://github.com/Challado/Bunda-de-Urso/blob/main/LICENSE-DATA.md">licença dos dados</a> oferece a compilação do projeto sob CC BY 4.0. Credite o Bunda de Urso, indique as fontes originais, inclua o link da licença e informe alterações. Cada fonte conserva suas condições. Confira as permissões de cada origem antes de redistribuir dados ou usá-los comercialmente.</p>
-      <p>O acesso à API ou ao arquivo não concede direitos adicionais sobre o software. A <a href="https://github.com/Challado/Bunda-de-Urso/blob/main/LICENSE">licença do software</a> permite instalação e adaptação para uso próprio, familiar ou interno. Projetos derivados, distribuição do software e sua oferta como serviço a terceiros exigem autorização escrita do autor.</p>
-      <h2>Confiabilidade e segurança viária</h2>
-      <p>O cadastro tem finalidade informativa e de transparência. Pode haver dados incorretos, estimados, incompletos ou desatualizados. Uma consulta vazia não garante ausência de fiscalização. Respeite sempre os limites de velocidade e a sinalização da via.</p>
+      <h2>Posso usar os radares no meu programa?</h2>
+      <p>Sim. A API pública está disponível para consultas individuais e para programas particulares com <strong>baixo volume diário</strong>. Você pode, por exemplo, pesquisar os radares perto de um endereço que acabou de escolher.</p>
+      <p>Se o seu sistema acompanha uma viagem inteira, atende vários usuários ou precisa de uma cidade, um estado ou do Brasil todo, <a href="desenvolvedores.html#download">use o arquivo diário</a>. Baixe a base uma vez, guarde-a e faça as buscas no seu próprio sistema. A regra vale também para projetos gratuitos.</p>
+      <h2>Como manter a base atualizada?</h2>
+      <p>Cada versão do arquivo tem um identificador chamado <code>ETag</code>. Guarde esse valor junto com a cópia que baixou. Na próxima atualização, envie o identificador em <code>If-None-Match</code>. Se o arquivo continuar igual, o servidor confirma que a sua cópia está em dia sem transferir tudo de novo.</p>
+      <p class="destaque"><strong>Downloads repetidos da mesma versão serão bloqueados ao atingir a cota.</strong> Por padrão, há uma transferência inicial e uma segunda tentativa para recuperar uma falha. A partir da terceira, o servidor responde com <code>429</code>. Verificar se há novidades continua permitido.</p>
+      <p>A contagem vale por chave de leitura válida ou, na ausência dela, por endereço IP. Ela recomeça quando o arquivo muda ou à meia-noite UTC, o que ocorrer primeiro. Consulte os <a href="desenvolvedores.html#limites">limites da instância</a> e o <a href="desenvolvedores.html#etag">exemplo de atualização</a>.</p>
+      <h2>O que pode levar à suspensão do acesso?</h2>
+      <p>É proibido reconstruir a base por raspagem, percorrendo páginas ou varrendo regiões do mapa. Isso inclui o uso de <code>limite=0</code> para extração em massa. Tentativas de contornar bloqueios, sobrecarga do servidor e redistribuição sem os créditos devidos podem levar à suspensão ou revogação do acesso.</p>
+      <p>O mantenedor pode ajustar os limites para preservar a disponibilidade do serviço. Se a sua aplicação precisa de uma condição especial, <a href="https://servidor.lucas.inf.br/site/contato">entre em contato</a> e explique o uso previsto.</p>
+      <h2>Que créditos devo incluir?</h2>
+      <p>Identifique o Bunda de Urso e as fontes originais, inclua o link da <a href="https://github.com/Challado/Bunda-de-Urso/blob/main/LICENSE-DATA.md">licença da compilação</a> e indique as alterações que fez. A compilação segue a CC BY 4.0. Cada fonte conserva suas condições, que podem restringir o uso comercial ou a redistribuição.</p>
+      <p>A <a href="https://github.com/Challado/Bunda-de-Urso/blob/main/LICENSE">licença do software</a> permite instalar e adaptar o sistema para uso próprio, familiar ou interno. Criar projetos derivados, distribuir o software ou oferecê-lo como serviço a terceiros exige autorização escrita do autor. O acesso aos dados não altera essas regras.</p>
+      <h2>Posso confiar que todos os radares estão no mapa?</h2>
+      <p>O cadastro pode conter erros, estimativas e informações desatualizadas. Uma busca vazia não garante que a via esteja sem fiscalização. Respeite sempre a sinalização e os limites de velocidade.</p>
     </article>
     <nav aria-label="Links do projeto"><a href="./">Voltar ao mapa</a><a href="desenvolvedores.html">Desenvolvedores e downloads</a><a href="https://github.com/Challado/Bunda-de-Urso">Código no GitHub</a></nav>
   </main>

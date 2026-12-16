@@ -165,7 +165,7 @@ ENDPOINTS_DESC = {
     "/api/v1/status/estados/{uf}": "Detalhes da cobertura por UF, municipios, orgaos, fontes e pontos paginados.",
     "/api/v1/status/leituras": "Status público das leituras oficiais e auxiliares, com datas e links de publicação.",
     "/api/v1/status/coletores": "Diagnóstico dos leitores; exige sessão ou token de moderador.",
-    "/api/v1/radares/download": "Arquivo diário radares.json.gz com ETag e Last-Modified.",
+    "/api/v1/radares/download": "Arquivo diário radares.json.gz. Guarde o ETag e envie If-None-Match. Repetir transferências da mesma versão além da cota bloqueia o download (HTTP 429). HEAD e 304 não consomem a cota.",
     "/api/v1/gestao/radar/{id}/cruzar": "Recruza contribuicao ativa, inclusive verificada, com fontes oficiais locais; gera sugestoes auditadas.",
     "/api/v1/gestao/cruzamentos": "Recruza envios ativos do Bundita em lotes de até 20 ou todos com limite=0. Exige moderador.",
     "/api/v1/radares": "Pontos de fiscalizacao (radar instalado) num raio.",
@@ -1207,6 +1207,37 @@ def _erro_bloqueio(status):
     return status, headers, body
 
 
+def _download_publico(environ, metodo, endereco, liberado):
+    try:
+        resposta = dump_radares.download(environ, metodo)
+    except FileNotFoundError:
+        status, headers, body = _erro(503, "dump_indisponivel", "A primeira cópia diária ainda está em preparação.")
+        headers["Retry-After"] = "900"
+        return status, headers, body
+
+    status, headers, corpo = resposta
+    if liberado or metodo == "HEAD" or status != 200:
+        return resposta
+    # O ETag pertence ao descritor aberto, mesmo que o cron já tenha trocado o arquivo.
+    try:
+        espera = politica_acesso.excesso_download(environ, endereco, headers["ETag"])
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        corpo.entrada.close()
+        print(f"Falha no contador de downloads: {type(exc).__name__}", file=sys.stderr)
+        return _erro(503, "politica_indisponivel", "Controle de downloads temporariamente indisponível.")
+    if not espera:
+        return resposta
+    corpo.entrada.close()
+    status, headers, body = _erro(
+        429, "cota_download_etag",
+        "Download bloqueado por repetição da mesma versão. Reutilize sua cópia e envie o ETag "
+        "em If-None-Match. Uma nova versão terá cota própria.")
+    headers["Retry-After"] = str(espera)
+    headers["X-Radar-Bloqueio"] = "etag"
+    body["erro"]["politica_url"] = politica_acesso.url_politica()
+    return status, headers, body
+
+
 def _acesso_publico(rota, metodo, environ, params):
     categoria = politica_acesso.categoria_rota(rota)
     if rota in politica_acesso.ROTAS_PAGINADAS and metodo in ("GET", "POST"):
@@ -1244,6 +1275,8 @@ def _acesso_publico(rota, metodo, environ, params):
             return _erro(503, "politica_indisponivel", "Política de acesso temporariamente indisponível.")
         if bloqueio:
             return _erro_bloqueio(bloqueio)
+    if rota == politica_acesso.ROTA_DUMP:
+        return _download_publico(environ, metodo, endereco, liberado)
     chave_valida = rota in politica_acesso.ROTAS_PAGINADAS and politica_acesso.chave_leitura_valida(environ)
     if cursor > politica_acesso.cursor_publico() and not chave_valida:
         url = politica_acesso.url_dump()
@@ -1369,19 +1402,9 @@ def handle_request(environ, stdin_bytes=b""):
     except ValueError as exc:
         return _erro(400, "delimitador_invalido", str(exc), campo="delimitador")
 
-    recusada = _acesso_publico(rota, metodo, environ, params)
-    if recusada is not None:
-        return recusada
-    if rota == politica_acesso.ROTA_DUMP:
-        if metodo not in ("GET", "HEAD"):
-            return _erro(405, "metodo_nao_permitido", "Use GET ou HEAD para baixar o arquivo diário.")
-        try:
-            return dump_radares.download(environ, metodo)
-        except FileNotFoundError:
-            status, headers, body = _erro(503, "dump_indisponivel", "A primeira cópia diária ainda está em preparação.")
-            headers["Retry-After"] = "900"
-            return status, headers, body
-
+    resposta = _acesso_publico(rota, metodo, environ, params)
+    if resposta is not None:
+        return resposta
     # --- endpoints sem banco -------------------------------------------------
     if caminho.rstrip('/') == '/api/v1/interface':
         if metodo != 'GET':
@@ -1398,6 +1421,7 @@ def handle_request(environ, stdin_bytes=b""):
                          desenvolvedores_url=politica_acesso.url_desenvolvedores(),
                          cota_paginas=politica_acesso.cota_paginas(),
                          download={"url": politica_acesso.url_dump(), "nome": dump_radares.NOME,
+                                   "max_downloads_por_etag": politica_acesso.limite_downloads(),
                                    "disponivel": dump_radares.disponivel(), "periodicidade": "diária"})
         return _resp({'sucesso': True, 'resultado': resultado})
     if caminho in ("/api/v1/ajuda", "/api/v1/ajuda/"):

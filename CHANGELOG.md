@@ -1,5 +1,14 @@
 # Histórico de alterações
 
+## Controle de downloads por ETag
+
+- Bloqueie transferências repetidas da mesma versão de `radares.json.gz`
+  com HTTP 429 e `Retry-After`. O padrão em `[abuso] max_downloads_por_etag`
+  é duas transferências por chave ou IP por dia UTC. Preserve verificações
+  por HEAD e respostas 304, inclusive após o bloqueio.
+- Reescreva a política e o guia de integração. Documente a atualização
+  condicional e o registro opcional dos bloqueios pelo Nginx.
+
 ## Uso da API pública e download diário
 
 - Permita consultas pontuais e integrações particulares de baixo volume

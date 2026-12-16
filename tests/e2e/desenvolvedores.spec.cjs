@@ -12,6 +12,10 @@ test('do rodapé ao guia, consulta pontual, download e política de uso', async 
   await page.getByRole('link',{name:'Desenvolvedores'}).click();
   await expect(page.locator('#valores')).toContainText('200 registros');
   await expect(page.locator('#valores')).toContainText('12 a cada 600 segundos');
+  await expect(page.locator('#cota-download')).toContainText('Após 2 transferências iniciadas');
+  await expect(page.locator('#cota-download')).toContainText('HEAD e respostas 304');
+  await expect(page.locator('#download')).toContainText('If-None-Match: "abc123"');
+  await expect(page.locator('#download')).toContainText('429 · Download bloqueado');
   await expect(page.locator('#arquivo')).toContainText('13,5 MB');
   await expect(page.locator('#arquivo')).toContainText('14/12/2026');
   await expect(page.locator('.baixar')).toHaveAttribute('href','api.pse?rota=/api/v1/radares/download');
@@ -23,6 +27,8 @@ test('do rodapé ao guia, consulta pontual, download e política de uso', async 
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.getByRole('navigation',{name:'Nesta página'}).getByText('Política de uso').click();
   await expect(page.locator('article')).toContainText('baixo volume diário');
+  await expect(page.locator('article')).toContainText('Downloads repetidos da mesma versão serão bloqueados');
+  await expect(page.locator('article')).toContainText('If-None-Match');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.getByText('limites da instância').click();
   await expect(page).toHaveURL(/desenvolvedores\.html#limites$/);

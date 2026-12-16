@@ -208,9 +208,9 @@ def bloqueio(rota, endereco, agente, limite_pedido, cursor):
         rota, ip, agente, limite_pedido, cursor)), None)
 
 
-def _medir_pagina(indice, maximo, janela):
+def _medir(indice, maximo, janela, *, diretorio):
     """Contador entre processos CGI, particionado e limitado em disco."""
-    pasta = Path(caminhos.dentro_dados("abuso", "contadores de acesso"))
+    pasta = Path(caminhos.dentro_dados(diretorio, "contadores de acesso"))
     pasta.mkdir(parents=True, mode=0o770, exist_ok=True)
     agora = int(time.time())
     expira = (agora // janela + 1) * janela
@@ -255,4 +255,25 @@ def excesso_paginas(environ, endereco, limite_pedido, chave_valida):
         return 0
     indice = hashlib.sha256(identidade.encode()).hexdigest()
     janela = cota["janela_segundos"]
-    return _medir_pagina(indice, maximo, janela)
+    return _medir(indice, maximo, janela, diretorio="abuso")
+
+
+def limite_downloads():
+    return max(0, min(10000, caminhos.inteiro("abuso", "max_downloads_por_etag")))
+
+
+def excesso_download(environ, endereco, etag):
+    """Reserve uma transferência da versão que o servidor abriu, antes de enviar o corpo."""
+    maximo = limite_downloads()
+    if not maximo:
+        return 0
+    if chave_leitura_valida(environ):
+        identidade = "chave " + environ["HTTP_X_RADAR_LEITURA"].strip()
+    else:
+        ip = _ip(endereco)
+        if ip is None:
+            return 0
+        # IP individual para não bloquear todos os vizinhos de uma rede.
+        identidade = "ip " + str(getattr(ip, "ipv4_mapped", None) or ip)
+    indice = hashlib.sha256((identidade + "\0" + etag).encode()).hexdigest()
+    return _medir(indice, maximo, 86400, diretorio="abuso/downloads")
