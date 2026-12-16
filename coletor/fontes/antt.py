@@ -5,7 +5,6 @@ Conjunto: https://dados.antt.gov.br/dataset/radar
 A coleta acompanha as atividades do conjunto para descobrir a edição atual.
 """
 import csv
-from html.parser import HTMLParser
 import io
 import json
 import os
@@ -16,16 +15,6 @@ from core import atualizacoes, config
 from coletor import http
 from coletor.base import ColetorBase
 from coletor.fontes import ckan, normalizacao as nz
-
-
-class _Links(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.urls = []
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "a" and (href := dict(attrs).get("href")):
-            self.urls.append(href)
 
 
 class ColetorANTT(ColetorBase):
@@ -84,10 +73,7 @@ class ColetorANTT(ColetorBase):
     @classmethod
     def _links_da_pagina(cls, pagina):
         corpo, _, url_final = http.baixar(pagina, timeout=max(60, config.DEFAULT_TIMEOUT))
-        parser = _Links()
-        parser.feed(corpo.decode("utf-8", "replace"))
-        parser.close()
-        return [url for href in parser.urls if (url := cls._url_oficial(href, url_final))]
+        return [url for href in ckan.links(corpo) if (url := cls._url_oficial(href, url_final))]
 
     @classmethod
     def _recursos_atividade(cls):

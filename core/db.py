@@ -518,3 +518,26 @@ def inserir_lote_relacional(conn, tabela, colunas, tipos, linhas):
     else:
         params = ", ".join("?" for _ in colunas)
         conn.executemany(f"{prefixo} VALUES ({params}) ON CONFLICT DO NOTHING", linhas)
+
+
+def inserir_documentos(conn, artefato_id, documentos):
+    """Grave evidências já validadas, preservando a ordem e conferindo colisões."""
+    for inicio in range(0, len(documentos), 500):
+        lote = documentos[inicio:inicio + 500]
+        inserir_lote_relacional(conn, "PAYLOAD_FONTE",
+            ("hash_registro", "payload_original", "uf_publicada_sigla", "serie_cadastral"),
+            ("text", "text", "text", "text"),
+            [(h, texto, *_metadados_payload(texto)) for _, h, texto in lote])
+        inserir_lote_relacional(conn, "REGISTRO_FONTE",
+            ("artefato_id", "numero_ordem", "identificador_na_fonte", "hash_registro", "status_validacao"),
+            ("bigint", "integer", "text", "text", "text"),
+            [(artefato_id, i, identificador, h, "documental")
+             for i, (identificador, h, _) in enumerate(lote, inicio)])
+        gravados = conn.execute("""
+            SELECT r.identificador_na_fonte, r.hash_registro, p.payload_original
+            FROM REGISTRO_FONTE r JOIN PAYLOAD_FONTE p ON p.hash_registro=r.hash_registro
+            WHERE r.artefato_id=? AND r.numero_ordem>=? AND r.numero_ordem<?
+              AND r.status_validacao='documental' ORDER BY r.numero_ordem
+        """, (artefato_id, inicio, inicio + len(lote)))
+        if [tuple(r) for r in gravados] != lote:
+            raise ErroIntegridade("Os documentos gravados divergem dos registros da fonte.")

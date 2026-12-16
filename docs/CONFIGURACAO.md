@@ -514,7 +514,11 @@ fiscalização portátil, sem afirmar que há um equipamento instalado.
 
 ### Sinalização e referências de endereço
 
-A agenda coleta a sinalização federal publicada pela ANTT em KMZ. As placas
+O leitor `antt_sinalizacao` consulta o catálogo de sinalização da ANTT e
+seleciona a publicação mais recente de placas de velocidade máxima. Prefere
+o CSV, aceita o JSON da mesma data mesmo se o catálogo o rotular como HTML
+e continua lendo KMZ. Se a API do catálogo falhar, procura os links na
+página oficial. Descarta arquivos de proibição de ultrapassagem. As placas
 de velocidade por sentido são evidências documentais. Cada entrada conserva
 rodovia, sentido, posição publicada, velocidades e o arquivo de origem.
 A coleta aparece no painel federal e as placas não entram na contagem de

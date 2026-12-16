@@ -1,5 +1,16 @@
 # Histórico de alterações
 
+## Leituras federais da ANTT e do DNIT
+
+- Leia as placas de velocidade da ANTT em CSV, JSON ou KMZ. Valide os
+  campos e grave as evidências em lotes sem cadastrar radares.
+- Busque a planilha do PNCV no catálogo oficial e use DNIT Multas em
+  contingência quando houver cobertura confirmada. Mantenha a causa da
+  falha e o último sucesso da planilha. Mostre a contingência em Pendentes.
+- Atualize o teste de descoberta do DNIT para exigir a edição publicada
+  no catálogo HTML e rejeitar links de outros domínios. A URL fixa de
+  julho de 2026 também retornou 503 e poderia reintroduzir dados antigos.
+
 ## Controle de downloads por ETag
 
 - Bloqueie transferências repetidas da mesma versão de `radares.json.gz`

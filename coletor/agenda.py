@@ -89,7 +89,7 @@ AGENDA_PADRAO = {
         "rotulo": "DNIT - controle de velocidade (PNCV)",
         "conector": ColetorDNIT,
         "intervalo_s": SEMANA,
-        "url_direta": None,
+        "url_direta": ColetorDNIT.RECURSO["url_recurso"],
         "ativo": True,
     },
     "dnit_equipamentos": {

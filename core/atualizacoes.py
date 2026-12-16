@@ -130,10 +130,10 @@ def registrar(operacao, dados, *, fonte=None, historico=None, recursos=None):
                     novo = {**banco, **anterior, "agenda": banco.get("agenda", {})}
                     novo["contadores"] = {**anterior.get("contadores", {}),
                                           **{k: v for k, v in banco.get("contadores", {}).items() if v is not None}}
-                    if banco.get("estado") in ("ok", "erro", "sem_mudanca"):
+                    if banco.get("estado") in ("ok", "erro", "sem_mudanca", "contingencia"):
                         novo["estado"] = banco["estado"]
                         novo["terminado_em"] = banco.get("terminado_em") or anterior.get("terminado_em")
-                        if anterior.get("estado") not in ("ok", "erro", "sem_mudanca"):
+                        if anterior.get("estado") not in ("ok", "erro", "sem_mudanca", "contingencia"):
                             novo["estado_anterior_diario"] = anterior.get("estado")
                             individual = arquivo.parent / ("coleta-" + str(novo["execucao_id"]) + ".json")
                             if individual.exists():
@@ -142,6 +142,7 @@ def registrar(operacao, dados, *, fonte=None, historico=None, recursos=None):
             estado["resumo"] = {
                 "operacoes_com_erro": [k for k, v in estado.get("operacoes", {}).items() if v.get("estado") in ("erro", "interrompido")],
                 "fontes_com_erro": [k for k, v in estado.get("fontes", {}).items() if v.get("estado") in ("erro", "interrompido")],
+                "fontes_em_contingencia": [k for k, v in estado.get("fontes", {}).items() if v.get("estado") == "contingencia"],
                 "fontes_em_andamento": [k for k, v in estado.get("fontes", {}).items() if v.get("estado") == "em_andamento"],
                 "total_recursos_acompanhados": len(estado.get("fontes", {})),
                 "recursos_nunca_coletados": [k for k, v in estado.get("fontes", {}).items() if v.get("estado") == "nunca_coletado"],
@@ -149,7 +150,7 @@ def registrar(operacao, dados, *, fonte=None, historico=None, recursos=None):
                                    "estado": v.get("estado"),
                                    "erro_codigo": v.get("contadores", {}).get("erro_codigo"),
                                    "causa": v.get("contadores", {}).get("erro_detalhe") or v.get("erro")}
-                                  for k, v in estado.get("fontes", {}).items() if v.get("estado") in ("erro", "interrompido")],
+                                  for k, v in estado.get("fontes", {}).items() if v.get("estado") in ("erro", "interrompido", "contingencia")],
             }
             # O append fica dentro do mesmo lock que protege o resumo.
             with log.open("a") as saida:

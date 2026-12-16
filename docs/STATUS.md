@@ -52,6 +52,13 @@ leituras com rejeições. **Só com erro** seleciona as falhas no Brasil.
 **Limpar filtros** restaura a lista e as caixas que estavam abertas.
 [Leituras das fontes](https://servidor3.lucas.inf.br/openclaw/radar/status.html#leituras)
 
+**Fonte alternativa em uso** fica em **Pendentes**. Quando a planilha
+do PNCV está indisponível, o sistema identifica se há uma leitura válida
+do DNIT Multas dentro do intervalo de coleta. A última leitura bem-sucedida
+da planilha mantém a data original. Consulte os equipamentos no leitor
+do DNIT Multas. Se ambos falharem, o painel mostra o erro. Veja os
+[critérios da contingência](DNIT_EQUIPAMENTOS_COMPLEMENTO.md#indisponibilidade-da-planilha-pncv).
+
 **Fontes auxiliares** abre uma seção separada por fonte e UF. O MapaRadar
 mostra a última tentativa, a última leitura bem-sucedida, a próxima coleta
 prevista, contagens por categoria, URLs e histórico recente. O rodízio consulta

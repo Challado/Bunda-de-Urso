@@ -252,6 +252,9 @@ def executar(db_path=None, agora=None, forcar=None, arquivos=None,
                         "motivo": diag["motivo"], "criados": resumo["criados"],
                         "rejeitados": resumo["rejeitados"],
                         "recebidos": resumo["linhas_recebidas"]}
+                    if resumo.get("status") == "contingencia":
+                        resultado.update(acao="contingencia", alternativa=resumo["alternativa"],
+                                         erro_origem=resumo["erro_origem"])
                     # Gancho pos-coleta: so roda se a coleta deu certo. Erro no
                     # gancho NAO derruba a coleta (fica registrado no resultado).
                     spec = item.get("pos_coleta")

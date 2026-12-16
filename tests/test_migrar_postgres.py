@@ -56,6 +56,29 @@ class MigrarPostgresTest(unittest.TestCase):
     def esquema_existe(self):
         return self.pg.execute("SELECT to_regnamespace(%s) IS NOT NULL", (self.esquema,)).fetchone()[0]
 
+    def test_sinalizacao_da_antt_em_lotes_no_postgres(self):
+        from psycopg.conninfo import conninfo_to_dict
+        from coletor.fontes.antt_sinalizacao import ColetorANTTSinalizacao
+        from core import config, postgres_runtime
+        from tests.test_leituras_federais import PLACA
+
+        with closing(db.connect_sqlite_readonly(self.copia)) as origem:
+            importar(origem, self.pg, self.esquema)
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        arquivo = self.origem.parent / "placas.json"
+        arquivo.write_text(json.dumps({"velocidade_maxima": [PLACA] * 501}))
+        with (closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as conn,
+              patch.object(config, "RAW_DIR", self.origem.parent / "raw")):
+            c = ColetorANTTSinalizacao(conn=conn)
+            r = c.sincronizar(str(arquivo))
+            self.assertEqual(r["evidencias_documentais"], 501)
+            self.assertIsNone(r["snapshot_id"])
+            self.assertTrue(c.sincronizar(str(arquivo))["sem_mudanca"])
+            self.assertEqual(tuple(conn.execute("""
+                SELECT COUNT(*), COUNT(DISTINCT hash_registro), MAX(numero_ordem)
+                FROM REGISTRO_FONTE WHERE artefato_id=? AND status_validacao='documental'
+            """, (r["artefato_id"],)).fetchone()), (501, 1, 500))
+
     def test_atualizacao_libera_maparadar_sem_incluir_na_vistoria_do_bundita(self):
         from psycopg.conninfo import conninfo_to_dict
         from coletor.fontes.maparadar import ColetorMapaRadar

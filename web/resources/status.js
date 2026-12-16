@@ -5,7 +5,7 @@
   const quantidade = v => v == null ? 'Não informado' : numero(v);
   const normalizar = texto => String(texto||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
   const nomes = {federal:'Federal',estadual:'Estadual / distrital',municipal:'Municipal',nao_classificado:'Sem classificação'};
-  const estadosLeitura = {documentado:'Documentação lida',ok:'Leitura OK',sem_mudanca:'Sem alteração',erro:'Erro na leitura',em_andamento:'Em andamento',interrompido:'Leitura interrompida',nunca_coletado:'Nunca lido',sem_dados:'Leitura sem dados'};
+  const estadosLeitura = {contingencia:'Fonte alternativa em uso',documentado:'Documentação lida',ok:'Leitura OK',sem_mudanca:'Sem alteração',erro:'Erro na leitura',em_andamento:'Em andamento',interrompido:'Leitura interrompida',nunca_coletado:'Nunca lido',sem_dados:'Leitura sem dados'};
   const situacoes = {ativo:'Ativo',inativo:'Inativo',manutencao:'Em manutenção',em_instalacao:'Em instalação',suspenso:'Suspenso',desconhecido:'Não informado'};
   const qualidadePosicao = {oficial:'Oficiais',oficial_imprecisa:'Oficiais, imprecisas',inferida:'Inferidas',estimada:'Estimadas',conflitante:'Divergentes'};
   const data = s => {
@@ -196,6 +196,7 @@
         const ul=el('ul',null,'urls');
         for(const [titulo,url] of [['Página da fonte',r.url_institucional],['Endereço da última tentativa (quando registrado)',r.url_ultima_tentativa],['Recurso cadastrado',r.url_recurso],['Endereço configurado para leitura',r.url_configurada]])if(url){const li=el('li');li.append(el('span',titulo+': '),link(url,url));ul.append(li);}
         box.append(ul);
+        if(r.estado==='contingencia')box.append(el('p','A planilha do PNCV está indisponível. Consulte a leitura do DNIT Multas para os equipamentos. A data da última leitura bem-sucedida acima se refere apenas à planilha.','aviso'));
         if(r.descricao_coleta)box.append(el('p',r.descricao_coleta,'aviso'));
         if(documental&&u)box.append(campos([['Registros de documentação aceitos',quantidade(u.linhas_validas)]]));
         if(r.atencao)box.append(el('p','A última leitura requer atenção.','aviso'));

@@ -63,7 +63,11 @@ _dormir = time.sleep
 # Excecoes
 # --------------------------------------------------------------------------
 class ErroFonte(RuntimeError):
-    """Falha de coleta.  Nao deve ser repetida."""
+    """Falha de coleta. O código HTTP é opcional para erros sem resposta."""
+
+    def __init__(self, mensagem, *, http_status=None):
+        super().__init__(mensagem)
+        self.http_status = http_status
 
 
 class NaoModificado(ErroFonte):
@@ -76,8 +80,8 @@ class ErroRetentavel(ErroFonte):
     ``espera`` guarda os segundos sugeridos pelo ``Retry-After`` (ou ``None``).
     """
 
-    def __init__(self, mensagem, espera=None):
-        super(ErroRetentavel, self).__init__(mensagem)
+    def __init__(self, mensagem, espera=None, *, http_status=None):
+        super().__init__(mensagem, http_status=http_status)
         self.espera = espera
 
 
@@ -247,7 +251,7 @@ def _uma_tentativa(url, etag, last_modified, method, data, timeout, limite,
                     status, recebidos, alvo, metodo, corpo_envio, seguir_redirects)
                 continue
             if status >= 400:
-                raise ErroFonte("HTTP %d em %s" % (status, alvo))
+                raise ErroFonte("HTTP %d em %s" % (status, alvo), http_status=status)
             try:
                 corpo = _ler_corpo(resp, limite)
             except (OSError, HTTPException) as exc:
@@ -295,8 +299,8 @@ def _tratar_erro_http(status, recebidos, alvo, metodo, corpo_envio, seguir_redir
     if status in (429, 500, 502, 503, 504):
         espera = _espera_retry_after(
             recebidos.get("Retry-After") if hasattr(recebidos, "get") else None)
-        raise ErroRetentavel("HTTP %d em %s" % (status, alvo), espera)
-    raise ErroFonte("HTTP %d em %s" % (status, alvo))
+        raise ErroRetentavel("HTTP %d em %s" % (status, alvo), espera, http_status=status)
+    raise ErroFonte("HTTP %d em %s" % (status, alvo), http_status=status)
 
 
 def baixar(url, etag=None, last_modified=None, method="GET", data=None,
@@ -355,4 +359,4 @@ def baixar(url, etag=None, last_modified=None, method="GET", data=None,
             atualizacoes.evento("http.erro", url=url, tentativa=tentativa + 1, erro=str(exc))
             raise
     raise ErroFonte("HTTP falhou apos %d tentativas: %s"
-                    % (tentativas, ultimo)) from ultimo
+                    % (tentativas, ultimo), http_status=ultimo.http_status) from ultimo

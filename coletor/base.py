@@ -16,6 +16,7 @@ import sqlite3
 import time
 import traceback
 
+from coletor import http
 from core import config
 from core import db as dbmod
 from core import atualizacoes, caminhos
@@ -98,6 +99,7 @@ class ColetorBase(object):
     """Classe-base parametrizada por FONTE/RECURSO (dicts canonicos)."""
 
     MODO_COLETA = "cadastro"
+    DOCUMENTOS_PRE_VALIDADOS = False
     VERIFICAR_AO_CRIAR = False
 
     FONTE = None      # dict com nome, url_institucional, esfera, natureza, organizacao, tipo_organizacao
@@ -324,6 +326,10 @@ class ColetorBase(object):
         return None
 
     # -- orquestracao ------------------------------------------------------
+    def contingencia(self, origem, publicar):
+        """Recurso independente que pode manter a cobertura se a origem falhar."""
+        return None
+
     ##-- BUNDITA DE URSO #{9} -- Rejeicoes perdiam a causa e falhas do programa eram publicadas como sucesso. ##
     def validar_coleta(self, conteudo, registros):
         """Validacao adicional de paginas por conectores especializados."""
@@ -355,7 +361,16 @@ class ColetorBase(object):
         documentos = 0
         detalhes = []       # por registro aceito: indice/registro/ponto
         pendentes = []      # (idx, reg_id, d) normalizados, ainda nao inseridos
-        for idx, raw in enumerate(registros):
+        individuais = registros
+        if self.MODO_COLETA == "documental" and self.DOCUMENTOS_PRE_VALIDADOS:
+            lote = []
+            for raw in registros:
+                texto = json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
+                lote.append((self.identificador(raw), sha256_bytes(texto.encode("utf-8")), texto))
+            dbmod.inserir_documentos(self.conn, artefato_id, lote)
+            documentos = len(lote)
+            individuais = ()
+        for idx, raw in enumerate(individuais):
             reg_id = self.registrar_registro(
                 artefato_id, idx, self.identificador(raw), raw)
             # Coletas documentais não criam pontos ou trechos.
@@ -500,7 +515,22 @@ class ColetorBase(object):
             atualizacoes.registrar("coleta", self._diario_coleta, fonte=recurso_id)
             if _LOCAL.get() and not caminhos._LEGADO.get():
                 origem = self.validar_origem(origem)
-            conteudo, ext, mime, registros = self.carregar(origem)
+            try:
+                conteudo, ext, mime, registros = self.carregar(origem)
+            except http.ErroFonte as falha:
+                alternativa = self.contingencia(origem, publicar)
+                if not alternativa:
+                    raise
+                # A fonte de apoio conserva a própria execução, artefato e contadores.
+                # A tentativa principal continua vencendo com o backoff de falha.
+                self._diario_coleta["alternativa"] = alternativa
+                self.encerrar_execucao(exec_id, "contingencia", http_status=falha.http_status,
+                                       erro_codigo=type(falha).__name__,
+                                       erro_detalhe=str(falha)[:500], erro_completo=str(falha))
+                return {"status": "contingencia", "fonte": self.FONTE["nome"],
+                        "recurso_id": recurso_id, "execucao_id": exec_id,
+                        "linhas_recebidas": 0, "criados": 0, "atualizados": 0, "rejeitados": 0,
+                        "erro_origem": str(falha), "alternativa": alternativa}
             self.validar_coleta(conteudo, registros)
             self._diario_coleta.update(etapa="normalizacao", recebidos=len(registros), bytes=len(conteudo),
                                       hash_sha256=sha256_bytes(conteudo.encode("utf-8") if isinstance(conteudo, str) else conteudo))
@@ -542,6 +572,7 @@ class ColetorBase(object):
             try:
                 self.encerrar_execucao(
                     exec_id, "erro", erro_codigo=type(exc).__name__,
+                    http_status=exc.http_status if isinstance(exc, http.ErroFonte) else None,
                     erro_detalhe=str(exc)[:500], erro_completo=str(exc), traceback=traceback.format_exc())
             except Exception:      # pragma: no cover
                 pass
@@ -586,6 +617,7 @@ class ColetorBase(object):
             try:
                 self.encerrar_execucao(
                     exec_id, "erro", erro_codigo=type(exc).__name__,
+                    http_status=exc.http_status if isinstance(exc, http.ErroFonte) else None,
                     erro_detalhe=str(exc)[:500], erro_completo=str(exc), traceback=traceback.format_exc())
             except Exception:      # pragma: no cover
                 pass

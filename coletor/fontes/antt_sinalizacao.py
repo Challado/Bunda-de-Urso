@@ -1,5 +1,7 @@
 """Placas de velocidade publicadas pela ANTT no catálogo de sinalização."""
+import csv
 import io
+import json
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -9,9 +11,9 @@ from zipfile import BadZipFile, ZipFile
 
 from coletor import http
 from coletor.base import ColetorBase
-from coletor.fontes import ckan, normalizacao as nz
+from coletor.fontes import ckan, normalizacao as nz, planilha
 from coletor.fontes.antt import ColetorANTT
-from core import config
+from core import atualizacoes, config
 from core.dedup import normalizar_texto
 from core.domains import UFS
 
@@ -66,11 +68,12 @@ def _velocidade(valor):
     return int(m[1]) if m and 20 <= int(m[1]) <= 130 else None
 
 
-def _placa(elemento):
-    campos = _campos(elemento)
-    leves = _velocidade(nz.pick(campos, "velocidade", "velocidade leve", "velocidade leves"))
+def _placa(campos, elemento=None):
+    leves = _velocidade(nz.pick(campos, "velocidade", "velocidade leve", "velocidade leves",
+                                 "velocidade_regulamentada_veiculos_leves"))
     pesados = _velocidade(nz.pick(campos, "velocidade pesada", "velocidade pesados",
-                                 "velocidade pesado", "velocidade_pesados", "velocidade2"))
+                                 "velocidade pesado", "velocidade_pesados", "velocidade2",
+                                 "velocidade_regulamentada_veiculos_pesados"))
     if leves is None and pesados is None:
         return None
     via = str(campos.get("RODOVIA") or "").strip()
@@ -80,6 +83,8 @@ def _placa(elemento):
         return None
     lat, lon = nz.to_float(campos.get("LATITUDE")), nz.to_float(campos.get("LONGITUDE"))
     if lat is None or lon is None:
+        if elemento is None:
+            return None
         ponto = elemento.findtext(f"{_KML}Point/{_KML}coordinates", default="")
         partes = ponto.strip().split(",")
         if len(partes) < 2:
@@ -88,11 +93,11 @@ def _placa(elemento):
     if lat is None or lon is None or not (-34 <= lat <= 6 and -74 <= lon <= -28):
         return None
     return {
-        "id_kml": elemento.get("id"),
-        "nome": elemento.findtext(_KML + "name"),
+        "id_kml": elemento.get("id") if elemento is not None else None,
+        "nome": elemento.findtext(_KML + "name") if elemento is not None else None,
         "rodovia": via,
         "uf": uf,
-        "km_publicado": campos.get("KM"),
+        "km_publicado": nz.pick(campos, "KM", "KM_M"),
         "sentido": sentido.lower(),
         "latitude": lat,
         "longitude": lon,
@@ -112,7 +117,7 @@ def _ler_kml(arquivo):
             abertos.append(elemento)
             continue
         if elemento.tag == _KML + "Placemark":
-            registro = _placa(elemento)
+            registro = _placa(_campos(elemento), elemento)
             if registro is not None:
                 registros.append(registro)
             if len(abertos) > 1:
@@ -127,46 +132,116 @@ class ColetorANTTSinalizacao(ColetorBase):
     RECURSO = {
         "nome": "Sinalização das concessões (placas de velocidade por sentido)",
         "url_recurso": URL_CATALOGO,
-        "formato_origem": "kmz",
+        "formato_origem": "csv|json|kmz",
         "periodicidade_segundos": 604800,
         "status_integracao": "ok",
     }
     MODO_COLETA = "documental"
+    DOCUMENTOS_PRE_VALIDADOS = True  # _placa já validou cada evidência.
+
+    def iniciar_execucao(self, recurso_id):
+        self.conn.execute("UPDATE RECURSO_FONTE SET formato_origem=? WHERE id=? AND formato_origem='kmz'",
+                          (self.RECURSO["formato_origem"], recurso_id))
+        return super().iniciar_execucao(recurso_id)
 
     @classmethod
     def resolver_url(cls):
         return cls.URL_CATALOGO
 
     @classmethod
-    def _url_arquivo(cls):
+    def _opcoes(cls, recursos):
+        # O CKAN chega a rotular o JSON de velocidade como HTML. A mesma
+        # página publica também placas de proibição de ultrapassagem.
+        arquivos = []
+        for recurso in recursos:
+            url = ColetorANTT._url_oficial(recurso.get("url"), cls.URL_CATALOGO)
+            if not url:
+                continue
+            nome = unquote(urlsplit(url).path).split("/")[-1].lower()
+            ext = Path(nome).suffix
+            if ext not in (".csv", ".json", ".kmz"):
+                continue
+            titulo = normalizar_texto(recurso.get("name")) or ""
+            if "VELOCIDADE" not in titulo and "velocidade" not in nome and ext != ".kmz":
+                continue
+            if "ULTRAPASS" in titulo or "ultrapass" in nome:
+                continue
+            data = str(recurso.get("last_modified") or recurso.get("created") or "")
+            arquivos.append((data, ext, url))
+        if not arquivos:
+            return []
+        dia = max(a[0][:10] for a in arquivos)
+        # CSV e JSON da mesma publicação costumam diferir por alguns segundos.
+        return [max(urls)[1] for ext in (".csv", ".json", ".kmz")
+                if (urls := [(d, u) for d, tipo, u in arquivos if tipo == ext and d[:10] == dia])]
+
+    @classmethod
+    def _urls(cls):
         try:
             recursos = ckan.package_show(ColetorANTT.CKAN_BASE, "sinalizacao",
                                          timeout=max(60, config.DEFAULT_TIMEOUT))
-        except (ValueError, RuntimeError, OSError) as exc:
-            raise http.ErroFonte("A ANTT não retornou o catálogo CKAN de sinalização") from exc
-        opcoes = []
-        for recurso in ckan.escolher_recursos(recursos, formato="kmz"):
-            url = ColetorANTT._url_oficial(recurso.get("url"), cls.URL_CATALOGO)
-            if url and unquote(urlsplit(url).path).lower().endswith(".kmz"):
-                data = recurso.get("last_modified") or recurso.get("created") or ""
-                opcoes.append((data, url))
-        if not opcoes:
-            raise http.ErroFonte("O catálogo de sinalização da ANTT não contém um KMZ oficial")
-        return max(opcoes)[1]
+            urls = cls._opcoes(recursos)
+            if urls:
+                return urls
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError, AttributeError) as exc:
+            atualizacoes.evento("antt_sinalizacao.catalogo_erro", erro=str(exc))
+        urls = cls._opcoes({"url": u} for u in ColetorANTT._links_da_pagina(cls.URL_CATALOGO))
+        if not urls:
+            raise http.ErroFonte("A ANTT não publicou arquivos de placas de velocidade no catálogo recebido")
+        return urls
 
     def carregar(self, origem):
-        if origem and Path(origem).is_file():
-            corpo = Path(origem).read_bytes()
-        else:
-            url = self._url_arquivo() if not origem or origem == self.URL_CATALOGO else origem
+        if origem and not str(origem).startswith(("http:", "https:")):
+            return self._ler(Path(origem).read_bytes(), Path(origem).suffix.lower())
+        urls = self._urls() if not origem or origem.rstrip("/") == self.URL_CATALOGO else [origem]
+        falhas = []
+        for url in urls:
             if ColetorANTT._url_oficial(url, self.URL_CATALOGO) != url:
-                raise http.ErroFonte("O KMZ de sinalização deve vir do domínio oficial da ANTT")
-            corpo, _, destino = http.baixar(url, timeout=max(120, config.DEFAULT_TIMEOUT))
-            if ColetorANTT._url_oficial(destino, self.URL_CATALOGO) != destino:
-                raise http.ErroFonte("O download de sinalização saiu do domínio oficial da ANTT")
-            if hasattr(self, "_diario_coleta"):
-                self._diario_coleta["origem"] = destino
+                raise http.ErroFonte("A sinalização deve vir do domínio oficial da ANTT")
+            try:
+                corpo, _, destino = http.baixar(url, timeout=max(120, config.DEFAULT_TIMEOUT))
+                if ColetorANTT._url_oficial(destino, self.URL_CATALOGO) != destino:
+                    raise http.ErroFonte("O download de sinalização saiu do domínio oficial da ANTT")
+                if hasattr(self, "_diario_coleta"):
+                    self._diario_coleta["origem"] = destino
+                return self._ler(corpo, Path(urlsplit(url).path).suffix.lower())
+            except (http.ErroFonte, ValueError, csv.Error) as exc:
+                atualizacoes.evento("antt_sinalizacao.download_erro", url=url, erro=str(exc))
+                falhas.append(str(exc))
+        raise http.ErroFonte("Sinalização da ANTT: " + " | ".join(falhas))
 
+    @staticmethod
+    def _ler(corpo, ext):
+        if ext == ".kmz" or corpo.startswith(b"PK"):
+            return ColetorANTTSinalizacao._ler_kmz(corpo)
+        if corpo.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
+            raise http.ErroFonte("A ANTT devolveu HTML no lugar dos dados de velocidade")
+        if ext == ".json":
+            dados = json.loads(corpo.decode("utf-8-sig"))
+            linhas = dados.get("velocidade_maxima") if isinstance(dados, dict) else dados
+            mime = "application/json"
+        elif ext == ".csv":
+            try:
+                linhas = planilha.ler_csv(corpo)
+            except UnicodeDecodeError:
+                linhas = planilha.ler_csv(corpo.decode("latin-1"))
+            mime = "text/csv"
+        else:
+            raise http.ErroFonte("Formato de sinalização desconhecido")
+        if not isinstance(linhas, list) or not all(isinstance(l, dict) for l in linhas):
+            raise http.ErroFonte("Estrutura de placas de velocidade inválida")
+        registros = []
+        for linha in linhas:
+            campos = {normalizar_texto(k): v for k, v in linha.items() if k and v not in ("", None)}
+            placa = _placa(campos)
+            if placa:
+                registros.append(placa)
+        if not registros:
+            raise http.ErroFonte("Arquivo sem placas de velocidade válidas")
+        return corpo, ext, mime, registros
+
+    @staticmethod
+    def _ler_kmz(corpo):
         try:
             with ZipFile(io.BytesIO(corpo)) as pacote:
                 entradas = [entrada for entrada in pacote.infolist()

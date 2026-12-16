@@ -2,6 +2,29 @@
 
 Pagina publica: <https://servicos.dnit.gov.br/multas/informacoes/equipamentos-fiscalizacao>.
 
+## Indisponibilidade da planilha PNCV
+
+O leitor `dnit` procura a planilha na [API do catálogo](https://servicos.dnit.gov.br/dadosabertos/api/3/action/package_show?id=afb1da02-221b-462b-a3e1-1b11dffb495b)
+e, se a descoberta falhar, na [página do conjunto](https://servicos.dnit.gov.br/dadosabertos/dataset/controle-de-velocidade).
+Seleciona a edição mais recente entre os arquivos XLSX e CSV. Uma URL
+fixa de julho de 2026 poderia substituir informações mais recentes.
+
+Se a publicação estiver indisponível, a coleta automática e `sync --fonte dnit`
+consultam o estado de `dnit_equipamentos`. Uma leitura válida do GeoJSON
+dentro do intervalo pode ser reutilizada. Se estiver vencida, o sistema
+tenta atualizar o recurso com as configurações de HTTP do próprio leitor.
+A contingência respeita a desativação e o intervalo entre tentativas.
+Arquivos informados pelo operador nunca são substituídos automaticamente.
+
+O estado `contingencia` no PNCV informa que os equipamentos contam com
+cobertura pelo DNIT Multas. O motivo da falha da planilha permanece no
+diagnóstico e em `falhas_atuais`. O resumo separa `fontes_em_contingencia`.
+O GeoJSON mantém recurso, histórico, artefato e contadores próprios.
+Dados exclusivos da planilha, como contrato e estudos técnicos, só podem
+ser atualizados quando ela voltar. A agenda tenta novamente após 1, 2, 4
+e depois 8 horas entre tentativas. Se a alternativa também falhar, o
+PNCV permanece em erro.
+
 ## Coleta atual por HTTP direto — 04/11/2026
 
 A API publica usada pela propria pagina fornece um GeoJSON:

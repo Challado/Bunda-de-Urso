@@ -7,15 +7,19 @@ cujo NOME muda a cada publicacao (ex.: cgpert___pncv___07_2026.xlsx). Por isso
 NAO fixamos a URL do arquivo datado: perguntamos a API CKAN qual e o recurso
 mais recente. Aceita arquivo LOCAL (fixtures/testes sem rede) ou URL.
 """
+import csv
 import json
 import math
 import os
 import re
+from urllib.parse import urljoin, urlsplit
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
 
-from core import config
-from coletor import http
+from core import atualizacoes, db
+from coletor import http, politica_http
 from coletor.base import ColetorBase
-from coletor.fontes import normalizacao as nz
+from coletor.fontes import ckan, normalizacao as nz
 from coletor.fontes import planilha as pl
 
 MIME_XLSX = ("application/vnd.openxmlformats-officedocument."
@@ -52,10 +56,6 @@ class ColetorDNIT(ColetorBase):
 
     CKAN_BASE = "https://servicos.dnit.gov.br/dadosabertos"
     CKAN_DATASET = "afb1da02-221b-462b-a3e1-1b11dffb495b"
-    URL_FALLBACK = ("https://servicos.dnit.gov.br/dadosabertos/dataset/"
-                    "afb1da02-221b-462b-a3e1-1b11dffb495b/resource/"
-                    "32ece134-15bf-40be-9582-d8889e71062e/download/"
-                    "cgpert___pncv___07_2026.xlsx")
 
     # -- resolucao de URL -------------------------------------------------
     @staticmethod
@@ -71,42 +71,106 @@ class ColetorDNIT(ColetorBase):
         return (0, 0, 0)
 
     @classmethod
+    def _planilha(cls, recursos):
+        opcoes = []
+        for r in recursos:
+            url = urljoin(cls.CKAN_BASE + "/", r.get("url") or "")
+            partes = urlsplit(url)
+            ext = os.path.splitext(partes.path)[1].lower()
+            if (partes.netloc.lower() != urlsplit(cls.CKAN_BASE).netloc or
+                    partes.scheme not in ("http", "https") or ext not in (".xlsx", ".csv")):
+                continue
+            nome = r.get("name") or ""
+            if "pncv" not in partes.path.lower() and "controle de velocidade" not in nome.lower():
+                continue
+            opcoes.append((cls._chave_data(nome, partes.path), ext == ".xlsx",
+                           r.get("last_modified") or r.get("created") or "",
+                           partes._replace(scheme="https", fragment="").geturl()))
+        return max(opcoes)[-1] if opcoes else None
+
+    @classmethod
     def resolver_url(cls):
-        """URL da planilha mais recente (XLSX; senao CSV); fallback fixo."""
+        """Procure uma edição publicada, sem substituir uma falha pela planilha de julho de 2026."""
         try:
-            from coletor.fontes import ckan
-            recursos = ckan.package_show(cls.CKAN_BASE, cls.CKAN_DATASET)
-        except Exception:                                  # noqa: BLE001
-            return cls.URL_FALLBACK
-        for extensao in (".xlsx", ".csv"):
-            cand = [(cls._chave_data(r.get("name"), r.get("url")),
-                     r.get("url"))
-                    for r in recursos
-                    if (r.get("url") or "").lower().endswith(extensao)]
-            if cand:
-                cand.sort(key=lambda par: par[0], reverse=True)
-                return cand[0][1]
-        return cls.URL_FALLBACK
+            url = cls._planilha(ckan.package_show(cls.CKAN_BASE, cls.CKAN_DATASET))
+            if url:
+                return url
+        except (RuntimeError, OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
+            atualizacoes.evento("dnit.catalogo_erro", erro=str(exc))
+        corpo, _, final = http.baixar(cls.RECURSO["url_recurso"])
+        url = cls._planilha({"url": urljoin(final, link)} for link in ckan.links(corpo))
+        if not url:
+            raise http.ErroFonte("DNIT não publicou uma planilha PNCV reconhecível no catálogo recebido")
+        return url
 
     def _baixar(self, url):
         corpo, _headers, _url_final = http.baixar(url)
         return corpo
 
-    # -- carregar ---------------------------------------------------------
     def carregar(self, origem):
-        if origem and os.path.exists(origem):
+        if origem and not str(origem).startswith(("http:", "https:")):
             with open(origem, "rb") as f:
                 conteudo = f.read()
             ext = os.path.splitext(origem)[1].lower()
         else:
-            url = origem or self.resolver_url()
+            url = self.resolver_url() if not origem or origem == self.RECURSO["url_recurso"] else origem
+            if hasattr(self, "_diario_coleta"):
+                self._diario_coleta["origem"] = url
             conteudo = self._baixar(url)
-            ext = os.path.splitext(url.split("?")[0])[1].lower()
-        if conteudo[:2] == b"PK" or ext == ".xlsx":
-            registros = pl.dicts_de_linhas(pl.ler_xlsx(conteudo))
-            return conteudo, ".xlsx", MIME_XLSX, registros
-        registros = pl.ler_csv(conteudo)
-        return conteudo, ".csv", "text/csv", registros
+            ext = os.path.splitext(urlsplit(url).path)[1].lower()
+        if conteudo.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
+            raise http.ErroFonte("O DNIT devolveu HTML no lugar da planilha PNCV")
+        try:
+            if conteudo[:2] == b"PK" or ext == ".xlsx":
+                registros = pl.dicts_de_linhas(pl.ler_xlsx(conteudo))
+                ext, mime = ".xlsx", MIME_XLSX
+            else:
+                registros = pl.ler_csv(conteudo)
+                ext, mime = ".csv", "text/csv"
+        except (BadZipFile, ParseError, KeyError, ValueError, csv.Error) as exc:
+            raise http.ErroFonte("Arquivo PNCV inválido") from exc
+        if not any(self.identificador(r) and nz.pick(r, "Coordenadas (Lat/Long)", "Coordenadas")
+                   for r in registros):
+            raise http.ErroFonte("Planilha PNCV vazia ou sem códigos e coordenadas")
+        return conteudo, ext, mime, registros
+
+    def contingencia(self, origem, publicar):
+        # Nunca trocar arquivos explícitos do operador, nem chamar a própria
+        # contingência recursivamente se o portal de Multas estiver fora.
+        if isinstance(self, ColetorDNITEquipamentos) or origem not in (None, self.RECURSO["url_recurso"]):
+            return None
+        from coletor.agenda import carregar_agenda
+        from coletor.tick import agora_utc, situacao
+
+        item = carregar_agenda()["dnit_equipamentos"]
+        if not item.get("ativo", True):
+            return None
+        diag = situacao(self.conn, item, agora_utc())
+        if diag["vencida"]:
+            try:
+                with politica_http.fonte("dnit_equipamentos"):
+                    ColetorDNITEquipamentos(conn=self.conn).sincronizar(item.get("url_direta"), publicar=publicar)
+            except (http.ErroFonte, ValueError) as exc:
+                # Multas já registrou sua própria falha. Preserve a causa do PNCV.
+                atualizacoes.evento("dnit.contingencia_erro", erro=str(exc))
+                return None
+        # A agenda pode já ter confirmado o GeoJSON. Exija uma leitura
+        # válida com artefato, sem reaproveitar falha ou XLSX anterior.
+        r = db.query_one(self.conn, """
+            SELECT e.id, e.terminada_em, e.linhas_recebidas
+            FROM ULTIMA_EXECUCAO_RECURSO u
+            JOIN EXECUCAO_COLETA e ON e.id=u.execucao_id
+            JOIN EXECUCAO_ARTEFATO ea ON ea.execucao_id=e.id
+            JOIN ARTEFATO_COLETA a ON a.id=ea.artefato_id
+            WHERE u.recurso_id=? AND a.recurso_id=u.recurso_id
+              AND a.tipo_mime='application/geo+json'
+              AND e.status IN ('ok','sem_mudanca') AND e.linhas_recebidas>0
+        """, (diag["recurso_id"],))
+        if not r:
+            return None
+        return {"fonte": "dnit_equipamentos", "recurso_id": diag["recurso_id"],
+                "execucao_id": r["id"], "terminada_em": r["terminada_em"],
+                "linhas_recebidas": r["linhas_recebidas"]}
 
     # -- normalizar -------------------------------------------------------
     def identificador(self, raw):

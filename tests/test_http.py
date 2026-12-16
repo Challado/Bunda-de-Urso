@@ -221,8 +221,9 @@ class TestBaixar(unittest.TestCase):
         abrir, chamadas = _roteiro([_erro(URL, 503)] * 3)
         with mock.patch.object(http, "_abrir", abrir), \
                 mock.patch.object(http, "_dormir", lambda s: dormidas.append(s)):
-            with self.assertRaises(http.ErroFonte):
+            with self.assertRaises(http.ErroFonte) as erro:
                 http.baixar(URL)
+        self.assertEqual(erro.exception.http_status, 503)
         self.assertEqual(len(chamadas), 3)
         # backoff exponencial com teto: min(15, 2**tentativa) -> 1, 2
         self.assertEqual(dormidas, [1, 2])

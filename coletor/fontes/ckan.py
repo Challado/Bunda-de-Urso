@@ -9,11 +9,30 @@ recente pelo padrao do nome.
 Isto roda SO no coletor (nunca em tempo de requisicao da API).
 """
 import json
+from html.parser import HTMLParser
 import re
 
 from core import config
 from core import atualizacoes
 from coletor import http
+
+
+class _Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.urls = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a" and (href := dict(attrs).get("href")):
+            self.urls.append(href)
+
+
+def links(corpo):
+    """Links do catálogo HTML. O conector valida o domínio e o recurso."""
+    parser = _Links()
+    parser.feed(corpo.decode("utf-8", "replace"))
+    parser.close()
+    return parser.urls
 
 
 def package_show(base_url, dataset_id, timeout=None, tolerante=False):

@@ -57,20 +57,24 @@ class TestDNIT(unittest.TestCase):
     def test_resolver_url_usa_mais_novo_e_cai_no_fallback(self):
         recursos = [
             {"format": "XLSX", "name": "Controle de Velocidade - Junho/2024",
-             "url": "https://x/dataset/a/resource/b/download/pncv_dados_abertos_12_07_2024.xlsx"},
+             "url": "https://servicos.dnit.gov.br/dadosabertos/dataset/a/resource/b/download/pncv_dados_abertos_12_07_2024.xlsx"},
             {"format": "XLSX", "name": "Controle de Velocidade - Julho/2026",
-             "url": "https://x/dataset/a/resource/c/download/cgpert___pncv___07_2026.xlsx"},
+             "url": "https://servicos.dnit.gov.br/dadosabertos/dataset/a/resource/c/download/cgpert___pncv___07_2026.xlsx"},
             {"format": "CSV", "name": "Controle de Velocidade - Dezembro/2023",
-             "url": "https://x/download/pncv_dados_abertos_14_12_2023.csv"},
+             "url": "https://servicos.dnit.gov.br/dadosabertos/download/pncv_dados_abertos_14_12_2023.csv"},
         ]
         with mock.patch.object(ckan, "package_show", return_value=recursos):
             url = ColetorDNIT.resolver_url()
         self.assertTrue(url.endswith("cgpert___pncv___07_2026.xlsx"))
 
-        with mock.patch.object(ckan, "package_show",
-                               side_effect=RuntimeError("portal fora")):
+        catalogo = ColetorDNIT.RECURSO["url_recurso"]
+        pagina = b"""<a href="/dadosabertos/download/cgpert___pncv___10_2026.xlsx">Baixar</a>
+            <a href="https://outro.example/pncv_11_2026.xlsx">Outro portal</a>
+            <a href="/dadosabertos/download/outra_planilha_12_2026.xlsx">Outro conjunto</a>"""
+        with mock.patch.object(ckan, "package_show", side_effect=RuntimeError("portal fora")), \
+                mock.patch.object(ckan.http, "baixar", return_value=(pagina, {}, catalogo)):
             url = ColetorDNIT.resolver_url()
-        self.assertEqual(url, ColetorDNIT.URL_FALLBACK)
+        self.assertEqual(url, ColetorDNIT.CKAN_BASE + "/download/cgpert___pncv___10_2026.xlsx")
         self.assertTrue(url.endswith(".xlsx"))
         self.assertIn("cgpert___pncv", url)
 

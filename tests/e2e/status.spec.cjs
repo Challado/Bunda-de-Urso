@@ -436,3 +436,21 @@ test('todos os contadores filtram os mesmos leitores que contam',async({page})=>
   await expect(page.locator('#resumo-leitores')).toHaveText('13 de 13 leitores exibidos.');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
+
+test('PNCV em contingência aparece como pendente e distingue a planilha do DNIT Multas',async({page})=>{
+  const rota='/api/v1/status/leituras';
+  const resultado={estados:[],total:1,coletores:[{
+    id:6,fonte_id:6,fonte:'DNIT',recurso:'PNCV',esfera:'federal',ativo:true,agendado:true,
+    tipo_coleta:'cadastro',estado:'contingencia',localidades:[]
+  }]};
+  await page.route('**/api.pse?**',r=>new URL(r.request().url()).searchParams.get('rota')===rota
+    ?r.fulfill({json:{sucesso:true,resultado}}):r.continue());
+  await page.goto('status.html');
+  await page.locator('#filtro-leitores').fill('pendente');
+  const leitor=page.locator('#coletores .leitor:visible');
+  await expect(leitor).toHaveCount(1);
+  await expect(leitor.locator('summary .selo.espera')).toHaveText('Fonte alternativa em uso');
+  await leitor.locator('summary').click();
+  await expect(leitor).toContainText('A planilha do PNCV está indisponível');
+  await expect(leitor).toContainText('DNIT Multas');
+});
