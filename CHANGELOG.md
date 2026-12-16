@@ -9,6 +9,8 @@
   duplicatas nem alterar a fila do Bundita.
 - Exiba os dois leitores em Fontes auxiliares. O teste de navegador agora
   confere as três seções e continua verificando as 27 UFs do MapaRadar.
+- Use o espelho do Google para baixar a imagem oficial do PostgreSQL 17
+  no CI. O Docker Hub bloqueou os executores antes do teste de migração.
 
 ## Leituras federais da ANTT e do DNIT
 

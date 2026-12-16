@@ -56,7 +56,8 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17
+        # Espelho da imagem oficial para evitar bloqueios do Docker Hub nos runners.
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
