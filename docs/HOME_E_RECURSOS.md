@@ -13,6 +13,8 @@ radar/
   usuarios.html
   status.html
   status-estado.html
+  politica-de-uso.html
+  desenvolvedores.html
   api.pse
   radar.conf
   dados/                    # privado, sem download HTTP
@@ -53,7 +55,9 @@ de toque, incide sobre a altura visível e o mapa usa até 480 pixels, respeitan
 o mínimo em pixels. O painel aceita 10–90% e 120–600 pixels. O instalador
 completa as opções ausentes sem sobrescrever as existentes.
 `api.pse?rota=/api/v1/interface` publica esses dois números, os limites
-públicos de consulta e os endereços da política de uso e do arquivo diário.
+públicos de consulta e os endereços da política de uso, do guia de
+desenvolvedores e do arquivo diário. O rodapé dá acesso ao guia, que usa
+`HEAD` para consultar a data e o tamanho do arquivo sem baixar a base.
 A rota consulta a configuração sem abrir o banco. Se falhar, a home usa
 50% e 180 pixels. Imagens, CSS e JavaScript ficam em `resources/`.
 

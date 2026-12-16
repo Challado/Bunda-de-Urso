@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Desenvolvedores e downloads — Radar Brasil</title>
+  <link rel="icon" href="resources/favicon.ico">
+  <link rel="stylesheet" href="resources/status.css">
+  <link rel="stylesheet" href="resources/navegacao.css">
+  <link rel="stylesheet" href="resources/guias.css">
+  <script defer src="resources/desenvolvedores.js"></script>
+</head>
+<body>
+  <header>
+    <a class="inicio" href="./" aria-label="Voltar ao Radar Brasil"><img src="resources/bunda-de-urso.png" alt=""></a>
+    <h1>Desenvolvedores e downloads</h1>
+  </header>
+  <main>
+    <nav class="barra" aria-label="Nesta página">
+      <a href="#consulta">Consulta pontual</a>
+      <a href="#download">Arquivo diário</a>
+      <a href="#limites">Limites</a>
+      <a href="#atribuicao">Atribuição</a>
+      <a href="politica-de-uso.html">Política de uso</a>
+    </nav>
+    <section class="painel" id="consulta">
+      <h2>Consulta pontual pela API</h2>
+      <p>Use a API em programas particulares e pequenas aplicações com baixo volume diário. Pesquise sob demanda e guarde os resultados recentes.</p>
+      <p>Este exemplo busca até cinco pontos em um raio de 2 km em Cascavel, PR.</p>
+      <pre><code>curl --fail --get '<span id="api">api.pse</span>' \
+  --data-urlencode 'rota=/api/v1/radares' \
+  --data-urlencode 'lat=-24.9556' \
+  --data-urlencode 'lon=-53.4552' \
+  --data-urlencode 'raio=2000' \
+  --data-urlencode 'limite=5'</code></pre>
+      <p>Leia <code>resultado.pontos</code> e confira a cobertura. Zero resultados não garante ausência de radar.</p>
+      <nav aria-label="Documentação">
+        <a href="api.pse?rota=/api/v1/radares&amp;lat=-24.9556&amp;lon=-53.4552&amp;raio=2000&amp;limite=5">Abrir exemplo em JSON</a>
+        <a href="api.pse?rota=/api/v1/ajuda&amp;formato=txt">Ajuda da API</a>
+        <a href="https://github.com/Challado/Bunda-de-Urso/blob/main/docs/API_E_EXPORTACAO.md">API e formatos de exportação</a>
+      </nav>
+    </section>
+    <section class="painel" id="download">
+      <h2>Arquivo diário</h2>
+      <p>Para sistemas complexos, navegação contínua, muitos usuários ou consultas em volume, baixe a compilação e processe os dados localmente. Confira as <a href="#atribuicao">condições de cada fonte</a> antes de reutilizá-los.</p>
+      <a class="baixar" href="api.pse?rota=/api/v1/radares/download" download>Baixar radares.json.gz</a>
+      <p class="suave" id="arquivo" role="status">JSON compactado com GZIP. A geração é diária, em UTC.</p>
+      <p>Consulte uma vez ao dia com o <code>ETag</code> da cópia anterior em <code>If-None-Match</code>. Em HTTP 304 mantenha a cópia local. Em HTTP 200 valide o novo arquivo antes de substituir o anterior.</p>
+      <p>Confira <code>gerado_em</code>, <code>snapshot_id</code> e <code>total_pontos</code>. A lista <code>pontos</code> inclui cadastros inativos. Preserve <code>fontes</code> e <code>atribuicao</code>.</p>
+    </section>
+    <section class="painel" id="limites">
+      <h2>Limites desta instância</h2>
+      <p id="valores" role="status">Consulte os <a href="api.pse?rota=/api/v1/interface">limites publicados pela API</a>.</p>
+      <p>Acima do cursor público, a API exige a chave <code>X-Radar-Leitura</code>. O parâmetro <code>limite=0</code> conta como página grande nas buscas de radares. Para obter a base, use o arquivo diário. É proibido reconstruí-la por paginação.</p>
+      <p>Em HTTP 429, aguarde o intervalo em segundos indicado por <code>Retry-After</code>. Para solicitar uma exceção, <a href="https://servidor.lucas.inf.br/site/contato">informe o uso previsto e o volume diário</a>.</p>
+    </section>
+    <section class="painel" id="atribuicao">
+      <h2>Como dar crédito</h2>
+      <p>Exemplo de atribuição para dados do DNIT</p>
+      <p>“<a href="https://github.com/Challado/Bunda-de-Urso">Bunda de Urso — cadastro nacional de radares</a>, compilação sob <a href="https://creativecommons.org/licenses/by/4.0/deed.pt-br">CC BY 4.0</a>. Fonte original — DNIT.”</p>
+      <p>Indique as fontes efetivamente utilizadas, seus links e eventuais alterações. Quando aplicável, preserve a <a href="https://www.openstreetmap.org/copyright">atribuição do OpenStreetMap</a>.</p>
+      <p><strong>Atenção aos dados de terceiros.</strong> Os <a href="https://maparadar.com/termos.html">termos do MapaRadar</a> restringem o uso comercial e a redistribuição em aplicativos e APIs, inclusive sem fins lucrativos. Verifique a autorização antes de incluir esses registros no seu serviço.</p>
+      <p>O acesso aos dados não altera a licença do código. Consulte a <a href="politica-de-uso.html">política de uso</a> antes de integrar.</p>
+    </section>
+    <nav aria-label="Links do projeto"><a href="./">Voltar ao mapa</a><a href="https://github.com/Challado/Bunda-de-Urso">Código no GitHub</a><a href="https://github.com/Challado/Bunda-de-Urso/blob/main/LICENSE-DATA.md">Licença dos dados</a></nav>
+  </main>
+</body>
+</html>

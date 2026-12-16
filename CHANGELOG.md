@@ -1,5 +1,14 @@
 # Histórico de alterações
 
+## Uso da API pública e download diário
+
+- Permita consultas pontuais e integrações particulares de baixo volume
+  diário. Oriente sistemas complexos e de maior volume a consultar o arquivo
+  diário localmente. Preserve as licenças, as cotas e o contrato de `limite=0`.
+- Inclua no rodapé o guia de desenvolvedores com exemplo de consulta, limites
+  da instância, tamanho e data do arquivo e orientações de atribuição.
+  Publique os links na ajuda da API e a cota de páginas grandes na interface.
+
 ## Links de mapas
 
 - Acrescente Google Satélite, Waze, Apple Mapas e Mapillary aos destinos

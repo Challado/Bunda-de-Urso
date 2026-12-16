@@ -159,7 +159,7 @@ _AJUDA_TRANSPORTE = (
 ENDPOINTS_DESC = {
     "/api/v1/intercambio/identidade": "Identidade e limites da rede; exige X-Interchange-Info e token da rede.",
     "/api/v1/intercambio/trocar": "Registro automatico e troca bidirecional de um lote; negocia intervalo e pausas; dados recebidos aguardam validacao local.",
-    "/api/v1/interface": "Limites publicos de altura do mapa definidos no radar.conf, sem acesso ao banco.",
+    "/api/v1/interface": "Configuração do mapa, limites de consulta, política de uso e disponibilidade do arquivo diário.",
     "/api/v1/atualizacoes/status": "Relatorio consolidado das atualizacoes, em JSON e sem acesso ao banco.",
     "/api/v1/status/estados": "Contagem de pontos unicos nas 27 UFs por esfera de fiscalizacao; inclui nao classificados.",
     "/api/v1/status/estados/{uf}": "Detalhes da cobertura por UF, municipios, orgaos, fontes e pontos paginados.",
@@ -318,10 +318,25 @@ COMO_FUNCIONA_PSE_TEXTO = (
 )
 
 
+def _uso_publico():
+    return {
+        "orientacao": (
+            "A API pública permite consultas pontuais e uso em software particular de baixo volume diário. "
+            "Para grandes volumes, sistemas complexos ou consultas de vários usuários, "
+            "baixe o arquivo diário e consulte os dados localmente. "
+            "Não copie a base por paginação. Credite o Bunda de Urso e respeite as condições de cada fonte."
+        ),
+        "politica_url": politica_acesso.url_politica(),
+        "desenvolvedores_url": politica_acesso.url_desenvolvedores(),
+        "download_url": politica_acesso.url_dump(),
+    }
+
+
 def ajuda_estrutura():
     return {
         "versao_api": config.API_VERSION,
         "como_funciona": COMO_FUNCIONA_PSE_TEXTO,
+        "uso_publico": _uso_publico(),
         "extensao_pse": ("convencao do servidor: fcgiwrap + nginx executam "
                          "este .pse (programa Python 3 sob demanda)"),
         "versao_esquema": config.SCHEMA_VERSION,
@@ -372,7 +387,11 @@ def ajuda_estrutura():
         },
         "http_status": {
             "200": "consulta executada (inclusive zero pontos com cobertura)",
+            "304": "arquivo diário sem alterações",
             "400/422": "parametro ou formato invalido",
+            "401": "credencial necessária, inclusive para paginação profunda",
+            "403": "acesso negado",
+            "429": "limite de acesso atingido, aguarde o prazo de Retry-After",
             "404": "id individual nao encontrado",
             "405": "metodo nao permitido para o endpoint",
             "503": "banco/snapshot nao utilizavel",
@@ -384,6 +403,11 @@ def ajuda_estrutura():
 def ajuda_texto():
     linhas = ["RADAR BRASIL - AJUDA v%s" % config.API_VERSION, ""]
     linhas.extend(COMO_FUNCIONA_PSE)
+    uso = _uso_publico()
+    linhas.extend(["", uso["orientacao"], "Política de uso: " + uso["politica_url"],
+                   "Desenvolvedores: " + uso["desenvolvedores_url"],
+                   "Arquivo diário: " + uso["download_url"],
+                   "Consulte os limites em /api/v1/interface. Em HTTP 429, respeite Retry-After.", ""])
     linhas.extend([_AJUDA_TRANSPORTE, "", "ENDPOINTS (métodos da operação):"])
     for ep, metodos in ENDPOINTS_AJUDA.items():
         linhas.append("  %-28s %-10s %s" % (
@@ -1371,6 +1395,8 @@ def handle_request(environ, stdin_bytes=b""):
         resultado.update(limite_consulta=politica_acesso.limite(), cursor_publico_max=politica_acesso.cursor_publico(),
                          timeout_consulta_segundos=politica_acesso.timeout(),
                          politica_url=politica_acesso.url_politica(),
+                         desenvolvedores_url=politica_acesso.url_desenvolvedores(),
+                         cota_paginas=politica_acesso.cota_paginas(),
                          download={"url": politica_acesso.url_dump(), "nome": dump_radares.NOME,
                                    "disponivel": dump_radares.disponivel(), "periodicidade": "diária"})
         return _resp({'sucesso': True, 'resultado': resultado})

@@ -58,6 +58,19 @@ def url_politica():
     return caminhos.web_inicio() + "politica-de-uso.html"
 
 
+def url_desenvolvedores():
+    return caminhos.web_inicio() + "desenvolvedores.html"
+
+
+def cota_paginas():
+    """Mesmos limites para a fiscalização e a documentação pública."""
+    return {
+        "pagina_grande_min": max(1, caminhos.inteiro("abuso", "pagina_grande_min")),
+        "max_paginas_grandes": max(0, min(10000, caminhos.inteiro("abuso", "max_paginas_grandes"))),
+        "janela_segundos": max(60, min(86400, caminhos.inteiro("abuso", "janela_segundos"))),
+    }
+
+
 def chave_leitura_valida(environ):
     valor = (environ.get("HTTP_X_RADAR_LEITURA") or "").strip()
     if not valor or len(valor) > 256:
@@ -226,9 +239,10 @@ def _medir_pagina(indice, maximo, janela):
 
 
 def excesso_paginas(environ, endereco, limite_pedido, chave_valida):
-    if limite_pedido < max(1, caminhos.inteiro("abuso", "pagina_grande_min")):
+    cota = cota_paginas()
+    if limite_pedido < cota["pagina_grande_min"]:
         return 0
-    maximo = max(0, min(10000, caminhos.inteiro("abuso", "max_paginas_grandes")))
+    maximo = cota["max_paginas_grandes"]
     if not maximo:
         return 0
     ip = _ip(endereco)
@@ -240,5 +254,5 @@ def excesso_paginas(environ, endereco, limite_pedido, chave_valida):
     else:
         return 0
     indice = hashlib.sha256(identidade.encode()).hexdigest()
-    janela = max(60, min(86400, caminhos.inteiro("abuso", "janela_segundos")))
+    janela = cota["janela_segundos"]
     return _medir_pagina(indice, maximo, janela)

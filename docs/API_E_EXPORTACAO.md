@@ -1,11 +1,16 @@
 # API de consulta e exportação
 
-A instância pública atende consultas individuais e disponibiliza a cópia diária
-da compilação. Operadores de aplicativos de navegação, serviços e outras
-integrações devem usar uma instância própria, inclusive em projetos sem
-fins lucrativos. A reutilização dos dados segue a licença da compilação.
-Uma consulta lê a base local sem disparar coletas em portais externos.
-[Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html) · [Licença dos dados](../LICENSE-DATA.md)
+A API pública permite consultas pontuais e uso em programas particulares e
+pequenas aplicações com baixo volume diário. Considere o volume agregado de
+todos os usuários e reutilize resultados recentes. Cada consulta lê a base
+local, sem disparar coletas em portais externos.
+
+Para sistemas complexos, navegação contínua, serviços com vários usuários ou
+consultas em grande volume, use o [arquivo diário](#download-diário-da-base-pública)
+e processe as buscas localmente. É proibido reconstruir a base por paginação
+ou por varreduras geográficas, mesmo que cada consulta seja pequena.
+
+[Desenvolvedores e downloads](https://servidor3.lucas.inf.br/openclaw/radar/desenvolvedores.html) · [Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html) · [Licença dos dados](../LICENSE-DATA.md)
 
 **Endereço da API:** <https://servidor3.lucas.inf.br/openclaw/radar/api.pse>
 
@@ -143,7 +148,7 @@ e a lista completa das opções de cada endpoint.
 
 ### Busca sem coordenadas
 
-Em sua própria instalação, use `/api/v1/radares/busca` para consultar
+Use `/api/v1/radares/busca` para consultar
 cadastros de um estado ou município, incluindo registros sem GPS.
 
 ```sh
@@ -344,10 +349,29 @@ do snapshot. Para confirmar se há uma cópia nova, use `HEAD` ou reenvie o
 `ETag` anterior em `If-None-Match`. A rota também aceita `If-Modified-Since`
 com o valor de `Last-Modified`. Uma cópia igual à consultada retorna HTTP 304.
 
-A rota reutiliza o arquivo pronto e aplica a política de acesso da instância.
-Ela é a opção de menor carga para uma cópia integral autorizada. Mantenha a
-atribuição e os vínculos às fontes ao usar os registros.
-[Política de uso da instância](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html)
+A compilação do projeto segue a [CC BY 4.0](../LICENSE-DATA.md). Preserve a
+atribuição ao Bunda de Urso e às fontes, seus links e a indicação de alterações.
+O download não concede permissão irrestrita para redistribuir conteúdo de
+terceiros. Verifique os termos por origem, inclusive para uso comercial.
+Os [termos do MapaRadar](https://maparadar.com/termos.html) restringem a
+redistribuição em aplicativos e APIs mesmo sem fins lucrativos. Confira também
+a [atribuição do OpenStreetMap](https://www.openstreetmap.org/copyright). O uso do código
+permanece sujeito à [licença do software](../LICENSE).
+
+## Limites da instância
+
+`/api/v1/ajuda` traz em `uso_publico` a orientação e os links da política,
+do guia e do download. Em `/api/v1/interface`, consulte `resultado` para
+obter os limites em vigor. Os campos `limite_consulta`, `cursor_publico_max`
+e `timeout_consulta_segundos` informam o teto para limites positivos, o
+cursor máximo sem chave e o prazo da consulta.
+
+Nas buscas de radares, `cota_paginas.pagina_grande_min` define o tamanho
+solicitado a partir do qual a página conta para a cota. Por chave ou rede
+de origem, cabem `max_paginas_grandes` dessas buscas em cada janela de
+`janela_segundos` segundos. Zero em `max_paginas_grandes` desativa essa cota.
+Em HTTP 429, aguarde o tempo indicado em `Retry-After`. Essa janela de
+controle não representa uma franquia diária de consultas.
 
 ## Paginação e consultas sem teto
 

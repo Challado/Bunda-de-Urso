@@ -18,18 +18,22 @@ de uma localização, consultar os detalhes e conferir a origem dos dados.
 
 ## Uso da instância pública
 
-O servidor público atende consultas individuais. Empresas, organizações e
-operadores de aplicativos ou de outros sistemas devem usar uma instância
-própria, inclusive em projetos sem fins lucrativos.
-O arquivo diário está disponível para baixar a compilação com atribuição,
-conforme a política de acesso.
+A API pública permite consultas pontuais e o uso em programas particulares
+e pequenas aplicações com **baixo volume diário**. Por exemplo, um programa
+pode consultar os radares próximos de um endereço escolhido pelo usuário.
 
-Raspagem, cópia automatizada por paginação e redistribuição sem atribuição podem
-levar à limitação ou ao bloqueio de acesso. Para conversar sobre acesso, use o
-canal de contato. A compilação de dados continua sob CC BY 4.0, com atribuição
-ao Bunda de Urso e respeito às condições das fontes originais.
+Para sistemas complexos, navegação contínua, serviços com vários usuários
+ou grandes volumes, [baixe o arquivo diário de radares](https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/radares/download)
+e consulte os dados localmente. Isso vale também para projetos sem fins lucrativos.
+Raspagem, cópia da base por paginação, tentativas de contornar limites e
+redistribuição sem atribuição podem levar ao bloqueio do acesso.
 
-[Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html) · [Arquivo diário](docs/API_E_EXPORTACAO.md#download-diário-da-base-pública) · [Contato](https://servidor.lucas.inf.br/site/contato) · [Licença dos dados](LICENSE-DATA.md)
+A compilação do projeto é oferecida sob [CC BY 4.0](LICENSE-DATA.md).
+Credite o Bunda de Urso e as fontes originais. Verifique as condições de
+cada origem antes de redistribuir dados ou usá-los comercialmente.
+O acesso à API e ao arquivo preserva as [regras de uso do software](LICENSE).
+
+[Desenvolvedores e downloads](https://servidor3.lucas.inf.br/openclaw/radar/desenvolvedores.html) · [Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html) · [Contato](https://servidor.lucas.inf.br/site/contato)
 
 ## Bundita de Urso
 
@@ -89,9 +93,9 @@ Ninguém aqui quer passar a mão na cabeça de quem corre. Queremos é que a inf
 
 Construir um cadastro nacional independente de fornecedores comerciais, com foco em **latitude e longitude de cada equipamento**, complementadas por identificação física, órgão responsável, velocidade regulamentada, rodovia, quilômetro, sentido, faixas, tipo, datas, aferições e documentos de origem.
 
-Ferramentas de navegação e projetos cartográficos podem usar uma instância
-própria ou reutilizar a compilação publicada conforme a licença dos dados,
-com atribuição ao Bunda de Urso e às fontes originais.
+Ferramentas de navegação e projetos cartográficos devem processar a
+compilação diária localmente, conforme as condições de cada fonte.
+O uso de uma instalação própria segue a [licença do software](LICENSE).
 
 **Princípio essencial:** não inventar coordenadas, velocidades, situação operacional ou datas. Um registro sem posição exata permanece identificável e investigável, com localização candidata e grau de certeza explícitos.
 
@@ -376,7 +380,7 @@ O Bunda de Urso é **código-fonte disponível**, não software livre: o código
 
 Para qualquer outro uso, peça autorização pelo GitHub ([Challado](https://github.com/Challado)).
 
-- **Dados:** o cadastro é compilado a partir de fontes oficiais públicas. A compilação e a estrutura são oferecidas sob **[CC BY 4.0](LICENSE-DATA.md)** (atribuição), respeitando os termos de cada fonte original.
+- **Dados:** o cadastro reúne publicações oficiais e contribuições identificadas por origem. A compilação do projeto segue a [CC BY 4.0](LICENSE-DATA.md), respeitando os termos de cada fonte original.
 - **Terceiros:** a pasta `referencia/` é material de terceiros e mantém a licença de origem.
 
 ## Autoria e proveniência

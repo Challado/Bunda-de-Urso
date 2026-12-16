@@ -40,6 +40,26 @@ class PoliticaAcessoTest(unittest.TestCase):
         return nucleo.handle_request(dict(REQUEST_METHOD=metodo, PATH_INFO=rota,
                                            QUERY_STRING=query, **headers))
 
+    def test_guia_e_ajuda_publicam_limites_sem_regras_privadas(self):
+        self.gravar('[abuso]\npagina_grande_min = 60\nmax_paginas_grandes = 3\n'
+                    'janela_segundos = 120\nbloqueios = [{"user_agent_regex":"privado"}]\n')
+        with patch.object(nucleo, "_conn", side_effect=AssertionError("abriu o banco")):
+            interface = self.req("/api/v1/interface")[2]["resultado"]
+            ajuda = json.loads(self.req("/api/v1/ajuda", "formato=json")[2])
+            texto = self.req("/api/v1/ajuda", "formato=txt")[2]
+        self.assertEqual(interface["cota_paginas"], {
+            "pagina_grande_min": 60, "max_paginas_grandes": 3, "janela_segundos": 120})
+        self.assertEqual(interface["desenvolvedores_url"], "/radar/desenvolvedores.html")
+        uso = ajuda["uso_publico"]
+        self.assertEqual(uso["download_url"], interface["download"]["url"])
+        for campo in ("politica_url", "desenvolvedores_url"):
+            self.assertEqual(uso[campo], interface[campo])
+        self.assertIn("baixo volume diário", uso["orientacao"])
+        for valor in uso.values():
+            self.assertIn(valor, texto)
+        self.assertNotIn("privado", json.dumps(interface))
+        self.assertNotIn("privado", json.dumps(uso))
+
     def test_recusa_limites_e_rotas_internas_sem_abrir_banco(self):
         with patch.object(nucleo, "_conn", side_effect=AssertionError("abriu o banco")):
             for rota in ("/api/v1/status/coletores", "/api/v1/intercambio/identidade",

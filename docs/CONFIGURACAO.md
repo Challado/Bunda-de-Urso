@@ -298,8 +298,16 @@ Laboratórios usam somente os destinos temporários e não consultam produção.
 
 ## Política de acesso da instância pública
 
-A instância pública atende consultas individuais. Integrações automatizadas
-usam uma instalação própria. [Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html)
+A instância pública permite consultas pontuais e integrações particulares
+de baixo volume diário. Para sistemas complexos, navegação contínua,
+serviços com vários usuários ou grande volume, baixe a compilação diária
+e processe os dados localmente. Os termos das fontes e a licença do
+software continuam valendo. [Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html)
+
+O [guia de desenvolvedores](https://servidor3.lucas.inf.br/openclaw/radar/desenvolvedores.html)
+lê os limites efetivos em `/api/v1/interface`. O campo `resultado.cota_paginas`
+publica apenas o tamanho mínimo, o máximo de páginas grandes e a duração
+da janela. As listas de bloqueios, liberações e chaves ficam privadas.
 
 O servidor limita pedidos com `limite` positivo a `api.limite_consulta` (padrão
 e máximo de 200). O valor `limite=0` retorna todos os resultados, respeitando
