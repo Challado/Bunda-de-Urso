@@ -146,7 +146,7 @@
   <label>Latitude<input id="lat" type="text" inputmode="decimal" placeholder="-17.625377"></label>
   <label>Longitude<input id="lon" type="text" inputmode="decimal" placeholder="-51.060863"></label>
   <label class="raioBox">Raio: <span class="raioVal" id="raioVal">2,0 km</span>
-    <input id="raio" type="range" min="0" max="11" step="1" value="3" aria-label="raio (escala de 200 m a 1000 km)">
+    <input id="raio" type="range" min="0" max="8" step="1" value="3" aria-label="Raio de consulta">
   </label>
   <button id="btConsultar">Consultar</button>
   <button id="btLocal" class="sec">Usar minha localização</button>
@@ -199,22 +199,28 @@
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="resources/home-layout.js"></script>
+<script src="resources/home-layout.js?v=2"></script>
 <script src="resources/links-mapas.js"></script>
 <script src="resources/marcadores-radar.js?v=2"></script>
 <script>
 (function(){
   "use strict";
   var API = "api.pse";
-  // Escada de raios: o slider anda em INDICE (0..11), nao em metros, para cobrir
-  // de 200 m a 1000 km mantendo o ajuste fino nos valores pequenos.
-  var ESCALA = [200, 500, 1000, 2000, 5000, 10000, 20000, 50000,
-                100000, 200000, 500000, 1000000];
+  var ESCALA = [200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
   var map = L.map("mapa").setView([-15.78, -47.93], 4);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19, attribution: "&copy; OpenStreetMap"
   }).addTo(map);
-  if(window.RadarLayout)window.RadarLayout.iniciar({mapa:map, api:API});
+  if(window.RadarLayout)window.RadarLayout.iniciar({mapa:map, api:API, tetoRaio:function(teto){
+    if (!Number.isInteger(teto) || teto < 200) return;
+    ESCALA = ESCALA.filter(function(r){return r < teto;}).concat([teto]);
+    var anterior=elRaio.max;
+    elRaio.max=ESCALA.length-1;
+    elRaioVal.textContent=fmtRaio(raioAtual());
+    if (ultimo && ultimo.raio>teto && Number(anterior)>Number(elRaio.max)){
+      consultar(ultimo.lat,ultimo.lon,raioAtual());
+    }
+  }});
 
   map.on("popupopen", function(e){
     document.getElementById("mapaBox").classList.add("popup-aberto");
@@ -504,7 +510,7 @@
         var proximo = res.proximo_cursor;
         if (proximo != null && proximo !== ""){
           proximo = String(proximo);
-          if (res.cursor_publico_max != null && Number(proximo) > res.cursor_publico_max){
+          if (res.exige_chave || (res.cursor_publico_max != null && Number(proximo) > res.cursor_publico_max)){
             return {meta: res, pontos: pontos, documento: d};
           }
           if (cursores.has(proximo)) throw new Error("A consulta repetiu uma página e ficou incompleta.");

@@ -6,11 +6,11 @@ todos os usuários e reutilize resultados recentes. Cada consulta lê a base
 local, sem disparar coletas em portais externos.
 
 Para sistemas complexos, navegação contínua, serviços com vários usuários ou
-consultas em grande volume, use o [arquivo diário](#download-diário-da-base-pública)
-e processe as buscas localmente. É proibido reconstruir a base por paginação
+consultas em grande volume, [solicite uma chave de leitura](https://servidor.lucas.inf.br/site/contato).
+É proibido reconstruir a base por paginação
 ou por varreduras geográficas, mesmo que cada consulta seja pequena.
 
-[Desenvolvedores e downloads](https://servidor3.lucas.inf.br/openclaw/radar/desenvolvedores.html) · [Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html) · [Licença dos dados](../LICENSE-DATA.md)
+[Desenvolvedores](https://servidor3.lucas.inf.br/openclaw/radar/desenvolvedores.html) · [Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html) · [Licença dos dados](../LICENSE-DATA.md)
 
 **Endereço da API:** <https://servidor3.lucas.inf.br/openclaw/radar/api.pse>
 
@@ -82,7 +82,7 @@ curl --fail --get 'https://servidor3.lucas.inf.br/openclaw/radar/api.pse' \
 ```
 
 `lat` e `lon` são graus decimais WGS84. `raio` está em **metros**: `2000` significa
-2 km. O intervalo aceito é de 1 a 1.000.000 metros (1000 km); padrão de 1000 metros.
+2 km. O raio padrão é de 1.000 metros. O teto público inicial é 100 km. Com chave, o máximo é 1.000 km.
 Use ponto decimal nas consultas. As vírgulas aceitas pelo formulário não mudam
 o contrato desses parâmetros da API.
 
@@ -91,8 +91,7 @@ o contrato desses parâmetros da API.
 | Endpoint em `rota` | Uso |
 | --- | --- |
 | `/api/v1/radares` | Radares em torno de latitude/longitude, com raio e filtros. |
-| `/api/v1/radares/download` | Arquivo diário completo, em JSON gzip. |
-| `/api/v1/interface` | Configuração pública do mapa, limites e endereço do arquivo diário. |
+| `/api/v1/interface` | Configuração pública do mapa, limites e validade do cursor. |
 | `/api/v1/radares/{id}` | Detalhe de um ponto, por exemplo `P-604`. |
 | `/api/v1/radares/busca` | Busca cadastral por UF, município ou rodovia, sem exigir GPS. |
 | `/api/v1/equipamentos/{id}` | Equipamento físico, por exemplo `E-604`. |
@@ -127,7 +126,7 @@ Os IDs dependem da base consultada; os exemplos não reservam um ID específico.
 | Parâmetro | Significado |
 | --- | --- |
 | `lat`, `lon` | Obrigatórios; latitude -90..90, longitude -180..180. |
-| `raio` | Inteiro de 1 a 1.000.000, em metros. |
+| `raio` | Inteiro em metros. Consulte `raio_publico_m` na interface. |
 | `formato` | `json`, `ndjson`, `xml`, `txt`, `dif`, `edi` ou `edifact`. Padrão `json`. |
 | `limite` | Use `0` para todos os resultados a partir do cursor. Valores positivos de 1 a 200 seguem o teto da instância. Padrão 100. |
 | `cursor` | Cursor devolvido na página anterior. Acima do limite público, exige `X-Radar-Leitura`. |
@@ -149,18 +148,17 @@ e a lista completa das opções de cada endpoint.
 ### Busca sem coordenadas
 
 Use `/api/v1/radares/busca` para consultar
-cadastros de um estado ou município, incluindo registros sem GPS.
+cadastros sem GPS. Ao filtrar por UF, informe também `rodovia` ou `municipio_ibge`. Para a UF inteira, use uma chave.
 
 ```sh
 curl --fail --get 'https://radar.example.org/api.pse' \
   --data-urlencode 'rota=/api/v1/radares/busca' \
   --data-urlencode 'uf=GO' \
+  --data-urlencode 'rodovia=BR-060' \
   --data-urlencode 'limite=200' \
   --data-urlencode 'formato=json' \
   --output goias-pagina-1.json
 ```
-
-Para obter o cadastro completo, baixe [radares.json.gz](https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/radares/download). A API entrega a cópia já gerada, com `ETag` e `Last-Modified`. Inclua `If-None-Match` ou `If-Modified-Since` para receber `304` quando a sua cópia ainda estiver atual.
 
 ## Formatos de exportação
 
@@ -329,72 +327,11 @@ campos e escapes específicos. Integrações EDIFACT precisam combinar esse perf
 com o consumidor. Para paginação, processe cada documento; concatenar arquivos
 DIF/EDIFACT completos não produz automaticamente uma única tabela/mensagem válida.
 
-## Download diário da base pública
-
-`GET /api/v1/radares/download` entrega `radares.json.gz`, gerado uma vez por
-dia UTC. Consulte `/api/v1/interface` para obter o endereço e o indicador
-`download.disponivel`. A primeira geração pode demorar até o próximo
-agendamento. Enquanto o arquivo estiver indisponível, a rota retorna HTTP 503.
-
-### Atualização automática com ETag
-
-Faça uma consulta por dia. Na primeira vez, a API envia o arquivo e seu
-identificador (`ETag`). Guarde os dois juntos. Nas próximas consultas, envie
-o identificador salvo em `If-None-Match`, com as aspas originais.
-
-O exemplo usa Bash, curl 7.68 ou superior, gzip e jq. Ele mantém a cópia
-anterior se a transferência falhar, se o JSON for inválido ou se a resposta
-for `304` ou `429`. Execute uma única atualização por vez no mesmo diretório.
-
-```bash
-set -euo pipefail
-api='https://servidor3.lucas.inf.br/openclaw/radar/api.pse'
-url="$api?rota=/api/v1/radares/download"
-tmp=$(mktemp -d .radar-XXXXXXXX)
-trap 'rm -rf -- "$tmp"' EXIT
-opcoes=()
-if [[ -s radares.json.gz && -s radares.etag ]]; then
-  opcoes+=(--etag-compare radares.etag)
-fi
-codigo=$(curl --silent --show-error "${opcoes[@]}" --etag-save "$tmp/etag" \
-  --output "$tmp/base.gz" --write-out '%{http_code}' "$url")
-case "$codigo" in
-  200)
-    test -s "$tmp/etag"
-    gzip -dc "$tmp/base.gz" | jq -e '(.pontos | type == "array") and (.total_pontos == (.pontos | length))' >/dev/null
-    mv "$tmp/base.gz" radares.json.gz
-    mv "$tmp/etag" radares.etag
-    ;;
-  304) echo 'Base já atualizada.' ;;
-  429) echo 'Download bloqueado. Aguarde o prazo de Retry-After.' >&2; exit 1 ;;
-  *) echo "Falha no download (HTTP $codigo)." >&2; exit 1 ;;
-esac
-```
-
-`HEAD` consulta apenas os cabeçalhos. Como alternativa ao ETag, envie
-`Last-Modified` em `If-Modified-Since`. Se os dois validadores estiverem
-presentes, prevalece `If-None-Match`. Uma versão que mudou pode ser baixada
-mesmo quando a cota anterior já foi atingida.
-
-### Bloqueio de downloads repetidos
-
-Por padrão, o servidor permite duas transferências da mesma versão por dia
-UTC, contando a primeira e uma tentativa de recuperação. A terceira recebe
-HTTP `429`, código `cota_download_etag` e cabeçalho `X-Radar-Bloqueio: etag`.
-`Retry-After` indica os segundos até a virada do dia UTC. O bloqueio vale
-somente para baixar aquele arquivo. Você ainda pode verificar atualizações
-por `HEAD` ou obter `304` sem consumir a cota.
-
-Confira o limite efetivo em `resultado.download.max_downloads_por_etag`
-de `/api/v1/interface`. Veja as [regras por chave e IP](CONFIGURACAO.md#bloqueio-de-downloads-repetidos).
-
-O arquivo contém um objeto JSON com `pontos`, incluindo os cadastros públicos
-inativos, `fontes`, `atribuicao`, `total_pontos`, `gerado_em` e a identificação
-do snapshot.
+## Atribuição
 
 A compilação do projeto segue a [CC BY 4.0](../LICENSE-DATA.md). Preserve a
 atribuição ao Bunda de Urso e às fontes, seus links e a indicação de alterações.
-O download não concede permissão irrestrita para redistribuir conteúdo de
+O acesso não concede permissão irrestrita para redistribuir conteúdo de
 terceiros. Verifique os termos por origem, inclusive para uso comercial.
 Os [termos do MapaRadar](https://maparadar.com/termos.html) restringem a
 redistribuição em aplicativos e APIs mesmo sem fins lucrativos. Confira também
@@ -403,33 +340,31 @@ permanece sujeito à [licença do software](../LICENSE).
 
 ## Limites da instância
 
-`/api/v1/ajuda` traz em `uso_publico` a orientação e os links da política,
-do guia e do download. Em `/api/v1/interface`, consulte `resultado` para
-obter os limites em vigor. Os campos `limite_consulta`, `cursor_publico_max`
-e `timeout_consulta_segundos` informam o teto para limites positivos, o
-cursor máximo sem chave e o prazo da consulta.
+Veja a política e o guia em `/api/v1/ajuda`. Consulte `resultado` em
+`/api/v1/interface` para conhecer `limite_consulta`, `cursor_publico_max`,
+`raio_publico_m`, `cursor_ttl` e `timeout_consulta_segundos`.
 
-Nas buscas de radares, `cota_paginas.pagina_grande_min` define o tamanho
-solicitado a partir do qual a página conta para a cota. Por chave ou rede
-de origem, cabem `max_paginas_grandes` dessas buscas em cada janela de
-`janela_segundos` segundos. Zero em `max_paginas_grandes` desativa essa cota.
-Em HTTP 429, aguarde o tempo indicado em `Retry-After`. Essa janela de
-controle não representa uma franquia diária de consultas.
+O orçamento depende do volume entregue, raio, paginação e abrangência da busca.
+Ao receber HTTP 429, interrompa os pedidos pelo número de segundos em
+`Retry-After`. Reincidência pode causar HTTP 403. O JSON informa
+`erro.codigo`, `erro.mensagem` e `erro.politica_url`.
+[Configuração do controle](CONFIGURACAO.md#política-de-acesso-da-instância-pública)
 
 ## Paginação e consultas sem teto
 
-Em qualquer consulta que aceite `limite`, envie `limite=0` para remover o teto
-de registros. Os filtros e o ponto de partida (`cursor` ou `depois`) continuam
-valendo. A consulta sem teto conta na cota de páginas grandes das buscas de
-radares. Por exemplo, `rota=/api/v1/radares/busca&uf=GO&limite=0` consulta
-todo o resultado cadastral para Goiás. A rota `/api/v1/radares` continua
-exigindo coordenadas e aplicando o raio.
+`limite=0` mantém todos os resultados a partir do cursor e respeita os filtros.
+O orçamento inclui o custo de página grande e o volume entregue. Uma recusa
+atinge a consulta inteira. Exemplo de recorte permitido em baixo volume
+`rota=/api/v1/radares/busca&uf=GO&rodovia=BR-060&limite=0`.
 
-Leia `resultado.proximo_cursor` para avançar mantendo os filtros. O teto
-padrão é de 2.000 registros de deslocamento. Acima dele, a resposta é
-`401` com o link do arquivo diário. Na sua instalação, o operador pode
-emitir uma chave específica de leitura para paginação profunda. Envie-a
-no cabeçalho `X-Radar-Leitura`.
+Na primeira consulta omita `cursor`. Depois envie o valor opaco de
+`resultado.proximo_cursor`, sem fazer aritmética. Em `status/estados/{uf}`
+use `proximo_depois` como `depois`. Mantenha a rota, os filtros, o prefixo
+de rede e o mesmo User-Agent. Valores numéricos, adulterados ou vencidos
+recebem HTTP 422. Reinicie a busca quando o cursor expirar (padrão de 5 minutos).
+Se `exige_chave` for verdadeiro, a próxima página exige `X-Radar-Leitura`.
+O deslocamento público máximo inicial é 400 registros. Acima dele a API
+retorna HTTP 401 sem a chave. A chave não autoriza acesso à gestão.
 
 O exemplo abaixo exporta o cadastro de Goiás de uma instância própria.
 Preencha `RADAR_API` com o endereço completo da sua API.

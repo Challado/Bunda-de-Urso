@@ -8,7 +8,9 @@ teste acessa rede nem o banco de producao.
 import json
 import unittest
 
-from core import config
+from unittest.mock import patch
+
+from core import caminhos, config
 from core import db as dbmod
 from core import governanca as gov
 from coletor.fontes.base_lwb import ColetorBaseLWB
@@ -20,7 +22,9 @@ import tests.common as common
 class BaseGov(unittest.TestCase):
 
     def setUp(self):
-        common.ambiente_temporario()
+        pasta = common.ambiente_temporario()
+        # A contabilidade em disco deve ter o mesmo isolamento que o banco.
+        self.enterContext(patch.object(caminhos, "data_dir", return_value=pasta))
         con = dbmod.connect(config.DB_PATH)
         try:
             gov.garantir_esquema(con)

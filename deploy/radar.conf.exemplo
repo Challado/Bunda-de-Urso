@@ -73,7 +73,6 @@ token_arquivo = api_token
 max_body = 8388608
 proxies_confiaveis =
 limite_consulta = 200
-cursor_publico_max = 2000
 timeout_consulta = 60
 chaves_leitura_arquivo = chaves_leitura.sha256
 
@@ -81,11 +80,46 @@ chaves_leitura_arquivo = chaves_leitura.sha256
 # As listas JSON podem ocupar várias linhas. Indente as continuações, inclusive ].
 bloqueios = []
 liberacoes = []
+# Pontos por janela curta e longa. Cada prefixo de nuvem compartilha a cota.
 janela_segundos = 600
-max_paginas_grandes = 12
+janela_longa_segundos = 86400
+cursor_publico_max = 400
+raio_publico_m = 100000
+cursor_ttl = 300
+sessao_ttl = 10800
 pagina_grande_min = 150
-# Transferências por versão, por chave ou IP e por dia UTC. Zero desativa.
-max_downloads_por_etag = 2
+custo_base = 10
+resultados_por_ponto = 20
+custo_pagina_grande = 12
+custo_cursor = 15
+custo_uf = 35
+raio_por_ponto_m = 2000
+grade_pontos = 30
+grade_extensao_m = 20000
+custo_grade = 250
+agentes_por_ip = 3
+custo_troca_agente = 100
+bloqueio_1_s = 3600
+bloqueio_2_s = 86400
+bloqueio_3_s = 604800
+entradas_por_particao = 128
+repetir_apos_s = 60
+ip_curta = 1200
+ip_longa = 9000
+rede_curta = 4500
+rede_longa = 48000
+agente_curta = 490
+agente_longa = 5000
+nuvem_curta = 480
+nuvem_longa = 3600
+generico_curta = 490
+generico_longa = 4000
+site_curta = 3600
+site_longa = 30000
+chave_curta = 50000
+chave_longa = 1000000
+redes_isentas = 127.0.0.0/8,::1,10.242.0.0/16,192.168.0.0/16
+redes_nuvem = 2a04:4e41::/32,2606:54c1::/32,104.28.0.0/16,20.40.0.0/13,34.64.0.0/10,35.192.0.0/12,3.80.0.0/12,54.144.0.0/12,143.198.0.0/16,167.99.0.0/16,51.68.0.0/16,162.19.0.0/16,65.108.0.0/16,2a01:4f8::/32
 
 [maparadar]
 habilitado = 1

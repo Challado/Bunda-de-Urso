@@ -15,6 +15,7 @@ caminho, peca a esta porta. O verificador
 ``.github/scripts/verificar_caminhos.py`` reprova quem desobedecer.
 """
 import os
+from . import parametros_abuso
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -56,9 +57,8 @@ SECOES = {
     "logs": ("dir",),
     "sincronizacao": ("clone", "remoto"),
     "api": ("token_arquivo", "max_body", "proxies_confiaveis", "limite_consulta",
-            "cursor_publico_max", "timeout_consulta", "chaves_leitura_arquivo"),
-    "abuso": ("bloqueios", "liberacoes", "janela_segundos", "max_paginas_grandes", "pagina_grande_min",
-              "max_downloads_por_etag"),
+            "timeout_consulta", "chaves_leitura_arquivo"),
+    "abuso": ("bloqueios", "liberacoes", *parametros_abuso.PADROES),
     "maparadar": ("habilitado",),
     "coleta": ("max_bytes", "timeout", "tentativas", "verificar_ssl", "espera_atualizacao"),
     "consultas": ("regras",),
@@ -102,15 +102,11 @@ PADROES = {
     ("api", "max_body"): "8388608",
     ("api", "proxies_confiaveis"): "",
     ("api", "limite_consulta"): "200",
-    ("api", "cursor_publico_max"): "2000",
     ("api", "timeout_consulta"): "60",
     ("api", "chaves_leitura_arquivo"): "chaves_leitura.sha256",
     ("abuso", "bloqueios"): "[]",
     ("abuso", "liberacoes"): "[]",
-    ("abuso", "janela_segundos"): "600",
-    ("abuso", "max_paginas_grandes"): "12",
-    ("abuso", "pagina_grande_min"): "150",
-    ("abuso", "max_downloads_por_etag"): "2",
+    **{("abuso", k): v for k, v in parametros_abuso.PADROES.items()},
     ("maparadar", "habilitado"): "1",
     ("coleta", "max_bytes"): "52428800",
     ("coleta", "timeout"): "30",
@@ -232,6 +228,8 @@ def _ler_conf():
                             % (caminho, numero))
                         continue
                     if (secao, nome) in (("instalacao", "usuario"), ("instalacao", "grupo")) and _LEGADO.get():
+                        continue
+                    if (secao, nome) in parametros_abuso.ANTIGOS:
                         continue
                     if secao in SECOES and nome not in SECOES[secao] and (secao, nome) != ("dados", "banco"):
                         problemas.append(

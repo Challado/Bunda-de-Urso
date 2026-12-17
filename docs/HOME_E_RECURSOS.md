@@ -56,8 +56,7 @@ o mínimo em pixels. O painel aceita 10–90% e 120–600 pixels. O instalador
 completa as opções ausentes sem sobrescrever as existentes.
 `api.pse?rota=/api/v1/interface` publica esses dois números, os limites
 públicos de consulta e os endereços da política de uso, do guia de
-desenvolvedores e do arquivo diário. O rodapé dá acesso ao guia, que usa
-`HEAD` para consultar a data e o tamanho do arquivo sem baixar a base.
+desenvolvedores. O rodapé dá acesso ao guia de integração.
 A rota consulta a configuração sem abrir o banco. Se falhar, a home usa
 50% e 180 pixels. Imagens, CSS e JavaScript ficam em `resources/`.
 

@@ -14,7 +14,7 @@ import stat
 import tempfile
 import urllib.parse
 
-from . import caminhos
+from . import caminhos, parametros_abuso
 from .governanca import GovernancaError
 from .contexto_api import operacao_local
 
@@ -28,12 +28,8 @@ NUMEROS = {**{("governanca", k): (1, 1000000000)
               for k in caminhos.SECOES["governanca"]},
            ("api", "max_body"): (1024, 67108864),
            ("api", "limite_consulta"): (1, 200),
-           ("api", "cursor_publico_max"): (0, 100000),
            ("api", "timeout_consulta"): (1, 60),
-           ("abuso", "janela_segundos"): (60, 86400),
-           ("abuso", "max_paginas_grandes"): (0, 10000),
-           ("abuso", "pagina_grande_min"): (1, 200),
-           ("abuso", "max_downloads_por_etag"): (0, 10000),
+           **{("abuso", k): v[1:] for k, v in parametros_abuso.NUMEROS.items()},
            ("coleta", "max_bytes"): (1024, 1073741824),
            ("coleta", "timeout"): (1, 300),
            ("coleta", "tentativas"): (1, 10),
@@ -156,6 +152,12 @@ def _validar(valores):
             _erro(422,'traseiro_pausa_invalida','Parada cancelada exige prazos zerados; retorno deve ser posterior a parada ou zero para nao retornar.')
         for u in filter(None,[efetivos['api_url']]+[s.strip() for s in efetivos['pares'].split(',')]):
             traseiro.url_publica(u,api=True)
+    if any(s == "abuso" for s, _ in valores):
+        from .orcamento import parametros
+        try:
+            parametros(valores)
+        except (TypeError, ValueError) as exc:
+            _erro(422, "orcamento_invalido", str(exc))
     for par, texto in valores.items():
         if par in (("abuso", "bloqueios"), ("abuso", "liberacoes")):
             from .politica_acesso import ler_bloqueios, ler_liberacoes
@@ -239,6 +241,14 @@ def _editar(texto, alteracoes):
         if (secao, chave) in (("instalacao", "usuario"), ("instalacao", "grupo")):
             continue
         secoes.setdefault(secao, {"comentarios": [], "valores": {}})["valores"][chave] = valor
+    regras = secoes.get("abuso", {}).get("valores", {})
+    for nome in ("bloqueios", "liberacoes"):
+        if nome in regras and "/radares/download" in regras[nome]:
+            from .politica_acesso import _lista
+            regras[nome] = json.dumps([item for item in _lista(regras[nome])
+                                       if item.get("rota") != "/api/v1/radares/download"], ensure_ascii=False)
+    for sec, nome in parametros_abuso.ANTIGOS:
+        secoes.get(sec, {}).get("valores", {}).pop(nome, None)
     dados = secoes.get("dados", {}).get("valores", {})
     legado = dados.pop("banco", None)
     if legado is not None and (dados.get("motor") or "sqlite").lower() == "sqlite":

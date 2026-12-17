@@ -147,7 +147,6 @@ def _cron(texto, antigo, raiz, usuario, conf=None):
         '-u','RADAR_BRASIL_HOME','-u','RADAR_DATA_DIR','-u','RADAR_DB','-u','RADAR_WEB_ROOT','-u','RADAR_LOG_DIR',
         'RADAR_CONF='+str(conf or raiz/'radar.conf'), sys.executable, str(raiz / 'api.pse')))
     linhas.extend('* * * * * ' + comando + ' cron ' + tarefa + ' # radar-raiz-web ' + tarefa for tarefa in ('tick', 'fila', 'traseiro'))
-    linhas.append('*/15 * * * * ' + comando + ' cron dump # radar-raiz-web dump')
     return '\n'.join(linhas) + '\n'
 
 
@@ -160,7 +159,7 @@ def _checagens_cron(antigo, raiz, usuario, conf=None, final=True):
                         else _cron(atual, antigo, raiz, usuario, conf))
             correto = atual == esperado
             detalhe = ('nenhuma tarefa de coleta/fila/rede do Radar no root' if nome == 'root'
-                       else 'coleta, fila, rede e dump diário agendados como '+usuario)
+                       else 'coleta, fila e rede agendados como '+usuario)
             if not correto:
                 detalhe = ('ainda ha tarefas de coleta/fila do Radar no root' if nome == 'root'
                            else 'coleta/fila ausentes, duplicadas ou com comando divergente')
@@ -551,6 +550,19 @@ def _aplicar(args, origem, conf, raiz, dados, banco, logs, home, conta, lab, ver
             # Nunca substitui o diretorio raiz: banco, fila e segredos nao sao fontes.
             transferidos = dados != novo_dados
             _copiar_dados(dados,novo_dados,banco)
+            for base in dict.fromkeys((dados, novo_dados)):
+                pasta = base / 'exportacao'
+                if pasta.is_symlink():
+                    raise RuntimeError('Diretório de exportação não pode ser link.')
+                arquivo = pasta / 'radares.json.gz'
+                if arquivo.is_file() or arquivo.is_symlink():
+                    if arquivo.is_symlink() or arquivo.stat().st_nlink != 1:
+                        raise RuntimeError('Arquivo de distribuição inválido.')
+                    trava_antiga = locks.enter_context(open(pasta / 'dump.lock', 'a', opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW)))
+                    _esperar_coletor(trava_antiga)
+                    guardar(arquivo)
+                    remover(arquivo)
+                    observacoes.append('Arquivo de distribuição retirado da instalação.')
             if novo_banco is not None and novo_banco!=banco:
                 if novo_banco.exists():
                     raise RuntimeError('Banco destino existente: recusa sobrescrever')
@@ -612,9 +624,20 @@ def _aplicar(args, origem, conf, raiz, dados, banco, logs, home, conta, lab, ver
                 (raiz/nome).write_bytes(_conteudo(nome,origem/nome))
             for nome in ('VERSAO','arquivos-instalados.json', 'radar.conf', 'status-atualizacoes.json'):
                 guardar(raiz/nome)
-            observacoes.extend('Opcao ausente acrescentada com padrao: %s.%s = %s' % (*par, valor or '(vazio)')
-                               for par, valor in sorted(auditoria.opcoes_faltantes(conf.read_text()).items()))
-            texto=_conf_nova(conf.read_text(),conta,args.origem_http,raiz,novo_dados,novo_banco,novos_logs,bool(malha and Path(malha).is_file()))
+            original = conf.read_text()
+            faltam = auditoria.opcoes_faltantes(original)
+            if args.perfil_conf and ('abuso', 'redes_isentas') in faltam:
+                import configparser
+                from .configuracao import _validar
+                perfil = configparser.ConfigParser(interpolation=None, strict=False)
+                perfil.read_string(args.perfil_conf.read_text())
+                if perfil.has_option('abuso', 'redes_isentas'):
+                    isentas = {('abuso', 'redes_isentas'): perfil.get('abuso', 'redes_isentas')}
+                    _validar(isentas)
+                    original = _editar(original, isentas)
+            observacoes.extend('Opcao ausente acrescentada com padrao: %s.%s' % par
+                               for par in sorted(faltam))
+            texto=_conf_nova(original,conta,args.origem_http,raiz,novo_dados,novo_banco,novos_logs,bool(malha and Path(malha).is_file()))
             (raiz/'radar.conf').unlink(missing_ok=True) # remove o antigo link ao /etc
             (raiz/'radar.conf').write_text(texto)
             (raiz/'VERSAO').write_text(versao+'\n')

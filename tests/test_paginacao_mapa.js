@@ -48,6 +48,20 @@ async function main() {
   assert.equal(chamadasPublicas, 1);
   assert.equal(recorte.meta.proximo_cursor, "201");
 
+  let assinadas = 0;
+  const paginado = contexto(async url => {
+    assinadas++;
+    if (assinadas === 1) return resposta(["A"], "opaco-A", 3);
+    assert.equal(new URL(url, "https://exemplo.invalid").searchParams.get("cursor"), "opaco-A");
+    const doc = await resposta(["B"], "opaco-B", 3).json();
+    doc.resultado.exige_chave = true;
+    return {ok:true, json: async () => doc};
+  });
+  const publico = await paginado.carregarPaginas("/api?", () => {}, new AbortController().signal);
+  assert.equal(assinadas, 2);
+  assert.equal(publico.pontos.length, 2);
+  assert.equal(publico.meta.exige_chave, true);
+
   let pagina = 0;
   const repetidos = contexto(async () => pagina++ === 0 ? resposta(["A", "B"], "2", 3) : resposta(["B", "C"], null, 3));
   const unido = await repetidos.carregarPaginas("/api?", () => {}, new AbortController().signal);

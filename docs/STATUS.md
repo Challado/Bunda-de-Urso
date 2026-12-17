@@ -95,7 +95,9 @@ Abrir ou atualizar a página consulta o histórico armazenado pela API.
 Use `api.pse?rota=/api/v1/status/estados/TO`. O detalhe aceita `limite=0`
 para todos os pontos após `depois`. Valores positivos seguem o teto da
 instância, por padrão 200, e valores acima do teto retornam HTTP 422. Passe
-o ID numérico de `proximo_depois` em `depois` para continuar a paginação.
+o valor opaco e assinado de `proximo_depois` em `depois` para continuar a
+paginação na mesma UF. Omita `depois` na primeira página. Se vier
+`exige_chave`, solicite a chave antes de prosseguir.
 O campo vem nulo na última página. As respostas do painel usam
 `Cache-Control: no-store`. As rotas protegidas retornam HTTP 401 sem
 credencial. [Relatórios de atualização](RELATORIOS_ATUALIZACOES.md)

@@ -11,19 +11,10 @@ from core.contexto_api import operacao_local
 from core.manutencao.corrigir_coordenadas_brasil import reparar
 
 
-def _atualizar_exportacao(resultado, banco):
-    if banco == config.DB_PATH and (resultado['pontos'] or resultado['trechos']):
-        from core import dump_radares
-        if dump_radares.arquivo().exists():
-            # O cron regenera o arquivo atomicamente na próxima rodada.
-            os.utime(dump_radares.arquivo(), (1, 1))
-
-
-def _recuperar_recoletas(conn, banco):
+def _recuperar_recoletas(conn):
     for somente_local_inmetro in (False, True):
         resultado = identidade_coleta.recuperar(conn, somente_local_inmetro=somente_local_inmetro)
         print('Locais do Inmetro:' if somente_local_inmetro else 'Recoletas:', resultado)
-        _atualizar_exportacao(resultado, banco)
 
 
 @operacao_local
@@ -38,7 +29,7 @@ def main(argv=None):
         with closing(db.connect_existing(args.db)) as conn:
             governanca.atualizar_esquema_postgres(conn)
             print("Coordenadas revisadas:", reparar(conn))
-            _recuperar_recoletas(conn, args.db)
+            _recuperar_recoletas(conn)
             municipios = ColetorDERES(conn=conn).completar_municipios()
             if municipios:
                 print(f"DER-ES: {municipios} município(s) recuperado(s) nos pontos existentes.")
@@ -61,7 +52,7 @@ def main(argv=None):
     with closing(db.connect(destino)) as conn:
         governanca.garantir_esquema(conn)
         print("Coordenadas revisadas:", reparar(conn))
-        _recuperar_recoletas(conn, args.db)
+        _recuperar_recoletas(conn)
         municipios = ColetorDERES(conn=conn).completar_municipios()
         if municipios:
             print(f"DER-ES: {municipios} município(s) recuperado(s) nos pontos existentes.")

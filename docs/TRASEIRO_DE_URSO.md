@@ -17,8 +17,7 @@ o protocolo. [Bundita de Urso](BUNDITA_DE_URSO.md) · [Intercâmbio de Instânci
 Atualize pelo `instalar-servidor3.sh` habitual do repositório privado. O instalador
 atualiza os fontes, aplica as migrações do banco e completa parâmetros
 ausentes. A tarefa `api.pse cron traseiro` roda uma vez por minuto no
-crontab do usuário da aplicação. A coleta, a fila de cadastros e a geração
-do arquivo diário têm agendamentos próprios.
+crontab do usuário da aplicação. A coleta e a fila de cadastros têm agendamentos próprios.
 
 A rede vem desativada. Não baixa dados nem contata pares enquanto
 `traseiro.habilitado=0`. Edite o `radar.conf` selecionado pela API ou use a aba

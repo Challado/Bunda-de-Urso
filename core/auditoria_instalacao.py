@@ -71,7 +71,8 @@ def comando_coletor(linha, wrapper):
                 str(wrapper.parent) in parte or "/radar/" in parte):
             return True
         if Path(parte).name in ("api.pse", "radar-api.pse") and (
-                partes[i + 1:i + 2] == ["tick"] or partes[i + 1:i + 3] == ["cron", "tick"]):
+                partes[i + 1:i + 2] in (["tick"], ["dump"]) or
+                partes[i + 1:i + 3] in (["cron", "tick"], ["cron", "dump"])):
             return True
     return False
 

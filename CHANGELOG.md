@@ -1,5 +1,17 @@
 # Histórico de alterações
 
+## Orçamento de consultas públicas
+
+- Encerre a distribuição integral da base com HTTP 410 e retire a tarefa e o
+  arquivo na instalação, com o backup habitual. O guia orienta solicitar chave.
+- Aplique orçamentos simultâneos, penalidades e bloqueios temporários em disco.
+  Proteja a sessão pública e a paginação por HMAC. Preserve o limite zero.
+- Adapte os testes do guia, da API, da paginação e do cron porque os cursores
+  numéricos, as cotas antigas e a quarta tarefa deixaram de fazer parte do contrato.
+- Isole os contadores de cada banco de teste de governança para que envios
+  de um cenário não consumam o orçamento de outro. Compare GET e POST no
+  mesmo instante para a idade do snapshot não mudar entre as chamadas.
+
 ## Fontes auxiliares nacionais
 
 - Ative a leitura semanal do OpenStreetMap para o Brasil e a comparação
@@ -23,23 +35,11 @@
   no catálogo HTML e rejeitar links de outros domínios. A URL fixa de
   julho de 2026 também retornou 503 e poderia reintroduzir dados antigos.
 
-## Controle de downloads por ETag
+## Uso da API pública
 
-- Bloqueie transferências repetidas da mesma versão de `radares.json.gz`
-  com HTTP 429 e `Retry-After`. O padrão em `[abuso] max_downloads_por_etag`
-  é duas transferências por chave ou IP por dia UTC. Preserve verificações
-  por HEAD e respostas 304, inclusive após o bloqueio.
-- Reescreva a política e o guia de integração. Documente a atualização
-  condicional e o registro opcional dos bloqueios pelo Nginx.
-
-## Uso da API pública e download diário
-
-- Permita consultas pontuais e integrações particulares de baixo volume
-  diário. Oriente sistemas complexos e de maior volume a consultar o arquivo
-  diário localmente. Preserve as licenças, as cotas e o contrato de `limite=0`.
-- Inclua no rodapé o guia de desenvolvedores com exemplo de consulta, limites
-  da instância, tamanho e data do arquivo e orientações de atribuição.
-  Publique os links na ajuda da API e a cota de páginas grandes na interface.
+- Permita consultas pontuais e integrações particulares de baixo volume diário.
+- Inclua no rodapé o guia de desenvolvedores com exemplo, limites da instância
+  e orientações de atribuição.
 
 ## Links de mapas
 
@@ -128,7 +128,7 @@
 - A chave de recoleta tem unicidade por fonte no banco. Mudanças de certificado no Inmetro e de velocidade ou concessionária na ANTT atualizam o ponto reconhecido.
 - O instalador consolida repetições históricas com provas exatas e mantém os IDs antigos como aliases consultáveis. Os equipamentos são consolidados quando a identificação e os atributos coincidem.
 - Cada mudança aceita registra data, fonte, valores anteriores e novos e a referência ao registro original. O detalhe do radar mostra o histórico reunido dos aliases.
-- Trechos elegíveis repetidos passam a compartilhar o cadastro e a preservar os vínculos com todas as publicações. A exportação diária é renovada na próxima rodada do cron após a recuperação.
+- Trechos elegíveis repetidos passam a compartilhar o cadastro e a preservar os vínculos com todas as publicações.
 
 ## Posições estimadas em Teresina
 
@@ -163,7 +163,7 @@
 
 ## Política da instância pública
 
-- Publica a política de uso e oferece um arquivo diário comprimido com as fontes e a atribuição do cadastro.
+- Publica a política de uso.
 - Limita a paginação pública, exige chave para consultas profundas e aplica bloqueios e liberações por IP, faixa ou User-Agent.
 - Protege os diagnósticos dos leitores, os relatórios de atualização, a rede e o acompanhamento de envios com credenciais ou a liberação prevista para a rota.
 

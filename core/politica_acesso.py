@@ -1,25 +1,19 @@
 """Limites e regras de acesso da instância pública."""
-import fcntl
 import hashlib
 import hmac
 import ipaddress
 import json
 import re
-import os
-import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-
 from . import caminhos, config
 
 ROTA_ENVIOS = "/api/v1/radares/envios"
-ROTA_DUMP = "/api/v1/radares/download"
 ROTAS_BUSCA = frozenset(("/api/v1/radares", "/api/v1/radares/busca"))
 ROTAS_PAGINADAS = ROTAS_BUSCA | {"/api/v1/trechos", "/api/v1/operacoes",
                                   "/api/v1/trafego", "/api/v1/atualizacoes"}
-ROTAS_REGRAS = ROTAS_PAGINADAS | {ROTA_DUMP, "/api/v1/radares/{id}",
+ROTAS_REGRAS = ROTAS_PAGINADAS | {"/api/v1/status", "/api/v1/fontes", "/api/v1/fontes/{id}", "/api/v1/radares/{id}",
                                   "/api/v1/equipamentos/{id}", "/api/v1/status/estados",
                                   "/api/v1/status/estados/{uf}", "/api/v1/status/leituras"}
 
@@ -31,6 +25,8 @@ def categoria_rota(rota):
         return "/api/v1/equipamentos/{id}"
     if re.fullmatch(r"/api/v1/status/estados/[^/]+", rota):
         return "/api/v1/status/estados/{uf}"
+    if rota.startswith("/api/v1/fontes/"):
+        return "/api/v1/fontes/{id}"
     return rota
 
 
@@ -43,15 +39,11 @@ def limite_padrao():
 
 
 def cursor_publico():
-    return max(0, min(100000, caminhos.inteiro("api", "cursor_publico_max")))
+    return max(0, min(100000, caminhos.inteiro("abuso", "cursor_publico_max")))
 
 
 def timeout():
     return max(1, min(60, caminhos.inteiro("api", "timeout_consulta")))
-
-
-def url_dump():
-    return caminhos.web_inicio() + "api.pse?rota=" + ROTA_DUMP
 
 
 def url_politica():
@@ -60,15 +52,6 @@ def url_politica():
 
 def url_desenvolvedores():
     return caminhos.web_inicio() + "desenvolvedores.html"
-
-
-def cota_paginas():
-    """Mesmos limites para a fiscalização e a documentação pública."""
-    return {
-        "pagina_grande_min": max(1, caminhos.inteiro("abuso", "pagina_grande_min")),
-        "max_paginas_grandes": max(0, min(10000, caminhos.inteiro("abuso", "max_paginas_grandes"))),
-        "janela_segundos": max(60, min(86400, caminhos.inteiro("abuso", "janela_segundos"))),
-    }
 
 
 def chave_leitura_valida(environ):
@@ -206,74 +189,3 @@ def bloqueio(rota, endereco, agente, limite_pedido, cursor):
     ip, agente = _ip(endereco), (agente or "")[:512]
     return next((regra.status for regra in regras if regra.corresponde(
         rota, ip, agente, limite_pedido, cursor)), None)
-
-
-def _medir(indice, maximo, janela, *, diretorio):
-    """Contador entre processos CGI, particionado e limitado em disco."""
-    pasta = Path(caminhos.dentro_dados(diretorio, "contadores de acesso"))
-    pasta.mkdir(parents=True, mode=0o770, exist_ok=True)
-    agora = int(time.time())
-    expira = (agora // janela + 1) * janela
-    arq = pasta / (indice[:2] + ".json")
-    fd = os.open(arq.with_suffix(".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o660)
-    with os.fdopen(fd) as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            with arq.open(encoding="ascii") as entrada:
-                estado = json.loads(entrada.read(65536))
-        except FileNotFoundError:
-            estado = {}
-        contagens = estado["contagens"] if estado.get("expira") == expira else {}
-        if contagens.get(indice, 0) >= maximo or (indice not in contagens and len(contagens) >= 256):
-            return max(1, expira - agora)
-        contagens[indice] = contagens.get(indice, 0) + 1
-        with NamedTemporaryFile(mode="w", encoding="ascii", dir=pasta, delete=False) as saida:
-            temporario = Path(saida.name)
-            try:
-                json.dump({"expira": expira, "contagens": contagens}, saida, separators=(",", ":"))
-                saida.close()
-                os.replace(temporario, arq)
-            finally:
-                temporario.unlink(missing_ok=True)
-    return 0
-
-
-def excesso_paginas(environ, endereco, limite_pedido, chave_valida):
-    cota = cota_paginas()
-    if limite_pedido < cota["pagina_grande_min"]:
-        return 0
-    maximo = cota["max_paginas_grandes"]
-    if not maximo:
-        return 0
-    ip = _ip(endereco)
-    if chave_valida:
-        identidade = "chave " + environ["HTTP_X_RADAR_LEITURA"].strip()
-    elif ip is not None:
-        rede = ipaddress.ip_network((ip, 24 if ip.version == 4 else 64), strict=False)
-        identidade = "rede " + str(rede)
-    else:
-        return 0
-    indice = hashlib.sha256(identidade.encode()).hexdigest()
-    janela = cota["janela_segundos"]
-    return _medir(indice, maximo, janela, diretorio="abuso")
-
-
-def limite_downloads():
-    return max(0, min(10000, caminhos.inteiro("abuso", "max_downloads_por_etag")))
-
-
-def excesso_download(environ, endereco, etag):
-    """Reserve uma transferência da versão que o servidor abriu, antes de enviar o corpo."""
-    maximo = limite_downloads()
-    if not maximo:
-        return 0
-    if chave_leitura_valida(environ):
-        identidade = "chave " + environ["HTTP_X_RADAR_LEITURA"].strip()
-    else:
-        ip = _ip(endereco)
-        if ip is None:
-            return 0
-        # IP individual para não bloquear todos os vizinhos de uma rede.
-        identidade = "ip " + str(getattr(ip, "ipv4_mapped", None) or ip)
-    indice = hashlib.sha256((identidade + "\0" + etag).encode()).hexdigest()
-    return _medir(indice, maximo, 86400, diretorio="abuso/downloads")

@@ -5,7 +5,11 @@ Cobre /trechos (TRECHO ELEGIVEL), /operacoes, /equipamentos/{id},
 /atualizacoes e /fontes/{id}, o envelope/erros comuns e os seis formatos.
 CGI simulado, sem rede (spec 13.1).
 """
+import datetime
 import json
+import time
+from unittest.mock import patch
+from urllib.parse import parse_qsl
 import unittest
 
 from core import config
@@ -121,7 +125,16 @@ class TestEndpoints(unittest.TestCase):
                 consulta = (filtros + "&" if filtros else "") + "limite="
                 normal = self._json(rota, consulta + "1")[0]["resultado"]
                 todos = self._json(rota, consulta + "0")[0]["resultado"]
-                seguintes = self._json(rota, consulta + "0&cursor=1")[0]["resultado"]
+                token = normal["proximo_cursor"]
+                if token is None:
+                    self.assertEqual(len(todos[campo]), 1)
+                    self.assertEqual(self._req(rota, consulta + "0&cursor=1")[0], 422)
+                    # A fixture tem uma só linha. Emita pelo mesmo assinador um
+                    # cursor no fim da coleção e confira a consulta vazia real.
+                    controle = nucleo._controle(rota, {}, dict(parse_qsl(filtros)))
+                    token = controle._assinar(controle.consulta, int(time.time()) + 60, 1, 1)
+                self.assertFalse(token.isnumeric())
+                seguintes = self._json(rota, consulta + "0&cursor=" + token)[0]["resultado"]
                 self.assertTrue(todos[campo])
                 self.assertEqual(todos[campo][:1], normal[campo])
                 self.assertEqual(todos[campo][1:], seguintes[campo])
@@ -131,6 +144,17 @@ class TestEndpoints(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(len(doc["resultado"]["pontos"]), doc["resultado"]["estado"]["total"])
         self.assertIsNone(doc["resultado"]["proximo_depois"])
+
+    def test_paginacao_status_assinada_por_uf(self):
+        rota = "/api/v1/status/estados/PR"
+        inicial = self._req(rota, "limite=1")[2]["resultado"]
+        token = inicial["proximo_depois"]
+        self.assertIsInstance(token, str)
+        self.assertFalse(token.isnumeric())
+        consulta = "limite=1&depois=" + token
+        segunda = self._req(rota, consulta)[2]["resultado"]
+        self.assertNotEqual(inicial["pontos"][0]["id"], segunda["pontos"][0]["id"])
+        self.assertEqual(self._req("/api/v1/status/estados/SC", consulta)[0], 422)
 
     # -- /trechos ----------------------------------------------------------
     def test_trechos_json(self):
@@ -284,6 +308,15 @@ class TestEndpoints(unittest.TestCase):
         self.assertNotIn("INMETRO", ver["fonte"]["nome"])
 
     def test_equipamento_post_aceita_formato_no_corpo(self):
+        # Compare também a idade do snapshot no mesmo instante, mesmo sob carga.
+        instante = datetime.datetime.now(datetime.timezone.utc)
+
+        class Relogio(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return instante.astimezone(tz)
+
+        self.enterContext(patch.object(nucleo.datetime, "datetime", Relogio))
         rota = "/api/v1/equipamentos/E-1"
         esperado = self._req(rota, "formato=txt")
         self.assertEqual(esperado[0], 200)

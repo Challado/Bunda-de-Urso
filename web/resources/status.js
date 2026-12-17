@@ -461,7 +461,7 @@
     erro('erro-cobertura',null);$('mais').disabled=true;
     try {
       if(!/^[A-Z]{2}$/.test(uf||''))throw new Error('Informe a UF no endereço, por exemplo: status-estado.html?uf=TO.');
-      const d=await api('/api/v1/status/estados/'+uf,{limite:100,depois:mais?depois:0});
+      const d=await api('/api/v1/status/estados/'+uf,mais?{limite:100,depois}:{limite:100});
       const e=d.estado;
       if(!mais){
         document.title=e.nome+' — Status Radar Brasil';$('nome-estado').textContent=e.nome+' ('+uf+')';totais(e);$('criterio').textContent=d.criterio;
@@ -479,7 +479,7 @@
         if(p.classificacao==='conflitante')td.append(el('div','Esferas divergentes nas fontes.','aviso'));
         $('pontos').append(tr);
       }
-      carregados+=d.pontos.length;depois=d.proximo_depois;$('mais').hidden=depois==null;$('progresso').textContent=numero(carregados)+' de '+numero(e.total)+' ponto(s) exibidos.';
+      carregados+=d.pontos.length;depois=d.exige_chave?null:d.proximo_depois;$('mais').hidden=depois==null;$('progresso').textContent=numero(carregados)+' de '+numero(e.total)+' ponto(s) exibidos.'+(d.exige_chave?' Para continuar, solicite uma chave de leitura.':'');
       for(const id of ['detalhes-estado','resumos-estado','fontes-estado','radar-estado'])$(id).hidden=false;
       $('atualizado').textContent='Estado consultado em '+data(d.gerado_em)+'.';
     }catch(e){erro('erro-cobertura',e);$('atualizado').textContent='Consulta não concluída. Tente atualizar novamente.';}

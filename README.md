@@ -22,15 +22,10 @@ de uma localização, consultar os detalhes e conferir a origem dos dados.
 Ela atende consultas individuais e programas particulares com baixo volume diário.
 
 **Seu sistema acompanha viagens, atende vários usuários ou precisa da base inteira?**
-[Baixe o arquivo diário](https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/radares/download)
-e faça as buscas localmente. Isso vale também para projetos gratuitos.
-
-**Downloads repetidos da mesma versão serão bloqueados.** Guarde o `ETag`
-da cópia válida e envie-o em `If-None-Match` na próxima atualização. Se a
-base continuar igual, você recebe HTTP `304` e mantém a cópia local.
-Por padrão, há uma transferência inicial e uma segunda tentativa por chave
-ou IP a cada dia UTC. A terceira recebe HTTP `429`. Uma versão nova libera o
-download. [Veja como automatizar a atualização](docs/API_E_EXPORTACAO.md#atualização-automática-com-etag).
+[Solicite uma chave de leitura](https://servidor.lucas.inf.br/site/contato).
+Informe a finalidade e o volume previsto. A chave tem orçamento próprio.
+Isso vale também para projetos gratuitos. Consulte os
+[limites e a paginação](docs/API_E_EXPORTACAO.md#limites-da-instância).
 
 Raspagem, cópia da base por paginação, tentativas de contornar limites e
 redistribuição sem atribuição podem levar à suspensão do acesso.
@@ -38,9 +33,9 @@ redistribuição sem atribuição podem levar à suspensão do acesso.
 A compilação do projeto é oferecida sob [CC BY 4.0](LICENSE-DATA.md).
 Credite o Bunda de Urso e as fontes originais. Verifique as condições de
 cada origem antes de redistribuir dados ou usá-los comercialmente.
-O acesso à API e ao arquivo preserva as [regras de uso do software](LICENSE).
+O acesso à API preserva as [regras de uso do software](LICENSE).
 
-[Desenvolvedores e downloads](https://servidor3.lucas.inf.br/openclaw/radar/desenvolvedores.html) · [Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html) · [Contato](https://servidor.lucas.inf.br/site/contato)
+[Desenvolvedores](https://servidor3.lucas.inf.br/openclaw/radar/desenvolvedores.html) · [Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html) · [Contato](https://servidor.lucas.inf.br/site/contato)
 
 ## Bundita de Urso
 
@@ -250,7 +245,7 @@ O tipo de equipamento (fixo, portátil), a função (controlador, redutor), o se
 A API consulta radares por localização, permite buscar cadastros por UF, município
 ou rodovia e informa a origem de cada ponto. As consultas aceitam GET e POST.
 Os formatos incluem JSON, NDJSON, XML, TXT delimitado, DIF e EDIFACT.
-O arquivo diário `radares.json.gz` reúne a compilação pública.
+A busca pública por UF exige também rodovia ou município. Para volume, peça uma chave.
 [API e exportação](docs/API_E_EXPORTACAO.md) · [Ajuda da API](https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/ajuda)
 
 A consulta pode retornar zero pontos sem confirmar a cobertura da região.
@@ -267,7 +262,7 @@ entre instâncias. [Guia de governança](docs/GOVERNANCA.md) · [Fila de cadastr
 
 ## Atualizações, observabilidade e auditoria
 
-No servidor3, a coleta, a fila, a rede e a geração do arquivo diário são agendadas no crontab do `www-data`. As fontes têm periodicidades próprias e a coleta reutiliza o cache persistente. [Configuração](docs/CONFIGURACAO.md)
+No servidor3, a coleta, a fila e a rede são agendadas no crontab do `www-data`. As fontes têm periodicidades próprias e a coleta reutiliza o cache persistente. [Configuração](docs/CONFIGURACAO.md)
 
 A página de status mostra a cobertura por UF e as leituras oficiais. A equipe pode consultar as falhas detalhadas e os relatórios da instalação, da agenda e da fila. [Status](docs/STATUS.md) · [Relatórios de atualização](docs/RELATORIOS_ATUALIZACOES.md)
 

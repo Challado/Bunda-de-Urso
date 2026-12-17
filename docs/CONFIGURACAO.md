@@ -68,7 +68,7 @@ continua usando a conexão existente de `[postgres]`.
   vindos da porta. Nada de caminho novo ali.
 * `core/manutencao/*.py` — `--db` seleciona um arquivo dentro de `dados.dir` nas instalações SQLite.
 * No servidor3, o crontab do `www-data` chama o `api.pse` instalado com
-  `cron tick`, `cron fila`, `cron traseiro` e `cron dump`.
+  `cron tick`, `cron fila` e `cron traseiro`.
 * `deploy/api.pse` é a entrada instalada. Usa `[instalacao] home` para
   localizar o código. `web/api.pse` usa o código do próprio checkout quando
   disponível. Ambos leem os parâmetros do `radar.conf` selecionado.
@@ -221,7 +221,7 @@ migrações. O relatório registra o ponto da falha e se houve recuperação
 automática. [Atualização na raiz web](MIGRACAO_RAIZ_WEB.md)
 
 A operação retira as tarefas do Radar do crontab do root e instala coleta,
-fila, rede e geração do arquivo diário no crontab do `www-data`. Preserva
+fila e rede no crontab do `www-data`. Preserva
 as tarefas dos outros sistemas e os sincronizadores privados.
 
 Reaplicar preserva a configuração e os dados. Backups de instalação não são podados.
@@ -298,22 +298,14 @@ Laboratórios usam somente os destinos temporários e não consultam produção.
 
 ## Política de acesso da instância pública
 
-A instância pública permite consultas pontuais e integrações particulares
-de baixo volume diário. Para sistemas complexos, navegação contínua,
-serviços com vários usuários ou grande volume, baixe a compilação diária
-e processe os dados localmente. Os termos das fontes e a licença do
-software continuam valendo. [Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html)
+A API pública atende consultas pontuais. Para volume, solicite uma chave.
+O teto de `[api] limite_consulta` é 200 para limites positivos. `limite=0`
+mantém todos os resultados do recorte. O prazo `timeout_consulta` chega a 60 s.
+Em `[abuso]`, `cursor_publico_max` começa em 400 e `raio_publico_m` em 100000.
+O instalador migra as opções da política antiga e completa as novas.
+Chaves permitem paginação profunda, raio até 1.000 km e busca por UF inteira.
 
-O [guia de desenvolvedores](https://servidor3.lucas.inf.br/openclaw/radar/desenvolvedores.html)
-lê os limites efetivos em `/api/v1/interface`. O campo `resultado.cota_paginas`
-publica apenas o tamanho mínimo, o máximo de páginas grandes e a duração
-da janela. As listas de bloqueios, liberações e chaves ficam privadas.
-
-O servidor limita pedidos com `limite` positivo a `api.limite_consulta` (padrão
-e máximo de 200). O valor `limite=0` retorna todos os resultados, respeitando
-os filtros, o cursor e a cota das buscas de radares.
-Acima de `api.cursor_publico_max` (2.000 por padrão), as consultas paginadas
-exigem `X-Radar-Leitura`. O arquivo `api.chaves_leitura_arquivo` fica dentro
+O arquivo `api.chaves_leitura_arquivo` fica dentro
 de `dados.dir` e contém um SHA-256 hexadecimal por linha. Emissão e revogação
 são manuais. Na sua instalação, gere um token aleatório para cada integração
 autorizada, entregue-o diretamente ao responsável e grave somente seu SHA-256
@@ -340,16 +332,15 @@ liberacoes = [
     }
     ]
 janela_segundos = 600
-max_paginas_grandes = 12
+janela_longa_segundos = 86400
 pagina_grande_min = 150
-max_downloads_por_etag = 2
 ```
 
 - Em `redes`, use endereços individuais, CIDR como `192.0.2.0/24` ou
   intervalos inclusivos. IPv4 e IPv6 são aceitos. `user_agent_regex` permite
   uma expressão regular de até 256 caracteres. IP e regex podem ser usados
   separadamente. Quando ambos aparecem na mesma regra, ambos são exigidos.
-- As regras de leitura aceitam as rotas públicas de busca, download, histórico
+- As regras de leitura aceitam as rotas públicas de busca, histórico
   de coleta, trechos, operações, tráfego e cobertura por estado. Para detalhes,
   use `/api/v1/radares/{id}`, `/api/v1/equipamentos/{id}` ou
   `/api/v1/status/estados/{uf}`. Uma liberação vale somente para sua rota, tem
@@ -361,67 +352,47 @@ max_downloads_por_etag = 2
 - Para aprovar acesso ao andamento do cadastro simplificado, use
   `/api/v1/radares/envios` em `liberacoes`. Os moderadores também podem
   consultar com a credencial habitual. O recebimento do cadastro é público.
-- A cota agrupa páginas grandes pela chave válida ou pela
-  rede de origem, `/24` no IPv4 e `/64` no IPv6. Ao excedê-la, a API responde
-  `429` com `Retry-After`. Use `max_paginas_grandes = 0` para desativar a cota.
-- `api.timeout_consulta` define o prazo da requisição CGI, com máximo de 60
-  segundos. O download usa um arquivo já gerado. No servidor3, o agendamento
-  chama `api.pse cron dump` a cada 15 minutos e publica uma cópia por dia UTC
-  em `<dados.dir>/exportacao/radares.json.gz`. Se a geração falhar, mantém a
-  cópia anterior.
 
-### Bloqueio de downloads repetidos
+### Orçamento de leitura
 
-Em `[abuso]`, `max_downloads_por_etag = 2` permite a primeira transferência
-e uma tentativa de recuperação. Use valores de 1 a 10.000 ou `0` para
-desativar apenas essa cota. O instalador acrescenta a opção ausente sem
-alterar os valores já configurados.
+Veja os [padrões completos](../deploy/radar.conf.exemplo) em `[abuso]`.
+O editor valida os intervalos e as listas de CIDR. Para trocar uma lista,
+use redes separadas por vírgulas. A interface pública mostra apenas os
+limites de consulta, o prazo de resposta e a validade do cursor.
 
-- A API conta cada transferência iniciada por GET ou POST, inclusive se o
-  cliente interromper a conexão. `HEAD`, respostas `304` e arquivos ainda
-  indisponíveis não contam.
-- A identidade é a chave válida de `X-Radar-Leitura` ou o IP individual
-  reconhecido pela API. Clientes sem chave que compartilham um IP dividem
-  a cota. Só configure proxies confiáveis que informem o IP real.
-- A versão vem do ETag do arquivo aberto pelo servidor. Mudar o navegador,
-  omitir o cabeçalho ou enviar uma etiqueta incorreta não cria nova cota.
-  Uma nova versão ou o início de outro dia UTC libera novas transferências.
-- Os contadores em `<dados.dir>/abuso/downloads/` são compartilhados entre
-  processos CGI. As liberações manuais da rota de download têm prioridade
-  sobre o bloqueio e a cota. As demais rotas continuam independentes.
-
-### Nginx e FastCGI
-
-A API aplica o bloqueio e devolve o erro antes de transferir o arquivo. O
-Nginx deve encaminhar os cabeçalhos condicionais ao CGI e preservar o HTTP
-`429` com `Retry-After`. O fluxo FastCGI padrão já faz isso. Evite servir o
-arquivo diretamente ou reutilizar uma resposta em cache compartilhado.
-Uma regra baseada apenas na ausência de `If-None-Match` bloquearia também a
-primeira transferência. `limit_req` controla frequência, sem conhecer a
-versão que a API entregou.
-
-Para registrar separadamente os bloqueios, o operador pode usar este exemplo
-opcional. A instalação não edita nem recarrega o Nginx. No contexto `http`,
-defina o indicador e o formato de log.
-
-```nginx
-map $upstream_http_x_radar_bloqueio $radar_etag_bloqueado {
-    default 0;
-    etag    1;
-}
-log_format radar_etag '$time_iso8601 $status $request_method $uri motivo=etag';
-```
-
-No mesmo nível da diretiva `access_log` que já atende o CGI, **mantenha o log
-atual** e acrescente a linha abaixo. Uma diretiva em nível mais específico
-substitui a herança dos logs do nível anterior. Adapte o destino à instalação.
-
-```nginx
-access_log /var/log/nginx/radar-etag.log radar_etag if=$radar_etag_bloqueado;
-```
-
-Essa linha registra apenas o evento de bloqueio, sem parâmetros da URL,
-tokens ou valores de ETag. O arquivo adicional precisa de rotação própria.
+- `redes_isentas` dispensa bloqueios e orçamento das consultas. Restrinja a
+  redes efetivamente confiáveis. Se houver proxy, configure em
+  `[api] proxies_confiaveis` somente quem controla o cabeçalho de encaminhamento.
+  A isenção não concede gestão, acesso a protocolos ou escrita.
+- Uma chave válida usa apenas o saldo `chave_curta` e `chave_longa`.
+  Para os demais, o saldo é cobrado ao mesmo tempo por IP, /24 IPv4
+  ou /48 e /64 IPv6, agente sem versão e cada CIDR de `redes_nuvem` que
+  contiver o endereço. A lista inicial inclui recortes de provedores.
+  Revise as faixas quando mudarem. Os prefixos são compartilhados.
+- Cada perfil tem tetos `_curta` e `_longa` (10 minutos e 24 horas a partir
+  da primeira consulta). `ip` é o saldo comum, `generico` se aplica a
+  bibliotecas e navegadores sem cabeçalhos típicos. O primeiro pedido do
+  navegador ao CGI na mesma origem recebe o cookie HttpOnly `radar_visita`.
+  A assinatura é vinculada à rede e ao agente por `sessao_ttl` segundos.
+  O perfil `site` eleva o teto individual, mantendo as proteções coletivas.
+  Esse cookie é um sinal de uso, sem privilégios administrativos.
+- `custo_base` é debitado antes do banco. Somam-se um ponto por
+  `raio_por_ponto_m` metros, `custo_cursor`, `custo_uf` e `custo_pagina_grande`
+  para páginas de pelo menos `pagina_grande_min` itens ou limite zero.
+  Antes da entrega, cada grupo de `resultados_por_ponto` registros ou fração
+  custa mais um ponto. A resposta é integral ou recusada.
+- Com `grade_pontos` posições distintas e distância de `grade_extensao_m`
+  desde a primeira posição, aplica-se `custo_grade`. Acima de
+  `agentes_por_ip`, a penalidade é `custo_troca_agente`. O primeiro excesso
+  devolve HTTP 429. Reincidir gera HTTP 403 por `bloqueio_1_s`,
+  `bloqueio_2_s` e `bloqueio_3_s`. Respeite `Retry-After`.
+- As consultas usam HMAC e cursores opacos com validade `cursor_ttl`.
+  Em `dados/abuso/orcamento` há uma chave privada gerada automaticamente
+  e 256 partições com no máximo `entradas_por_particao` identidades cada.
+  A gravação usa trava entre processos e troca atômica por arquivo.
+  Entradas vencidas são descartadas ao acessar a partição. O arquivo
+  `abuso.log` no diretório de logs registra recusas por identidade,
+  IP, custo e motivo. Segredos de leitura ficam fora do log.
 
 ## Cruzamento nacional de fontes auxiliares
 

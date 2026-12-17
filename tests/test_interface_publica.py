@@ -25,7 +25,9 @@ class TestInterfacePublica(unittest.TestCase):
         self.assertTrue(doc['sucesso'])
         self.assertEqual(doc['resultado']['mapa_min_percentual'],65)
         self.assertEqual(doc['resultado']['mapa_min_altura_px'],220)
-        self.assertEqual(doc['resultado']['download']['nome'],'radares.json.gz')
+        self.assertNotIn('download',doc['resultado'])
+        self.assertEqual(doc['resultado']['raio_publico_m'],100000)
+        self.assertEqual(doc['resultado']['cursor_publico_max'],400)
         self.assertNotIn('segredo',json.dumps(doc))
 
     def test_padroes_e_limites_para_edicao_manual_invalida(self):

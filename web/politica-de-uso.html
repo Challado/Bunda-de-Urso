@@ -18,11 +18,11 @@
     <article class="painel">
       <h2>Posso usar os radares no meu programa?</h2>
       <p>Sim. A API pública está disponível para consultas individuais e para programas particulares com <strong>baixo volume diário</strong>. Você pode, por exemplo, pesquisar os radares perto de um endereço que acabou de escolher.</p>
-      <p>Se o seu sistema acompanha uma viagem inteira, atende vários usuários ou precisa de uma cidade, um estado ou do Brasil todo, <a href="desenvolvedores.html#download">use o arquivo diário</a>. Baixe a base uma vez, guarde-a e faça as buscas no seu próprio sistema. A regra vale também para projetos gratuitos.</p>
-      <h2>Como manter a base atualizada?</h2>
-      <p>Cada versão do arquivo tem um identificador chamado <code>ETag</code>. Guarde esse valor junto com a cópia que baixou. Na próxima atualização, envie o identificador em <code>If-None-Match</code>. Se o arquivo continuar igual, o servidor confirma que a sua cópia está em dia sem transferir tudo de novo.</p>
-      <p class="destaque"><strong>Downloads repetidos da mesma versão serão bloqueados ao atingir a cota.</strong> Por padrão, há uma transferência inicial e uma segunda tentativa para recuperar uma falha. A partir da terceira, o servidor responde com <code>429</code>. Verificar se há novidades continua permitido.</p>
-      <p>A contagem vale por chave de leitura válida ou, na ausência dela, por endereço IP. Ela recomeça quando o arquivo muda ou à meia-noite UTC, o que ocorrer primeiro. Consulte os <a href="desenvolvedores.html#limites">limites da instância</a> e o <a href="desenvolvedores.html#etag">exemplo de atualização</a>.</p>
+      <p>Para acompanhar trajetos, consultar regiões inteiras ou atender vários usuários, <a href="desenvolvedores.html#chave">solicite uma chave de leitura</a> antes de integrar o serviço. A regra vale também para projetos gratuitos.</p>
+      <h2>Como são calculados os limites?</h2>
+      <p>Cada consulta consome pontos. Um raio maior, a continuação da busca ou uma resposta com muitos registros custa mais. O orçamento é compartilhado por endereço, rede e aplicativo em janelas curtas e diárias. Uma chave tem orçamento próprio.</p>
+      <p>O site usa um cookie temporário para reconhecer a sessão de consulta. Para investigar abusos, registramos o IP, a categoria da consulta, a identidade limitada, o custo e o motivo da recusa.</p>
+      <p class="destaque">Ao receber HTTP 429, interrompa as consultas e aguarde os segundos indicados em <code>Retry-After</code>. Reincidências podem gerar bloqueios progressivos com HTTP 403. Consulte os <a href="desenvolvedores.html#limites">limites da instância</a>.</p>
       <h2>O que pode levar à suspensão do acesso?</h2>
       <p>É proibido reconstruir a base por raspagem, percorrendo páginas ou varrendo regiões do mapa. Isso inclui o uso de <code>limite=0</code> para extração em massa. Tentativas de contornar bloqueios, sobrecarga do servidor e redistribuição sem os créditos devidos podem levar à suspensão ou revogação do acesso.</p>
       <p>O mantenedor pode ajustar os limites para preservar a disponibilidade do serviço. Se a sua aplicação precisa de uma condição especial, <a href="https://servidor.lucas.inf.br/site/contato">entre em contato</a> e explique o uso previsto.</p>
@@ -32,7 +32,7 @@
       <h2>Posso confiar que todos os radares estão no mapa?</h2>
       <p>O cadastro pode conter erros, estimativas e informações desatualizadas. Uma busca vazia não garante que a via esteja sem fiscalização. Respeite sempre a sinalização e os limites de velocidade.</p>
     </article>
-    <nav aria-label="Links do projeto"><a href="./">Voltar ao mapa</a><a href="desenvolvedores.html">Desenvolvedores e downloads</a><a href="https://github.com/Challado/Bunda-de-Urso">Código no GitHub</a></nav>
+    <nav aria-label="Links do projeto"><a href="./">Voltar ao mapa</a><a href="desenvolvedores.html">Desenvolvedores</a><a href="https://github.com/Challado/Bunda-de-Urso">Código no GitHub</a></nav>
   </main>
 </body>
 </html>

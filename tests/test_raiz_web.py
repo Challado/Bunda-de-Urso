@@ -123,8 +123,15 @@ class TestRaizWeb(unittest.TestCase):
         self.assertEqual(self.conf.read_text().splitlines()[0],'# manter comentario')
         self.assertIn('[maparadar]\nhabilitado = 1', novo.read_text())
         novo.write_text(novo.read_text().replace('[maparadar]\nhabilitado = 1', '[maparadar]\nhabilitado = 0'))
+        antigo = self.web/'dados/exportacao/radares.json.gz'
+        antigo.parent.mkdir(exist_ok=True)
+        antigo.write_bytes(b"antigo")
+        novo.write_text(novo.read_text().replace("cursor_publico_max = 400", "max_downloads_por_etag = 2"))
         r=self.rodar('--aplicar',conf=novo)
         self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+        self.assertFalse(antigo.exists())
+        self.assertNotIn('max_downloads_por_etag', novo.read_text())
+        self.assertIn('cursor_publico_max = 400', novo.read_text())
         self.assertIn('[maparadar]\nhabilitado = 0', novo.read_text())
         self.assertEqual((self.web/'dados/raw/evidencia.txt').read_text(),'publicacao original')
         r=self.rodar('--verificar',conf=novo)
@@ -199,13 +206,15 @@ class TestRaizWeb(unittest.TestCase):
         antigo=self.home.parent
         externo='*/5 * * * * /opt/rotina-externa\n'
         texto=externo+'* * * * * '+str(antigo/'radar-tick.sh')+'\n'
+        texto += '0 21 * * * '+str(self.web/'api.pse')+' cron dump\n'
+        texto += '*/15 * * * * '+str(self.web/'api.pse')+' cron dump # radar-raiz-web dump\n'
         novo=_cron(texto,antigo,self.web,'www-data')
         self.assertIn(externo,novo)
         self.assertNotIn('runuser',novo)
         self.assertIn('env -u RADAR_BRASIL_HOME',novo)
         self.assertIn('RADAR_CONF='+str(self.web/'radar.conf'),novo)
-        self.assertEqual(novo.count('# radar-raiz-web'),4)
-        self.assertIn('cron dump # radar-raiz-web dump', novo)
+        self.assertEqual(novo.count('# radar-raiz-web'),3)
+        self.assertNotIn('dump', novo)
         self.assertEqual(_cron(novo,self.web.parent,self.web,'www-data'),novo)
 
     def test_nginx_privado_idempotente_preserva_handler_cgi(self):
@@ -306,7 +315,7 @@ class TestRaizWeb(unittest.TestCase):
         self.assertEqual(estado,primeiro)
         self.assertEqual(estado['root'],'0 2 * * * /opt/outro-sistema\n')
         self.assertIn('15 * * * * /opt/tarefa-web',estado['www-data'])
-        self.assertEqual(estado['www-data'].count('# radar-raiz-web'),4)
+        self.assertEqual(estado['www-data'].count('# radar-raiz-web'),3)
         self.assertNotIn('runuser',estado['www-data'])
 
     def test_cron_do_servidor3_migra_ambos_e_preserva_sincronizadores(self):

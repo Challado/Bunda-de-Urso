@@ -23,7 +23,7 @@ from core import consultas
 from core import painel_status
 from core import geo
 from core import governanca
-from core import dump_radares, politica_acesso
+from core import orcamento, politica_acesso
 from core.serializers import serialize, is_valido, FORMATOS
 from core.serializers import campos, txt_ser, json_ser, xml_ser, edifact_ser, dif_ser
 
@@ -34,7 +34,7 @@ METODOS_ESCRITA = ("POST", "PUT", "PATCH", "DELETE")
 STATUS_REASON = {
     200: "OK", 201: "Created", 202: "Accepted", 304: "Not Modified", 400: "Bad Request", 401: "Unauthorized",
     403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
-    409: "Conflict", 413: "Payload Too Large", 422: "Unprocessable Entity",
+    409: "Conflict", 410: "Gone", 413: "Payload Too Large", 422: "Unprocessable Entity",
     429: "Too Many Requests", 503: "Service Unavailable",
     500: "Internal Server Error", 504: "Gateway Timeout",
 }
@@ -51,7 +51,7 @@ def _agora():
 PARAMS = [
     ("lat", "decimal", True, "-90..90", "latitude WGS84 (graus)"),
     ("lon", "decimal", True, "-180..180", "longitude WGS84 (graus)"),
-    ("raio", "inteiro", False, config.RAIO_FAIXA_TXT, "raio em metros (padrao 1000; cobre ate 1000 km)"),
+    ("raio", "inteiro", False, "1..raio_publico_m ou até 1000000 com chave", "raio em metros. Consulte o teto público em /api/v1/interface"),
     ("formato", "string", False, "|".join(FORMATOS), "json|ndjson|xml|txt|edi|edifact|dif"),
     ("delimitador", "string", False, "1 caractere", "apenas txt; padrao '|'; rejeita CR/LF/NUL/aspas"),
     ("detalhado", "boolean", False, "true|false", "todos os campos disponiveis (padrao true)"),
@@ -69,8 +69,8 @@ PARAMS = [
     ("em", "datetime", False, "ISO8601", "instante de referencia temporal"),
     ("ponto_id", "string", False, "P-<n>", "filtra /api/v1/trafego por ponto"),
     ("limite", "inteiro", False, "0..200", "itens por página (padrão 100); 0 retorna todos os resultados a partir do cursor"),
-    ("cursor", "inteiro", False, ">=0", "acima do limite público exige X-Radar-Leitura"),
-    ("depois", "inteiro", False, ">=0", "ultimo ID numerico exibido no status do estado"),
+    ("cursor", "texto", False, "opaco", "use o proximo_cursor da mesma consulta antes de expirar"),
+    ("depois", "texto", False, "opaco", "use proximo_depois da mesma UF antes de expirar"),
     ("versao_esquema", "string", False, "string", "versao de contrato"),
 ]
 
@@ -78,7 +78,6 @@ ENDPOINTS_AJUDA = {
     "/api/v1/intercambio/identidade": ["GET"],
     "/api/v1/intercambio/trocar": ["POST"],
     "/api/v1/interface": ["GET"],
-    "/api/v1/radares/download": ["GET", "HEAD"],
     "/api/v1/status/estados": ["GET"],
     "/api/v1/status/estados/{uf}": ["GET"],
     "/api/v1/status/leituras": ["GET"],
@@ -159,13 +158,12 @@ _AJUDA_TRANSPORTE = (
 ENDPOINTS_DESC = {
     "/api/v1/intercambio/identidade": "Identidade e limites da rede; exige X-Interchange-Info e token da rede.",
     "/api/v1/intercambio/trocar": "Registro automatico e troca bidirecional de um lote; negocia intervalo e pausas; dados recebidos aguardam validacao local.",
-    "/api/v1/interface": "Configuração do mapa, limites de consulta, política de uso e disponibilidade do arquivo diário.",
+    "/api/v1/interface": "Configuração do mapa, limites de consulta, política de uso e paginação.",
     "/api/v1/atualizacoes/status": "Relatorio consolidado das atualizacoes, em JSON e sem acesso ao banco.",
     "/api/v1/status/estados": "Contagem de pontos unicos nas 27 UFs por esfera de fiscalizacao; inclui nao classificados.",
     "/api/v1/status/estados/{uf}": "Detalhes da cobertura por UF, municipios, orgaos, fontes e pontos paginados.",
     "/api/v1/status/leituras": "Status público das leituras oficiais e auxiliares, com datas e links de publicação.",
     "/api/v1/status/coletores": "Diagnóstico dos leitores; exige sessão ou token de moderador.",
-    "/api/v1/radares/download": "Arquivo diário radares.json.gz. Guarde o ETag e envie If-None-Match. Repetir transferências da mesma versão além da cota bloqueia o download (HTTP 429). HEAD e 304 não consomem a cota.",
     "/api/v1/gestao/radar/{id}/cruzar": "Recruza contribuicao ativa, inclusive verificada, com fontes oficiais locais; gera sugestoes auditadas.",
     "/api/v1/gestao/cruzamentos": "Recruza envios ativos do Bundita em lotes de até 20 ou todos com limite=0. Exige moderador.",
     "/api/v1/radares": "Pontos de fiscalizacao (radar instalado) num raio.",
@@ -183,8 +181,8 @@ ENDPOINTS_DESC = {
     "/api/v1/gestao/correspondencias/{id}": ("Resolve o vinculo de "
                                              "correspondencia "
                                              "(oficial_vence|colaborativo_vence)."),
-    "/api/v1/radares/busca": ("Busca cadastral por UF/rodovia/municipio, "
-                              "sem coordenada; cobertura parcial."),
+    "/api/v1/radares/busca": ("Busca sem coordenadas. Combine UF com rodovia ou município. "
+                              "Uma UF inteira exige chave de leitura."),
     "/api/v1/radares/{id}": "Um ponto de fiscalizacao por id (P-<n>).",
     "/api/v1/trafego": ("Observacoes agregadas de trafego: velocidade de "
                         "PASSAGEM, nunca limite regulamentado da via."),
@@ -323,12 +321,11 @@ def _uso_publico():
         "orientacao": (
             "A API pública permite consultas pontuais e uso em software particular de baixo volume diário. "
             "Para grandes volumes, sistemas complexos ou consultas de vários usuários, "
-            "baixe o arquivo diário e consulte os dados localmente. "
+            "solicite uma chave de leitura e envie-a no cabeçalho X-Radar-Leitura. "
             "Não copie a base por paginação. Credite o Bunda de Urso e respeite as condições de cada fonte."
         ),
         "politica_url": politica_acesso.url_politica(),
         "desenvolvedores_url": politica_acesso.url_desenvolvedores(),
-        "download_url": politica_acesso.url_dump(),
     }
 
 
@@ -387,7 +384,6 @@ def ajuda_estrutura():
         },
         "http_status": {
             "200": "consulta executada (inclusive zero pontos com cobertura)",
-            "304": "arquivo diário sem alterações",
             "400/422": "parametro ou formato invalido",
             "401": "credencial necessária, inclusive para paginação profunda",
             "403": "acesso negado",
@@ -406,7 +402,6 @@ def ajuda_texto():
     uso = _uso_publico()
     linhas.extend(["", uso["orientacao"], "Política de uso: " + uso["politica_url"],
                    "Desenvolvedores: " + uso["desenvolvedores_url"],
-                   "Arquivo diário: " + uso["download_url"],
                    "Consulte os limites em /api/v1/interface. Em HTTP 429, respeite Retry-After.", ""])
     linhas.extend([_AJUDA_TRANSPORTE, "", "ENDPOINTS (métodos da operação):"])
     for ep, metodos in ENDPOINTS_AJUDA.items():
@@ -1207,97 +1202,28 @@ def _erro_bloqueio(status):
     return status, headers, body
 
 
-def _download_publico(environ, metodo, endereco, liberado):
-    try:
-        resposta = dump_radares.download(environ, metodo)
-    except FileNotFoundError:
-        status, headers, body = _erro(503, "dump_indisponivel", "A primeira cópia diária ainda está em preparação.")
-        headers["Retry-After"] = "900"
-        return status, headers, body
-
-    status, headers, corpo = resposta
-    if liberado or metodo == "HEAD" or status != 200:
-        return resposta
-    # O ETag pertence ao descritor aberto, mesmo que o cron já tenha trocado o arquivo.
-    try:
-        espera = politica_acesso.excesso_download(environ, endereco, headers["ETag"])
-    except (OSError, ValueError, TypeError, KeyError) as exc:
-        corpo.entrada.close()
-        print(f"Falha no contador de downloads: {type(exc).__name__}", file=sys.stderr)
-        return _erro(503, "politica_indisponivel", "Controle de downloads temporariamente indisponível.")
-    if not espera:
-        return resposta
-    corpo.entrada.close()
-    status, headers, body = _erro(
-        429, "cota_download_etag",
-        "Download bloqueado por repetição da mesma versão. Reutilize sua cópia e envie o ETag "
-        "em If-None-Match. Uma nova versão terá cota própria.")
-    headers["Retry-After"] = str(espera)
-    headers["X-Radar-Bloqueio"] = "etag"
-    body["erro"]["politica_url"] = politica_acesso.url_politica()
-    return status, headers, body
-
-
-def _acesso_publico(rota, metodo, environ, params):
+def _controle(rota, environ, params):
     categoria = politica_acesso.categoria_rota(rota)
-    if rota in politica_acesso.ROTAS_PAGINADAS and metodo in ("GET", "POST"):
-        limite = _param_limite(params)
-        if limite is None:
-            return _erro_limite()
-        try:
-            bruto = params.get("cursor")
-            if bruto is not None and type(bruto) not in (str, int):
-                raise ValueError()
-            cursor = int(bruto or 0)
-            if cursor < 0 or cursor >= 2**63:
-                raise ValueError()
-        except (ValueError, TypeError, OverflowError):
-            return _erro(422, "cursor_invalido", "Informe um cursor inteiro não negativo.", "cursor")
-        limite_pedido = limite or float("inf")
-    elif rota.startswith("/api/v1/status/estados/") and metodo == "GET":
-        limite = _param_limite(params)
-        if limite is None:
-            return _erro_limite()
-        limite_pedido, cursor = limite or float("inf"), 0
-    elif categoria in politica_acesso.ROTAS_REGRAS and metodo in ("GET", "HEAD", "POST"):
-        limite_pedido = cursor = 0
-    else:
+    if rota == "/api/v1/radares/submeter":
         return None
+    if categoria not in politica_acesso.ROTAS_REGRAS and rota != "/api/v1/interface":
+        return None
+    limite = None
+    if rota in politica_acesso.ROTAS_PAGINADAS or categoria == "/api/v1/status/estados/{uf}":
+        limite = _param_limite(params)
+        if limite is None:
+            raise orcamento.Recusa(422, "limite_invalido", _erro_limite()[2]["erro"]["mensagem"])
     endereco = _ip_requisicao(environ)
-    agente = environ.get("HTTP_USER_AGENT")
-    liberado = False
-    if categoria in politica_acesso.ROTAS_REGRAS:
-        try:
-            liberado = politica_acesso.liberado(categoria, endereco, agente)
-            bloqueio = None if liberado else politica_acesso.bloqueio(categoria, endereco, agente, limite_pedido, cursor)
-        except ValueError as exc:
-            print(str(exc), file=sys.stderr)
-            return _erro(503, "politica_indisponivel", "Política de acesso temporariamente indisponível.")
-        if bloqueio:
-            return _erro_bloqueio(bloqueio)
-    if rota == politica_acesso.ROTA_DUMP:
-        return _download_publico(environ, metodo, endereco, liberado)
-    chave_valida = rota in politica_acesso.ROTAS_PAGINADAS and politica_acesso.chave_leitura_valida(environ)
-    if cursor > politica_acesso.cursor_publico() and not chave_valida:
-        url = politica_acesso.url_dump()
-        status, headers, body = _erro(401, "chave_leitura_obrigatoria",
-                                     "A paginação profunda exige X-Radar-Leitura. Baixe o arquivo diário em " + url,
-                                     "cursor")
-        headers["Link"] = '<' + url + '>; rel="alternate"; type="application/gzip"'
-        body["erro"]["download_url"] = url
-        return status, headers, body
-    if not liberado and rota in politica_acesso.ROTAS_BUSCA:
-        try:
-            espera = politica_acesso.excesso_paginas(environ, endereco, limite_pedido, chave_valida)
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            print(f"Falha no contador de acesso: {type(exc).__name__}", file=sys.stderr)
-            return _erro(503, "politica_indisponivel", "Política de acesso temporariamente indisponível.")
-        if espera:
-            status, headers, body = _erro(429, "cota_paginacao", "Limite temporário de páginas grandes atingido.")
-            headers["Retry-After"] = str(espera)
-            body["erro"]["download_url"] = politica_acesso.url_dump()
-            return status, headers, body
-    return None
+    if "REMOTE_ADDR" not in environ and "GATEWAY_INTERFACE" not in environ:
+        endereco = "127.0.0.1"  # cliente local que chama a API sem CGI
+    return orcamento.Controle(rota, environ, endereco, params, limite)
+
+
+def _recusa(exc):
+    status, headers, corpo = _erro(exc.status, exc.codigo, str(exc))
+    headers["Retry-After"] = str(exc.espera)
+    corpo["erro"].update(politica_url=politica_acesso.url_politica(), repetir_apos=exc.espera)
+    return status, headers, corpo
 
 
 def _relatorio_atualizacoes():
@@ -1319,7 +1245,11 @@ def handle_request(environ, stdin_bytes=b""):
         rota_corpo = _parse_params(environ, stdin_bytes).get("rota")
         if isinstance(rota_corpo, str) and rota_corpo.startswith("/api/v1/"):
             caminho = rota_corpo
+    caminho = re.sub(r"/{2,}", "/", caminho)
     rota = caminho.rstrip("/") or "/"
+    if rota == "/api/v1/radares/download":
+        return _resp({"sucesso": False, "erro": {"codigo": "arquivo_descontinuado",
+                      "mensagem": "Arquivo descontinuado. Para volume, solicite uma chave de leitura."}}, 410)
     equipe = rota in ("/api/v1/status/coletores", "/api/v1/atualizacoes/status")
     gestao = rota == "/api/v1/gestao" or rota.startswith("/api/v1/gestao/")
     recebimentos = rota == politica_acesso.ROTA_ENVIOS or rota.startswith(politica_acesso.ROTA_ENVIOS + "/")
@@ -1402,9 +1332,29 @@ def handle_request(environ, stdin_bytes=b""):
     except ValueError as exc:
         return _erro(400, "delimitador_invalido", str(exc), campo="delimitador")
 
-    resposta = _acesso_publico(rota, metodo, environ, params)
-    if resposta is not None:
+    try:
+        try:
+            controle = _controle(rota, environ, params)
+        except (ValueError, OSError) as exc:
+            print(f"Política de consulta inválida: {type(exc).__name__}", file=sys.stderr)
+            return _recusa(orcamento.Recusa(403, "politica_indisponivel", "Política de acesso indisponível."))
+        marcador = orcamento.ATUAL.set(controle)
+        try:
+            resposta = _consultar(caminho, rota, metodo, environ, stdin_bytes, params, formato, delimitador, equipe)
+        finally:
+            orcamento.ATUAL.reset(marcador)
+        if controle and controle.cookie and resposta[0] == 200:
+            resposta[1]["Set-Cookie"] = controle.cookie
+            resposta[1]["Cache-Control"] = "no-store"
+        if controle and resposta[0] in (401, 403, 422, 429):
+            resposta[1].setdefault("Retry-After", str(controle.cfg["repetir_apos_s"]))
+            resposta[2]["erro"]["politica_url"] = politica_acesso.url_politica()
         return resposta
+    except orcamento.Recusa as exc:
+        return _recusa(exc)
+
+
+def _consultar(caminho, rota, metodo, environ, stdin_bytes, params, formato, delimitador, equipe):
     # --- endpoints sem banco -------------------------------------------------
     if caminho.rstrip('/') == '/api/v1/interface':
         if metodo != 'GET':
@@ -1419,10 +1369,8 @@ def handle_request(environ, stdin_bytes=b""):
                          timeout_consulta_segundos=politica_acesso.timeout(),
                          politica_url=politica_acesso.url_politica(),
                          desenvolvedores_url=politica_acesso.url_desenvolvedores(),
-                         cota_paginas=politica_acesso.cota_paginas(),
-                         download={"url": politica_acesso.url_dump(), "nome": dump_radares.NOME,
-                                   "max_downloads_por_etag": politica_acesso.limite_downloads(),
-                                   "disponivel": dump_radares.disponivel(), "periodicidade": "diária"})
+                         raio_publico_m=caminhos.inteiro("abuso", "raio_publico_m"),
+                         cursor_ttl=caminhos.inteiro("abuso", "cursor_ttl"))
         return _resp({'sucesso': True, 'resultado': resultado})
     if caminho in ("/api/v1/ajuda", "/api/v1/ajuda/"):
         estrutura = ajuda_estrutura()
@@ -1501,10 +1449,13 @@ def handle_request(environ, stdin_bytes=b""):
                     if depois < 0 or limite is None:
                         raise ValueError()
                 except (TypeError, ValueError):
-                    return _erro(422, "paginacao_invalida", f"limite 0..{politica_acesso.limite()} e depois inteiro não negativo.")
+                    return _erro(422, "paginacao_invalida", f"limite 0..{politica_acesso.limite()} e depois recebido na página anterior.")
                 if uf is not None and uf not in painel_status.NOMES:
                     return _erro(422, "uf_invalida", "Informe uma das 27 siglas de UF.")
                 resultado = painel_status.cobertura(conn, uf, limite, depois)
+            controle = orcamento.ATUAL.get()
+            if controle:
+                controle.resposta(resultado)
             return _resp({"sucesso": True, "resultado": resultado}, extra_headers={"Cache-Control": "no-store"})
 
         if caminho in ("/api/v1/status", "/api/v1/status/"):
@@ -1517,6 +1468,9 @@ def handle_request(environ, stdin_bytes=b""):
 
         if caminho in ("/api/v1/fontes", "/api/v1/fontes/"):
             fontes = consultas.listar_fontes(conn)
+            controle = orcamento.ATUAL.get()
+            if controle:
+                controle.resposta({"fontes": fontes})
             obj = {"sucesso": True, "versao_api": config.API_VERSION,
                    "fontes": fontes}
             corpo, ctype = serializa_objeto(formato, obj)
@@ -1691,6 +1645,9 @@ def _idade_segundos(valor):
 
 
 def _envelope(st, consulta, resultado):
+    controle = orcamento.ATUAL.get()
+    if controle:
+        controle.resposta(resultado)
     meta = _base_meta()
     meta["consultado_em"] = _agora()
     meta["consulta"] = consulta
@@ -2038,10 +1995,7 @@ def _emitir(status, headers, corpo):
     if "Content-Length" not in headers and status != 304:
         out.write(("Content-Length: %d\r\n" % len(corpo)).encode("ascii"))
     out.write(b"\r\n")
-    if isinstance(corpo, dump_radares.Conteudo):
-        corpo.copiar(out)
-    else:
-        out.write(corpo)
+    out.write(corpo)
     out.flush()
 
 

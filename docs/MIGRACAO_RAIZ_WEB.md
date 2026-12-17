@@ -98,7 +98,7 @@ no contexto da migração local; nunca é liberada por variável de ambiente ou 
 
 Os agendamentos do Radar são transferidos do crontab do root para o crontab
 do **www-data**. A coleta, a fila e a rede têm entradas a cada minuto.
-A geração do arquivo diário é verificada a cada 15 minutos. Jobs de outros sistemas são preservados
+Jobs de outros sistemas são preservados
 nos dois crontabs. O cron executa a API como seu próprio usuário, sem selecionar
 identidade por configuração. O instalador prepara permissões para o usuário CGI,
 atualiza logrotate e testa a API com essa identidade. Logrotate usa o proprietário

@@ -131,14 +131,14 @@ python3 web/api.pse
 ```
 
 Parâmetros da consulta por raio incluem `lat`, `lon` (obrigatórios em `/radares`),
-`raio` (1..1000000, até 1000 km; padrão 1000), `formato` (`json|ndjson|xml|txt|edi|edifact|dif`),
+`raio` (até 100 km na consulta pública por padrão, 1000 km com chave), `formato` (`json|ndjson|xml|txt|edi|edifact|dif`),
 `delimitador` (só `txt`), `limite` (0 para todos, positivos até o teto da
 instância, padrão 100), `cursor`, `uf`,
 `municipio_ibge`, `rodovia`, `incluir_inativos`, etc. `GET` e `POST`
 (JSON ou form) devolvem o mesmo resultado.
 
 O [guia da API](API_E_EXPORTACAO.md) reúne as rotas, os formatos, a paginação
-e o download completo. `GET /api/v1/ajuda` retorna a referência da
+e o uso de chaves de leitura. `GET /api/v1/ajuda` retorna a referência da
 versão instalada.
 
 ### 4. Testes
