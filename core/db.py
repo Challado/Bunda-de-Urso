@@ -337,16 +337,64 @@ def scalar(conn, sql, params=()):
     return None if row is None else row[0]
 
 
+# Fora do padrão "id", use a PK declarada, inclusive em associações.
+# O teste do catálogo confere a ordem contra os dois DDLs sem consultar
+# o catálogo em tempo de execução a cada INSERT.
+_CHAVES_ESPECIAIS = {
+    "AVALIACAO_CANDIDATO": "candidato_id, escopo",
+    "BLOQUEADOR_CANDIDATO": "candidato_id, escopo, codigo",
+    "CONTEUDO_ARTEFATO": "hash_sha256",
+    "DECISAO_DUPLICIDADE_APLICACAO": "decisao_id",
+    "DECISAO_DUPLICIDADE_EQUIPAMENTO": "decisao_id, registro_id, equipamento_id",
+    "DECISAO_DUPLICIDADE_PONTO": "decisao_id, registro_id, ponto_id",
+    "DOCUMENTO_EQUIPAMENTO": "documento_id, equipamento_id",
+    "DOCUMENTO_OPERACAO": "documento_id, operacao_id",
+    "DOCUMENTO_PONTO": "documento_id, ponto_id",
+    "DOCUMENTO_TRECHO": "documento_id, trecho_id",
+    "DOCUMENTO_VERIFICACAO": "documento_id, verificacao_id",
+    "EQUIPAMENTO_ALIAS": "alias_id",
+    "EXECUCAO_ARTEFATO": "execucao_id",
+    "IDENTIDADE_COLETA_PONTO": "fonte_id, chave",
+    "IDENTIFICADOR_GRAFIA": "identificador_id",
+    "INSTALACAO_FAIXA": "instalacao_id, faixa_id",
+    "INTERCAMBIO_TIPO_INSTANCIA": "instancia_uuid, tipo",
+    "LIMITE_VELOCIDADE_REVISAO": "limite_id",
+    "MUNICIPIO": "codigo_ibge",
+    "OPERACAO_EQUIPAMENTO": "operacao_id, equipamento_id",
+    "OPERACAO_FAIXA": "operacao_id, faixa_id",
+    "PAYLOAD_FONTE": "hash_registro",
+    "RECORRENCIA_DIA": "recorrencia_id, dia_semana, hora_inicio",
+    "SNAPSHOT_RECURSO": "snapshot_id, artefato_id",
+    "TRASEIRO_EVENTO": "seq",
+    "TRASEIRO_INSTANCIA": "uuid",
+    "TRASEIRO_LOCAL": "singleton",
+    "TRASEIRO_PONTO_PENDENTE": "ponto_id",
+    "TRECHO_MUNICIPIO": "trecho_id, municipio_id",
+    "TRECHO_VERTICE": "trecho_id, ordem",
+    "TRIAGEM_CANDIDATO": "candidato_id",
+    "UF": "sigla",
+    "VELOCIDADE_NOMINAL_INSTRUMENTO": "registro_id, velocidade_kmh",
+    "VIA_UF": "via_id, uf_sigla",
+    "VINCULO_REGISTRO_EQUIPAMENTO": "registro_id, equipamento_id",
+    "VINCULO_REGISTRO_OPERACAO": "registro_id, operacao_id",
+    "VINCULO_REGISTRO_PONTO": "registro_id, ponto_id",
+    "VINCULO_REGISTRO_TRECHO": "registro_id, trecho_id",
+    "VINCULO_REGISTRO_VERIFICACAO": "registro_id, verificacao_id",
+}
+
+
 def insert(conn, tabela, dados):
-    """INSERT parametrizado a partir de dict coluna->valor. Retorna PK."""
+    """Insira uma linha e retorne sua chave (tupla se composta)."""
     cols = list(dados.keys())
     placeholders = ", ".join("?" for _ in cols)
-    sql = "INSERT INTO %s (%s) VALUES (%s)" % (tabela, ", ".join(cols),
-                                               placeholders)
+    sql = "INSERT INTO %s (%s) VALUES (%s)" % (tabela, ", ".join(cols), placeholders)
     valores = [dados[c] for c in cols]
-    if not e_postgres(conn):
+    chave = _CHAVES_ESPECIAIS.get(tabela.upper(), "id")
+    if chave == "id" and not e_postgres(conn):
         return conn.execute(sql, valores).lastrowid
-    chave = {"TRASEIRO_EVENTO": "seq", "MUNICIPIO": "codigo_ibge"}.get(tabela.upper(), "id")
+    if "," in chave:
+        row = conn.execute(sql + " RETURNING " + chave, valores).fetchone()
+        return tuple(row) if row is not None else None
     return inserir_id(conn, sql, valores, chave)
 
 

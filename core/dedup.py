@@ -1029,7 +1029,7 @@ def candidatos_com_escopos(conn, ponto_id=None, estado=None, regra=VERSAO_REGRA_
            "ra.identificador_na_fonte AS a_identificador, rb.identificador_na_fonte AS b_identificador "
            "FROM CANDIDATO_DUPLICIDADE cd "
            "JOIN CANDIDATO_DUPLICIDADE_ESTADO es ON es.id=cd.id "
-           "LEFT JOIN TRIAGEM_CANDIDATO tr ON tr.candidato_id=cd.id "
+           "LEFT JOIN TRIAGEM_CANDIDATO_DETALHE tr ON tr.candidato_id=cd.id "
            "JOIN REGISTRO_FONTE_DETALHE ra ON ra.id = cd.registro_a_id "
            "JOIN REGISTRO_FONTE_DETALHE rb ON rb.id = cd.registro_b_id ")
     cond, params = [], []

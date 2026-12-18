@@ -1,5 +1,22 @@
 # Histórico de alterações
 
+## Normalize a triagem e unifique os IDs de tráfego
+
+- Revise as 108 tabelas e documente chaves e relacionamentos no
+  [catálogo](docs/CATALOGO_RELACIONAL.md), incluindo as visões da API. Exiba a chave lógica de cada visão
+  nos comentários do PostgreSQL para consulta pelo DBeaver.
+- Aplique a migração 0030 em SQLite e PostgreSQL. Unifique as medições com
+  e sem local, preserve o ID legado e derive o encaminhamento pelo nível.
+  Para leitura SQL direta, use OBSERVACAO_TRAFEGO_LOCAL e
+  TRIAGEM_CANDIDATO_DETALHE. A API conserva o prefixo OT.
+- Atualize o teste da DDL inicial de 91 para 90 tabelas pela incorporação do
+  arquivo sem local. Confira também todos os nomes do gerador, a ausência da
+  tabela antiga e a coluna que conserva a referência legada. Com todas as
+  migrações aplicadas são 107 tabelas.
+- Garanta referências dos limites em revisão, unicidade dos pares de
+  separação e dos vínculos de identificadores mesmo sem datas. Devolva a
+  PK real ao inserir, inclusive nas associações com chave composta.
+
 ## Consulte uma vez e ofereça todos os formatos em cada rota
 
 - Reúna em uma instrução SQL os dados de cada consulta pública, os totais,

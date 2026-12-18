@@ -93,7 +93,7 @@ CREATE VIEW IF NOT EXISTS IDENTIDADE_{_tipo.upper()} AS
 WITH RECURSIVE {componentes(_tipo, 'SELECT DISTINCT id FROM membros_decididos')}
 SELECT entidade_id, canonico_id FROM grupos_identidade;
 CREATE VIEW IF NOT EXISTS SEPARACAO_{_tipo.upper()} AS
-SELECT a.{_chave} AS entidade_a, b.{_chave} AS entidade_b
+SELECT DISTINCT a.{_chave} AS entidade_a, b.{_chave} AS entidade_b
 FROM DECISAO_DUPLICIDADE_VIGENTE d
 JOIN CANDIDATO_DUPLICIDADE c ON c.id=d.candidato_id
 JOIN {_decisao} a ON a.decisao_id=d.id AND a.registro_id=c.registro_a_id

@@ -746,15 +746,15 @@ add(T(79, "VELOCIDADE_NOMINAL_INSTRUMENTO", [
 
 add(T(80, "LIMITE_VELOCIDADE_REVISAO", [
     C("limite_id", "BIGINT", nn=True),
-    C("ponto_id", "ID"),
-    C("faixa_id", "ID"),
-    C("categoria_veiculo_id", "ID", nn=True),
+    C("ponto_id", "ID", fk=("PONTO_FISCALIZACAO", "id")),
+    C("faixa_id", "ID", fk=("FAIXA_FISCALIZACAO", "id")),
+    C("categoria_veiculo_id", "ID", fk=("CATEGORIA_VEICULO", "id"), nn=True),
     C("velocidade_kmh", "NUM6_2", nn=True),
     C("vigencia_inicio", "TS"),
     C("vigencia_fim", "TS"),
-    C("registro_fonte_id", "ID"),
+    C("registro_fonte_id", "ID", fk=("REGISTRO_FONTE", "id")),
     C("arquivado_em", "TS", nn=True),
-], pk=("limite_id",)))
+], pk=("limite_id",), checks=["(ponto_id IS NULL) <> (faixa_id IS NULL)"]))
 
 
 # ---------------------------------------------------------------------------
@@ -782,7 +782,6 @@ add(T(83, "DECISAO_DUPLICIDADE_APLICACAO", [
 add(T(84, "TRIAGEM_CANDIDATO", [
     C("candidato_id", "ID", nn=True, pk=True, fk=("CANDIDATO_DUPLICIDADE", "id")),
     C("nivel", "TEXT"),
-    C("encaminhamento", "TEXT"),
 ]))
 
 add(T(85, "AVALIACAO_CANDIDATO", [
@@ -798,13 +797,13 @@ add(T(86, "BLOQUEADOR_CANDIDATO", [
     C("codigo", "TEXT", nn=True),
 ], pk=("candidato_id", "escopo", "codigo")))
 
-# Observação histórica cujo registro nunca publicou um local. Conserva o ID
-# para a exportação pública, em relação própria com granularidade de observação.
+# A numeração é única, inclusive para o arquivo histórico sem localização.
+# Um novo registro sem referência não passa silenciosamente por observação local.
 observacao = next(t for t in TABLES if t.name == "OBSERVACAO_TRAFEGO")
-add(T(88, "OBSERVACAO_TRAFEGO_SEM_LOCAL",
-      [c for c in observacao.cols if c.name not in ("ponto_id", "faixa_id")],
-      checks=list(observacao.checks)))
-observacao.checks.append("(ponto_id IS NULL) <> (faixa_id IS NULL)")
+observacao.cols.append(C("id_legado_sem_local", "ID", uq=True))
+observacao.checks.append(
+    "((ponto_id IS NULL) <> (faixa_id IS NULL) AND id_legado_sem_local IS NULL)"
+    " OR (ponto_id IS NULL AND faixa_id IS NULL AND id_legado_sem_local IS NOT NULL)")
 
 
 def topo_order(tables):
@@ -895,6 +894,22 @@ def col_sql(c, dialect, tname, is_composite_pk_col):
     return " ".join(parts)
 
 
+def indices_vigencia():
+    # Índices parciais preservam o significado de NULL, mesmo antes do PG 15.
+    for alvo in ("ponto", "equipamento", "operacao"):
+        for inicio, fim in ((0, 0), (0, 1), (1, 0), (1, 1)):
+            if alvo == "ponto" and inicio:
+                continue  # A chave com início conhecido já consta de T43.
+            cols = ["identificador_id", alvo + "_id"]
+            cond = []
+            for campo, presente in (("vigencia_inicio", inicio), ("vigencia_fim", fim)):
+                if presente:
+                    cols.append(campo)
+                cond.append(campo + (" IS NOT NULL" if presente else " IS NULL"))
+            yield (f"CREATE UNIQUE INDEX IF NOT EXISTS uq_id_{alvo}_{inicio}{fim} "
+                   f"ON IDENTIFICADOR_{alvo.upper()} ({', '.join(cols)})\n WHERE {' AND '.join(cond)};")
+
+
 def emit(dialect):
     defs = []
     for t in topo_order(TABLES):
@@ -916,8 +931,9 @@ def emit(dialect):
         lines.append(");")
         defs.append("\n".join(lines))
 
+    defs.extend(indices_vigencia())
     header = [
-        "-- Radar Brasil - esquema canonico (T01..T79 + EXECUCAO_ARTEFATO) - dialeto %s" % dialect,
+        "-- Radar Brasil - esquema canonico - dialeto %s" % dialect,
         "-- Gerado por tools/build_schema.py a partir da ESPECIFICACAO v1.1.",
         "-- PK/FK/UQ/CHECK/NOT NULL. Sem PostGIS/recursos proprietarios.",
         "-- ON DELETE RESTRICT por padrao (dados historicos nao sofrem cascata).",

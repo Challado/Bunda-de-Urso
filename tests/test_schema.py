@@ -25,7 +25,12 @@ class TestSchema(unittest.TestCase):
                      "RECURSO_LICENCA", "DECISAO_DUPLICIDADE_PONTO", "DECISAO_DUPLICIDADE_EQUIPAMENTO",
                      "DECISAO_DUPLICIDADE_APLICACAO"):
             self.assertIn(nome, nomes)
-        self.assertEqual(len(nomes), 91)
+        from core.manutencao.build_schema import TABLES
+        self.assertEqual(len(nomes), 90)
+        self.assertEqual(nomes, {t.name for t in TABLES})
+        self.assertNotIn("OBSERVACAO_TRAFEGO_SEM_LOCAL", nomes)
+        colunas = {r[1] for r in self.con.execute("PRAGMA table_info(OBSERVACAO_TRAFEGO)")}
+        self.assertIn("id_legado_sem_local", colunas)
 
     def test_uf_check_sigla(self):
         with self.assertRaises(sqlite3.IntegrityError):

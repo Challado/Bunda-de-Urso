@@ -193,7 +193,8 @@ def apagar_esquema_anterior(conn, esquema, tabelas):
                 SELECT relname FROM pg_class WHERE relnamespace=%s::regnamespace AND relkind IN ('r','p')
             """, (esquema,))
             relacoes = {r[0] for r in tabelas_existentes}
-            if not relacoes <= tabelas or not {"uf", "ponto_fiscalizacao"} <= relacoes:
+            # O arquivo sem local existia até a 0029 e foi incorporado na 0030.
+            if not relacoes <= (set(tabelas) | {"observacao_trafego_sem_local"}) or not {"uf", "ponto_fiscalizacao"} <= relacoes:
                 raise ErroMigracao("O destino contém tabelas alheias à migração do Radar.")
             visoes = {r[0] for r in conn.execute("""
                 SELECT relname FROM pg_class WHERE relnamespace=%s::regnamespace AND relkind='v'

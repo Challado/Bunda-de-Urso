@@ -56,6 +56,53 @@ class MigrarPostgresTest(unittest.TestCase):
     def esquema_existe(self):
         return self.pg.execute("SELECT to_regnamespace(%s) IS NOT NULL", (self.esquema,)).fetchone()[0]
 
+    def test_0030_chaves_e_visoes(self):
+        from psycopg.conninfo import conninfo_to_dict
+        from core import config, postgres_runtime
+        from tests import test_dedup, test_normalizacao_0030 as formas
+
+        with closing(db.connect_sqlite(":memory:")) as origem:
+            apoio = test_dedup.BaseDedup()
+            apoio.con, apoio._seq = origem, 0
+            governanca.garantir_esquema(origem)
+            formas.preparar_dados(apoio)
+            importar(origem, self.pg, self.esquema)
+            tabelas = {r[0] for r in origem.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+            fks = {(n.lower(), r[3].lower(), r[2].lower(), r[4].lower()) for n in tabelas
+                   for r in origem.execute(f"PRAGMA foreign_key_list({n})")}
+            pks = {n.lower(): [r[1].lower() for r in sorted(origem.execute(f"PRAGMA table_info({n})"),
+                                                          key=lambda r:r[5]) if r[5]] for n in tabelas}
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        with closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as conn:
+            conn.execute("ALTER TABLE OBSERVACAO_TRAFEGO DROP COLUMN id_legado_sem_local")
+            conn.execute("ALTER TABLE OBSERVACAO_TRAFEGO ADD CHECK ((ponto_id IS NULL) <> (faixa_id IS NULL))")
+            pasta = Path(config.SQL_DIR, "migracoes")
+            conn.execute("ALTER TABLE CANDIDATO_DUPLICIDADE DROP CONSTRAINT CK_CANDIDATO_ESTADO_INDEPENDENTE")
+            conn.execute(next(pasta.glob("0027_*.postgres.sql")).read_text())
+            conn.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0030'")
+            formas.simular_legado(conn)
+            governanca.atualizar_esquema_postgres(conn)
+            governanca.atualizar_esquema_postgres(conn)
+            formas.conferir_migracao(self, conn)
+            vinculos = list(conn.execute("""
+                SELECT t.relname, a.attname, d.relname, b.attname FROM pg_constraint c
+                JOIN pg_class t ON t.oid=c.conrelid JOIN pg_class d ON d.oid=c.confrelid
+                JOIN LATERAL unnest(c.conkey,c.confkey) k(x,y) ON true
+                JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.x
+                JOIN pg_attribute b ON b.attrelid=d.oid AND b.attnum=k.y
+                WHERE c.connamespace=current_schema()::regnamespace AND c.contype='f' AND c.convalidated
+            """))
+            self.assertCountEqual(fks, [tuple(r) for r in vinculos])
+            primarias = conn.execute("""
+                SELECT t.relname,array_agg(a.attname::text ORDER BY k.ord) FROM pg_class t
+                LEFT JOIN pg_index i ON i.indrelid=t.oid AND i.indisprimary
+                LEFT JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(n,ord) ON true
+                LEFT JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.n AND a.attnotnull
+                WHERE t.relnamespace=current_schema()::regnamespace AND t.relkind='r' GROUP BY t.relname
+            """)
+            self.assertEqual(pks, {r[0]:r[1] for r in primarias})
+
     def test_cruzar_fontes_auxiliares_no_postgres(self):
         from psycopg.conninfo import conninfo_to_dict
         from core import postgres_runtime

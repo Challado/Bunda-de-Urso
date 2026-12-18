@@ -168,6 +168,10 @@ def aplicar_migracoes(conn):
         if recria_tabela:
             conn.commit()
             conn.execute("PRAGMA foreign_keys=OFF")
+            if versao == "0027":
+                # A tabela de tráfego volta ao nome original na mesma transação.
+                # Não reescreva as referências nem recompile as views recursivas.
+                conn.execute("PRAGMA legacy_alter_table=ON")
         try:
             conn.executescript("BEGIN;\n" + sql)
             if recria_tabela and conn.execute("PRAGMA foreign_key_check").fetchone():

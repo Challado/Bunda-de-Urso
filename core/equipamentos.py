@@ -260,8 +260,18 @@ def reconciliar(conn):
         modelo = rows[0]['modelo_id']
         for r in rows[1:]:
             antigo = r['id']
+            # Preserve o ID do vínculo remanescente e as vigências distintas.
+            igual = "IS NOT DISTINCT FROM" if db.e_postgres(conn) else "IS"
+            conn.execute(f"""
+                DELETE FROM IDENTIFICADOR_EQUIPAMENTO AS velho
+                WHERE velho.equipamento_id=? AND EXISTS (
+                    SELECT 1 FROM IDENTIFICADOR_EQUIPAMENTO atual
+                    WHERE atual.equipamento_id=? AND atual.identificador_id=velho.identificador_id
+                      AND atual.vigencia_inicio {igual} velho.vigencia_inicio
+                      AND atual.vigencia_fim {igual} velho.vigencia_fim)
+            """, (antigo, canonico))
             for tabela in ('INSTALACAO', 'IDENTIFICADOR_EQUIPAMENTO', 'VERIFICACAO_METROLOGICA',
-                           'OBSERVACAO_TRAFEGO', 'OBSERVACAO_TRAFEGO_SEM_LOCAL', 'DECISAO_VALOR_CANONICO'):
+                           'OBSERVACAO_TRAFEGO', 'DECISAO_VALOR_CANONICO'):
                 conn.execute('UPDATE %s SET equipamento_id=? WHERE equipamento_id=?' % tabela, (canonico, antigo))
             for tabela, campos in (("DOCUMENTO_EQUIPAMENTO","documento_id"),
                                    ("OPERACAO_EQUIPAMENTO","operacao_id"),

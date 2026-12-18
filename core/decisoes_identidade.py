@@ -75,7 +75,7 @@ def registrar_avaliacoes(conn, candidatos):
     """Transforme a avaliação calculada em dados que a aplicação pode consultar."""
     triagens, avaliacoes, bloqueios = [], [], []
     for cid, evidencia in candidatos:
-        triagens.append((cid, evidencia.get("nivel"), evidencia.get("encaminhamento")))
+        triagens.append((cid, evidencia.get("nivel")))
         escopos = evidencia.get("avaliacao_escopos") or {}
         sugeridos = evidencia.get("escopos_sugeridos") or ()
         bloqueios.extend((cid, "geral", b["nome"]) for b in evidencia.get("bloqueadores", ()))
@@ -86,8 +86,8 @@ def registrar_avaliacoes(conn, candidatos):
                 bloqueios.extend((cid, escopo, b["nome"]) for b in dados.get("bloqueadores", ()))
             elif escopo in sugeridos:
                 avaliacoes.append((cid, escopo, "moderado", None))
-    db.inserir_lote_relacional(conn, "TRIAGEM_CANDIDATO", ("candidato_id", "nivel", "encaminhamento"),
-                              ("bigint", "text", "text"), triagens)
+    db.inserir_lote_relacional(conn, "TRIAGEM_CANDIDATO", ("candidato_id", "nivel"),
+                              ("bigint", "text"), triagens)
     db.inserir_lote_relacional(conn, "AVALIACAO_CANDIDATO", ("candidato_id", "escopo", "nivel", "score"),
                               ("bigint", "text", "text", "numeric"), avaliacoes)
     db.inserir_lote_relacional(conn, "BLOQUEADOR_CANDIDATO", ("candidato_id", "escopo", "codigo"),

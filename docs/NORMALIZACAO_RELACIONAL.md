@@ -5,6 +5,38 @@ arquivos ou criar FKs não demonstra, por si só, essas formas normais. Esta
 revisão corrige dependências redundantes identificadas no núcleo da coleta e
 corrige, separadamente, a resolução de identidade na escrita.
 
+## Revisão integral na migração 0030
+
+O [catálogo relacional](CATALOGO_RELACIONAL.md) registra a granularidade,
+as chaves, as referências e as dependências consideradas para cada tabela
+e a identificação das linhas das visões. Das 108 tabelas originais, duas
+de tráfego passam a compartilhar uma única relação e uma única PK.
+O resultado tem 107 tabelas em cada motor.
+
+- A classificação de triagem determinava o encaminhamento. Agora
+  `candidato_id → nivel` fica em TRIAGEM_CANDIDATO e a visão
+  TRIAGEM_CANDIDATO_DETALHE calcula o encaminhamento. A evidência original
+  continua no documento histórico. Decisões distintas sobre o mesmo par
+  não duplicam as linhas das visões de separação.
+- Os dois geradores de IDs de tráfego podiam gerar o mesmo identificador
+  público. Agora o ID de OBSERVACAO_TRAFEGO é único. Só se renumera uma
+  observação legada sem local se o número já estiver ocupado. A migração
+  preserva o ID antigo em `id_legado_sem_local` e avança o gerador além
+  dos IDs utilizados. Uma linha normal aponta para ponto ou faixa. Uma
+  linha do arquivo sem local não pode ter esses vínculos ao mesmo tempo.
+- As referências de LIMITE_VELOCIDADE_REVISAO a ponto, faixa, categoria
+  e registro são FKs. Um vínculo órfão ou um alvo ambíguo impede a migração
+  em vez de produzir uma associação inventada. Corrija os dados de origem
+  com evidência antes de repetir a atualização.
+- Os vínculos de identificadores externos a pontos, equipamentos e operações
+  não se repetem quando uma ou ambas as datas são nulas. Para cada repetição
+  exata, preserva-se o menor ID. Datas diferentes continuam distintas. Não
+  há FK para os IDs dessas cópias. A conciliação de equipamentos preserva a
+  associação do destino quando a mesma vigência já existe.
+- O método `db.insert` devolve a chave da relação na ordem declarada, em
+  uma tupla para chaves compostas. A aplicação não busca metadados em cada
+  gravação.
+
 ## Política para alterações
 
 Toda alteração no banco deve revisar a granularidade das linhas, as chaves
@@ -187,12 +219,12 @@ As migrações 0026 e 0027 substituem as projeções em tabelas da 0024 e da
 | `DECISAO_DUPLICIDADE` | O ID da decisão determina escopo, autorização para forçar, autor, fundamento e datas da decisão. |
 | `DECISAO_DUPLICIDADE_PONTO` e `DECISAO_DUPLICIDADE_EQUIPAMENTO` | A chave é `(decisao_id, registro_id, ponto_id)` ou `(decisao_id, registro_id, equipamento_id)`. Uma linha registra uma entidade de um lado da decisão. |
 | `DECISAO_DUPLICIDADE_APLICACAO` | `decisao_id` determina o instante e o rótulo do aplicador. A reversão preserva esse fato histórico. |
-| `TRIAGEM_CANDIDATO` | `candidato_id` determina nível e encaminhamento globais. |
+| `TRIAGEM_CANDIDATO` | `candidato_id` determina o nível. A partir da 0030 a visão deriva o encaminhamento. |
 | `AVALIACAO_CANDIDATO` | `(candidato_id, escopo)` determina nível e pontuação. Escopos recomendados derivam dos níveis moderado e forte. |
 | `BLOQUEADOR_CANDIDATO` | `(candidato_id, escopo, codigo)` registra um bloqueador. `geral` preserva a avaliação global para decisões legadas. |
 | `CANDIDATO_DUPLICIDADE` e `CANDIDATO_DUPLICIDADE_ESTADO` | `candidato_id → estado independente` para a triagem sem decisão, como `pendente`. A view deriva o estado efetivo do tipo da decisão vigente e da existência da aplicação. O banco impede gravar novamente os estados derivados no candidato. |
-| `OBSERVACAO_TRAFEGO` | O ID determina a observação e exatamente um local de origem, ponto ou faixa. Com faixa, a FK `FAIXA_FISCALIZACAO.ponto_id` determina o ponto na view `OBSERVACAO_TRAFEGO_LOCAL`. |
-| `OBSERVACAO_TRAFEGO_SEM_LOCAL` | O ID original determina uma observação histórica cuja fonte jamais informou ponto ou faixa. A view mantém esses registros consultáveis sem inferir localização. |
+| `OBSERVACAO_TRAFEGO` | O ID determina a medição. Para observações localizadas há um ponto ou uma faixa. Com faixa, a FK `FAIXA_FISCALIZACAO.ponto_id` determina o ponto na view `OBSERVACAO_TRAFEGO_LOCAL`. |
+| `OBSERVACAO_TRAFEGO_SEM_LOCAL` | Até a 0029, arquivo de observações sem local. Na 0030 foi incorporado em OBSERVACAO_TRAFEGO com o ID de origem. |
 | `SUBMISSAO_PUBLICA` | O ID determina três contagens independentes em lotes interrompidos. Com um item em área bloqueada, o lote inteiro é cancelado. Itens válidos que não estavam na área podem ficar fora de ambos os contadores `aceitos` e `rejeitados`. A diferença para `total` mede os itens não processados. |
 
 As migrações recuperam o conteúdo antigo da decisão e da avaliação. O JSON
