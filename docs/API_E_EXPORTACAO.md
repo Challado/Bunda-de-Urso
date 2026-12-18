@@ -10,6 +10,12 @@ consultas em grande volume, [solicite uma chave de leitura](https://servidor.luc
 É proibido reconstruir a base por paginação
 ou por varreduras geográficas, mesmo que cada consulta seja pequena.
 
+Após abusos, encerramos a distribuição da base completa. Vamos bloquear
+acessos abusivos e denunciar os casos documentados aos provedores dos IPs de
+origem para que apurem possíveis violações contratuais. **Se os abusos
+continuarem, encerraremos o acesso público à API.** Nesse caso, as integrações
+deverão usar uma [instância própria](../README.md#instalação-e-operação).
+
 [Desenvolvedores](https://servidor3.lucas.inf.br/openclaw/radar/desenvolvedores.html) · [Política de uso](https://servidor3.lucas.inf.br/openclaw/radar/politica-de-uso.html) · [Licença dos dados](../LICENSE-DATA.md)
 
 **Endereço da API:** <https://servidor3.lucas.inf.br/openclaw/radar/api.pse>

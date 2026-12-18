@@ -54,6 +54,9 @@ class PoliticaAcessoTest(unittest.TestCase):
         for campo in ("politica_url", "desenvolvedores_url"):
             self.assertEqual(uso[campo], interface[campo])
         self.assertIn("baixo volume diário", uso["orientacao"])
+        self.assertIn("provedores dos IPs de origem", uso["orientacao"])
+        self.assertIn("Se os abusos continuarem", uso["orientacao"])
+        self.assertIn("instância própria", uso["orientacao"])
         for valor in uso.values():
             self.assertIn(valor, texto)
         self.assertNotIn("privado", json.dumps(interface))

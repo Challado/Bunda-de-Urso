@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## Aviso sobre abusos na API pública
+
+- Explique no guia, na política de uso, na ajuda da API e na documentação
+  por que os limites mudaram, como os abusos serão denunciados aos provedores
+  e quando as integrações passarão a exigir uma instância própria.
+
 ## Orçamento de consultas públicas
 
 - Encerre a distribuição integral da base com HTTP 410 e retire a tarefa e o

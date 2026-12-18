@@ -19,12 +19,16 @@
       <h2>Posso usar os radares no meu programa?</h2>
       <p>Sim. A API pública está disponível para consultas individuais e para programas particulares com <strong>baixo volume diário</strong>. Você pode, por exemplo, pesquisar os radares perto de um endereço que acabou de escolher.</p>
       <p>Para acompanhar trajetos, consultar regiões inteiras ou atender vários usuários, <a href="desenvolvedores.html#chave">solicite uma chave de leitura</a> antes de integrar o serviço. A regra vale também para projetos gratuitos.</p>
+      <h2>Por que as regras mudaram?</h2>
+      <p>Após cópias repetidas da base e tentativas de contornar os limites, encerramos a distribuição da base completa e adotamos limites de consulta por volume.</p>
       <h2>Como são calculados os limites?</h2>
       <p>Cada consulta consome pontos. Um raio maior, a continuação da busca ou uma resposta com muitos registros custa mais. O orçamento é compartilhado por endereço, rede e aplicativo em janelas curtas e diárias. Uma chave tem orçamento próprio.</p>
       <p>O site usa um cookie temporário para reconhecer a sessão de consulta. Para investigar abusos, registramos o IP, a categoria da consulta, a identidade limitada, o custo e o motivo da recusa.</p>
       <p class="destaque">Ao receber HTTP 429, interrompa as consultas e aguarde os segundos indicados em <code>Retry-After</code>. Reincidências podem gerar bloqueios progressivos com HTTP 403. Consulte os <a href="desenvolvedores.html#limites">limites da instância</a>.</p>
       <h2>O que pode levar à suspensão do acesso?</h2>
       <p>É proibido reconstruir a base por raspagem, percorrendo páginas ou varrendo regiões do mapa. Isso inclui o uso de <code>limite=0</code> para extração em massa. Tentativas de contornar bloqueios, sobrecarga do servidor e redistribuição sem os créditos devidos podem levar à suspensão ou revogação do acesso.</p>
+      <p>Vamos bloquear acessos abusivos e denunciar os casos documentados aos provedores responsáveis pelos IPs de origem. Caberá a cada provedor apurar se houve violação do contrato de serviço.</p>
+      <p class="destaque"><strong>Se os abusos continuarem, encerraremos o acesso público à API.</strong> A partir daí, cada integração dependerá de uma <a href="https://github.com/Challado/Bunda-de-Urso#instalação-e-operação">instância própria do Bunda de Urso</a>.</p>
       <p>O mantenedor pode ajustar os limites para preservar a disponibilidade do serviço. Se a sua aplicação precisa de uma condição especial, <a href="https://servidor.lucas.inf.br/site/contato">entre em contato</a> e explique o uso previsto.</p>
       <h2>Que créditos devo incluir?</h2>
       <p>Identifique o Bunda de Urso e as fontes originais, inclua o link da <a href="https://github.com/Challado/Bunda-de-Urso/blob/main/LICENSE-DATA.md">licença da compilação</a> e indique as alterações que fez. A compilação segue a CC BY 4.0. Cada fonte conserva suas condições, que podem restringir o uso comercial ou a redistribuição.</p>

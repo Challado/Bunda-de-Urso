@@ -21,14 +21,22 @@ de uma localização, consultar os detalhes e conferir a origem dos dados.
 **Quer consultar os radares perto de um endereço?** Use a API pública.
 Ela atende consultas individuais e programas particulares com baixo volume diário.
 
-**Seu sistema acompanha viagens, atende vários usuários ou precisa da base inteira?**
+**Seu sistema acompanha viagens, atende vários usuários ou precisa de mais consultas?**
 [Solicite uma chave de leitura](https://servidor.lucas.inf.br/site/contato).
 Informe a finalidade e o volume previsto. A chave tem orçamento próprio.
 Isso vale também para projetos gratuitos. Consulte os
 [limites e a paginação](docs/API_E_EXPORTACAO.md#limites-da-instância).
 
-Raspagem, cópia da base por paginação, tentativas de contornar limites e
-redistribuição sem atribuição podem levar à suspensão do acesso.
+Cópias repetidas da base e tentativas de contornar os limites nos levaram a
+encerrar a distribuição da base completa. É proibido reconstruir a base por
+paginação ou varredura do mapa. Vamos bloquear acessos abusivos e denunciar
+os casos documentados aos provedores responsáveis pelos IPs de origem, para
+que apurem possíveis violações contratuais. A redistribuição sem atribuição
+também pode levar à suspensão do acesso.
+
+**Se os abusos continuarem, encerraremos o acesso público à API.**
+Nesse caso, cada integração terá de usar uma
+[instância própria do Bunda de Urso](#instalação-e-operação).
 
 A compilação do projeto é oferecida sob [CC BY 4.0](LICENSE-DATA.md).
 Credite o Bunda de Urso e as fontes originais. Verifique as condições de

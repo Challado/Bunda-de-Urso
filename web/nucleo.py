@@ -322,7 +322,11 @@ def _uso_publico():
             "A API pública permite consultas pontuais e uso em software particular de baixo volume diário. "
             "Para grandes volumes, sistemas complexos ou consultas de vários usuários, "
             "solicite uma chave de leitura e envie-a no cabeçalho X-Radar-Leitura. "
-            "Não copie a base por paginação. Credite o Bunda de Urso e respeite as condições de cada fonte."
+            "Não copie a base por paginação ou varredura do mapa. "
+            "Vamos bloquear acessos abusivos e denunciar os casos documentados aos provedores dos IPs "
+            "de origem para que apurem possíveis violações contratuais. Se os abusos continuarem, "
+            "encerraremos o acesso público à API e cada integração terá de usar uma instância própria. "
+            "Credite o Bunda de Urso e respeite as condições de cada fonte."
         ),
         "politica_url": politica_acesso.url_politica(),
         "desenvolvedores_url": politica_acesso.url_desenvolvedores(),

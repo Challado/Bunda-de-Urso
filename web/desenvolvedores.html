@@ -23,6 +23,12 @@
       <a href="#atribuicao">Atribuição</a>
       <a href="politica-de-uso.html">Política de uso</a>
     </nav>
+    <section class="painel" id="uso-publico">
+      <h2>Por que mudamos o acesso à API?</h2>
+      <p>Alguns programas faziam cópias repetidas da base e trocavam de endereço IP para contornar os limites. Para preservar o acesso de quem consulta o mapa, encerramos a distribuição da base completa e passamos a limitar as consultas pelo volume de dados entregue.</p>
+      <p>Vamos bloquear acessos abusivos e denunciar os casos documentados aos provedores responsáveis pelos IPs de origem. Caberá a cada provedor apurar se houve violação do contrato de serviço.</p>
+      <p class="destaque"><strong>Se os abusos continuarem, encerraremos o acesso público à API.</strong> Nesse caso, quem quiser integrar o Bunda de Urso ao seu programa terá de <a href="https://github.com/Challado/Bunda-de-Urso#instalação-e-operação">instalar e manter uma instância própria</a>.</p>
+    </section>
     <section class="painel" id="consulta">
       <h2>Consulta pontual pela API</h2>
       <p>Se o seu programa faz poucas buscas por dia, consulte a API quando o usuário escolher um local. Reaproveite resultados recentes para evitar consultas repetidas.</p>
@@ -48,7 +54,7 @@
     <section class="painel" id="limites">
       <h2>Limites desta instância</h2>
       <p id="valores" role="status">Consulte os <a href="api.pse?rota=/api/v1/interface">limites publicados pela API</a>.</p>
-      <p>Em <code>/radares/busca</code>, combine <code>uf</code> com <code>rodovia</code> ou <code>municipio_ibge</code>. Use <code>limite=0</code> para todos os resultados do recorte a partir do cursor. Essa opção custa uma página grande mais os resultados entregues.</p>
+      <p>Em <code>/radares/busca</code>, combine <code>uf</code> com <code>rodovia</code> ou <code>municipio_ibge</code>. Use <code>limite=0</code> para todos os resultados do recorte a partir do cursor. O custo inclui uma página grande e os resultados entregues.</p>
       <p>Para continuar, copie <code>resultado.proximo_cursor</code> para <code>cursor</code> sem alterar a consulta. O valor expira e depende da rede e do agente. Se receber <code>exige_chave</code>, pare a paginação pública.</p>
       <p>O custo aumenta com o raio, as páginas e o número de resultados. Em HTTP 422, corrija os parâmetros ou reinicie a consulta com cursor vencido. Em HTTP 401, confira a necessidade de chave.</p>
       <p class="destaque">Em HTTP 429, aguarde o tempo em segundos de <code>Retry-After</code>. Insistir pode suspender o acesso com HTTP 403. É proibido reconstruir a base por varredura.</p>
