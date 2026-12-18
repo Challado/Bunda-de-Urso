@@ -51,17 +51,21 @@ visiveis AS MATERIALIZED (
     LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
     {visibilidade}
 ),
-municipios_alias AS (
-    SELECT a.canonico_id, v.municipio_id,
-           ROW_NUMBER() OVER (PARTITION BY a.canonico_id ORDER BY v.id) AS ordem
-    FROM aliases a JOIN visiveis v ON v.id=a.ponto_id
-    WHERE v.municipio_id IS NOT NULL
+municipios_grupo AS (
+    SELECT v.id, v.municipio_id, 0 AS prioridade FROM visiveis v
+    WHERE v.id NOT IN (SELECT ponto_id FROM aliases)
+    UNION ALL
+    SELECT a.canonico_id, v.municipio_id, v.id FROM aliases a
+    JOIN visiveis v ON v.id=a.ponto_id
+    JOIN visiveis c ON c.id=a.canonico_id
+    WHERE v.municipio_id IS NOT NULL AND c.municipio_id IS NULL
 ),
 raizes AS MATERIALIZED (
-    SELECT v.id, COALESCE(v.municipio_id, ma.municipio_id) AS municipio_id
-    FROM visiveis v
-    LEFT JOIN municipios_alias ma ON ma.canonico_id=v.id AND ma.ordem=1
-    WHERE NOT EXISTS (SELECT 1 FROM aliases a WHERE a.ponto_id=v.id)
+    SELECT id, municipio_id FROM (
+        SELECT id, municipio_id, ROW_NUMBER() OVER (
+            PARTITION BY id ORDER BY municipio_id IS NULL, prioridade
+        ) AS ordem FROM municipios_grupo
+    ) classificados WHERE ordem=1
 ),
 membros AS MATERIALIZED (
     SELECT id AS ponto_id, id AS canonico_id FROM visiveis
@@ -82,23 +86,26 @@ ufs_publicadas AS (
     GROUP BY mb.canonico_id
 ),
 territorio AS (
-    SELECT z.id, z.municipio_id, m.nome AS municipio,
-           COALESCE(m.uf_sigla, pf.uf_publicada_sigla, rf.uf_publicacao_sigla) AS uf
+    SELECT z.id, z.municipio_id, m.nome AS municipio, m.uf_sigla AS uf
+    FROM raizes z JOIN MUNICIPIO m ON m.codigo_ibge=z.municipio_id
+    UNION ALL
+    SELECT z.id, z.municipio_id, NULL,
+           COALESCE(pf.uf_publicada_sigla, rf.uf_publicacao_sigla)
     FROM raizes z
-    LEFT JOIN MUNICIPIO m ON m.codigo_ibge=z.municipio_id
     LEFT JOIN ufs_publicadas u ON u.canonico_id=z.id
     LEFT JOIN REGISTRO_FONTE r ON r.id=u.registro_uf
     LEFT JOIN PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
     LEFT JOIN REGISTRO_FONTE ra ON ra.id=u.registro_abrangencia
     LEFT JOIN ARTEFATO_COLETA a ON a.id=ra.artefato_id
     LEFT JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+    WHERE z.municipio_id IS NULL
 ),
 alvos AS MATERIALIZED (
     SELECT t.*
     FROM territorio t {filtro_uf}
 ),
 somente_portateis AS (
-    SELECT mb.canonico_id FROM membros mb JOIN alvos t ON t.id=mb.canonico_id
+    SELECT mb.canonico_id FROM membros mb
     JOIN visiveis v ON v.id=mb.ponto_id
     JOIN INSTALACAO i ON i.ponto_id=mb.ponto_id
     JOIN EQUIPAMENTO e ON e.id=i.equipamento_id
@@ -108,8 +115,7 @@ somente_portateis AS (
 ),
 cobertos AS MATERIALIZED (
     SELECT alvos.* FROM alvos
-    LEFT JOIN somente_portateis sp ON sp.canonico_id=alvos.id
-    WHERE sp.canonico_id IS NULL
+    WHERE alvos.id NOT IN (SELECT canonico_id FROM somente_portateis)
 ),
 membros_alvo AS MATERIALIZED (
     SELECT mb.* FROM membros mb JOIN cobertos t ON t.id=mb.canonico_id
@@ -117,7 +123,11 @@ membros_alvo AS MATERIALIZED (
 {fontes},
 jurisdicao AS (
     SELECT ponto_id, COUNT(DISTINCT esfera) AS n, MIN(esfera) AS esfera, MAX(fiscal) AS fiscal
-    FROM esferas GROUP BY ponto_id
+    FROM (
+        SELECT ponto_id, esfera, fiscal FROM esferas
+        UNION ALL
+        SELECT id, NULL, NULL FROM cobertos
+    ) evidencias_por_ponto GROUP BY ponto_id
 ),
 pontos AS MATERIALIZED (
     SELECT t.*, pos.latitude, pos.longitude, qp.codigo AS qualidade_posicao,
@@ -129,7 +139,7 @@ pontos AS MATERIALIZED (
     JOIN PONTO_FISCALIZACAO p ON p.id=t.id
     LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
     LEFT JOIN QUALIDADE_POSICAO qp ON qp.id=pos.qualidade_posicao_id
-    LEFT JOIN jurisdicao j ON j.ponto_id=t.id
+    JOIN jurisdicao j ON j.ponto_id=t.id
 )
 """
 
@@ -175,17 +185,28 @@ esferas AS (
 )
 """
 
+# Agrupe os pontos antes de contar os municípios. COUNT ignora o grupo
+# sem município, cujos pontos ainda entram nos demais totais.
 CONTAGEM = """
-SELECT uf, COUNT(*) AS total,
+SELECT uf, CAST(SUM(total) AS BIGINT) AS total,
+       CAST(SUM(federal) AS BIGINT) AS federal, CAST(SUM(estadual) AS BIGINT) AS estadual,
+       CAST(SUM(municipal) AS BIGINT) AS municipal,
+       CAST(SUM(nao_classificado) AS BIGINT) AS nao_classificado,
+       COUNT(municipio_id) AS municipios_com_pontos,
+       CAST(SUM(coordenadas_oficiais) AS BIGINT) AS coordenadas_oficiais,
+       CAST(SUM(coordenadas_inferidas) AS BIGINT) AS coordenadas_inferidas,
+       CAST(SUM(sem_coordenadas) AS BIGINT) AS sem_coordenadas
+FROM (
+SELECT uf, municipio_id, COUNT(*) AS total,
        SUM(CASE WHEN esfera='federal' THEN 1 ELSE 0 END) AS federal,
        SUM(CASE WHEN esfera='estadual' THEN 1 ELSE 0 END) AS estadual,
        SUM(CASE WHEN esfera='municipal' THEN 1 ELSE 0 END) AS municipal,
        SUM(CASE WHEN esfera='nao_classificado' THEN 1 ELSE 0 END) AS nao_classificado,
-       COUNT(DISTINCT municipio_id) AS municipios_com_pontos,
        SUM(CASE WHEN qualidade_posicao IN ('oficial','oficial_imprecisa') THEN 1 ELSE 0 END) AS coordenadas_oficiais,
        SUM(CASE WHEN qualidade_posicao IN ('inferida','estimada') THEN 1 ELSE 0 END) AS coordenadas_inferidas,
        SUM(CASE WHEN latitude IS NULL OR longitude IS NULL THEN 1 ELSE 0 END) AS sem_coordenadas
-FROM pontos GROUP BY uf
+FROM pontos GROUP BY uf, municipio_id
+) municipios GROUP BY uf
 """
 
 DETALHE = """
@@ -270,17 +291,13 @@ def ddl_cobertura(dialeto):
     return "CREATE VIEW IF NOT EXISTS COBERTURA_PONTO_ATUAL AS\n" + sql + "\nSELECT * FROM pontos;\n"
 
 
-PUBLICADA_ESTADO = """
-WITH RECURSIVE pontos AS MATERIALIZED (
-    SELECT id, uf, municipio_id, municipio, latitude, longitude, qualidade_posicao, esfera, classificacao
-    FROM COBERTURA_PONTO_PUBLICADA WHERE uf=? AND id=canonico_id
-),
-membros_alvo AS MATERIALIZED (
-    SELECT m.id AS ponto_id, m.canonico_id
-    FROM COBERTURA_PONTO_PUBLICADA m JOIN pontos p ON p.id=m.canonico_id
-),
-{fontes}
+# Uma fotografia nacional alimenta a contagem e o detalhe. A consulta ao
+# vivo precisa da identidade nacional para herdar a UF dos membros.
+PUBLICADOS = """
+SELECT id, municipio_id, municipio, uf, latitude, longitude, qualidade_posicao, esfera, classificacao
+FROM COBERTURA_PONTO_PUBLICADA WHERE id=canonico_id AND (SELECT ok FROM vigencia)
 """
+
 
 PUBLICACAO_VIGENTE = """
 SELECT EXISTS (

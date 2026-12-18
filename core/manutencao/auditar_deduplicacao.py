@@ -92,7 +92,6 @@ def _fotografia(conn, *, depois=False):
 
 
 def _incluir_conservacao(q, publicacao):
-    consultas._identidades(q, publicacao)
     filtros = ["pos.latitude IS NOT NULL", "pos.longitude IS NOT NULL", *consultas._visibilidade(publicacao)]
     consultas._resolver_pontos(q, filtros, [], publicacao, auditar=True)
     q.incluir("projecoes", """

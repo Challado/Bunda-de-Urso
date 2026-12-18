@@ -1,9 +1,11 @@
 """Cenários de leitura executados nos dois motores, pelo driver da aplicação."""
+from collections import defaultdict
 import json
 import unittest
 from unittest.mock import Mock
 
 from coletor.fontes import normalizacao as nz
+from core import consultas, identidade_sql, painel_status
 from core import assistencia, correcoes_municipio, cruzamentos, db, dedup, governanca, identidade_coleta, traseiro, traseiro_sync
 from core.manutencao import (
     auditar_coleta, auditar_deduplicacao, auditar_geografia_municipios, carregar_verificacao_metrologica,
@@ -30,6 +32,9 @@ def preparar(conn, quantidade):
         if not i:
             alvo = pid
             conn.execute("UPDATE PONTO_FISCALIZACAO SET procedencia='colaborativo' WHERE id=?", (pid,))
+    if quantidade > 2:
+        conn.executemany("INSERT INTO PONTO_FISCALIZACAO(id) VALUES (?)",
+                         [(i,) for i in range(10000, 11005)])
     conn.commit()
     return membros[0][:2], alvo, artefato
 
@@ -38,6 +43,7 @@ def cenarios(ids):
     (pid, eid), alvo, artefato = ids
     return (
         (espelho_dados.consultar, (), {}),
+        (governanca.historico, (pid,), {"preparar": False, "publico": True}),
         (traseiro.pagina, (), {"limite": 0, "orcamento_catalogo": 8192, "par": "teste"}),
         (traseiro._estado_eventos, ([dict(uuid="a", tipo="radar.v1", origem="b", chave="c")],), {}),
         (traseiro_sync._fontes_vencidas, (), {}),
@@ -69,7 +75,57 @@ def cenarios(ids):
     )
 
 
+def _comparar_identidade(conn, tipo, primeiro, isolado):
+    # A primeira semente alcança a cadeia. A segunda não tem decisão.
+    sql = identidade_sql.mapa_recortado(
+        tipo, "SELECT CAST(? AS BIGINT) AS id UNION ALL SELECT CAST(? AS BIGINT)",
+        postgres=db.e_postgres(conn))
+    return [tuple(r) for r in conn.execute(f"""
+        WITH recorte AS ({sql}), inteira AS MATERIALIZED (
+            SELECT entidade_id,canonico_id FROM IDENTIDADE_{tipo}
+        )
+        SELECT 0,entidade_id,canonico_id FROM recorte
+        UNION ALL
+        SELECT 1,entidade_id,canonico_id FROM inteira
+        WHERE canonico_id IN (SELECT canonico_id FROM inteira WHERE entidade_id IN (?,?))
+        ORDER BY 1,2
+    """, (primeiro, isolado, primeiro, isolado))]
+
+
+def _publicas(caso, ids, quantidade, medir):
+    (pid, eid), isolado, _ = ids
+    for tipo, inicial, sem_decisao in (("ponto", pid, isolado), ("equipamento", eid, eid + quantidade)):
+        pares = medir(_comparar_identidade, (tipo, inicial, sem_decisao), {})
+        recorte = [(x, y) for origem, x, y in pares if not origem]
+        caso.assertEqual(recorte, [(x, y) for origem, x, y in pares if origem])
+        caso.assertEqual(len(recorte), quantidade if tipo == "ponto" else 2)
+        caso.assertNotIn(sem_decisao, dict(recorte))
+        linhas = {"mapa_" + tipo: [dict(entidade_id=x, canonico_id=y) for x, y in recorte]}
+        visao = consultas._Identidades(defaultdict(list, linhas))
+        caso.assertEqual(visao.canonico(tipo, sem_decisao), sem_decisao)
+        caso.assertEqual(visao.membros(tipo, sem_decisao), [sem_decisao])
+    for funcao, args in ((consultas.buscar_ponto_por_id, (pid,)),
+                         (consultas.buscar_equipamento_por_id, (eid,))):
+        resultado = medir(funcao, args, {"base": {}})
+        caso.assertIsNotNone(resultado)
+    pontos, _ = medir(consultas.buscar_pontos, (-20.1, -44.1, 2000), {"base": {}})
+    caso.assertEqual(len(pontos), quantidade)
+    for uf in (None, "MG"):
+        painel = medir(painel_status.cobertura, (uf,), {})
+        caso.assertGreaterEqual(painel["totais"]["total"], quantidade)
+    filtros = {"uf": "MG", "municipio_ibge": "3106200", "rodovia": "BR-040"}
+    pagina, _ = medir(consultas.buscar_cadastral, (filtros,), {"limite": 1, "base": {}})
+    caso.assertEqual(len(pagina), 1)
+    if quantidade > 2:
+        todos, meta = medir(consultas.buscar_cadastral, (), {"limite": 0, "base": {}})
+        caso.assertGreater(len(todos), 1000)
+        caso.assertEqual(len(todos), meta["total_pontos"])
+        fim, _ = medir(consultas.buscar_cadastral, (), {"limite": 3, "cursor": "1000"})
+        caso.assertEqual(fim, todos[1000:1003])
+
+
 def conferir(caso, conn, ids, quantidade, medir):
+    _publicas(caso, ids, quantidade, medir)
     for funcao, args, kwargs in cenarios(ids):
         with caso.subTest(funcao=funcao.__qualname__, quantidade=quantidade, kwargs=kwargs):
             resultado = medir(funcao, args, kwargs)

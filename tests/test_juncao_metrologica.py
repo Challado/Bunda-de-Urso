@@ -156,7 +156,14 @@ class TestJuncaoMetrologica(apoio.BaseDedup):
 
     def test_join_usa_indice_de_serie(self):
         self.par()
-        plano = " ".join(str(tuple(r)) for r in self.con.execute(
-            "EXPLAIN QUERY PLAN " + metrologia._RELACIONADOS_SQL.format(ids="?"), (self.a[1],)))
+        comandos = []
+        self.con.set_trace_callback(comandos.append)
+        try:
+            relacionados = metrologia.equipamentos_relacionados(self.con, self.a[1], IdentidadeSQL(self.con))
+        finally:
+            self.con.set_trace_callback(None)
+        self.assertEqual(len(comandos), 1)
+        plano = " ".join(str(tuple(r)) for r in self.con.execute("EXPLAIN QUERY PLAN " + comandos[0]))
         self.assertIn("IX_EQUIPAMENTO_SERIE_TIPO", plano)
-        self.assertEqual(len(metrologia.equipamentos_relacionados(self.con, self.a[1], IdentidadeSQL(self.con))), 1)
+        self.assertIn("IX_VERIFICACAO_EQUIPAMENTO", plano)
+        self.assertEqual(len(relacionados), 1)

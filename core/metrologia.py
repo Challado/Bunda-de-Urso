@@ -12,33 +12,29 @@ from .dedup import normalizar_serie, normalizar_texto, serie_generica
 
 
 _RELACIONADOS_SQL = """
-SELECT DISTINCT origem.id AS origem_id, e.id, p.id AS ponto_id, e.modelo_id, vm.registro_fonte_id,
+SELECT DISTINCT par.origem_id, par.destino_id AS id, p.id AS ponto_id, par.modelo_id, par.registro_fonte_id,
        mo.nome_modelo AS modelo_origem, fo.nome AS fabricante_origem,
        me.nome_modelo AS modelo, fe.nome AS fabricante
-FROM EQUIPAMENTO origem
-JOIN EQUIPAMENTO e ON UPPER(TRIM(e.numero_serie)) = UPPER(TRIM(origem.numero_serie))
-                  AND e.tipo_radar_id = origem.tipo_radar_id AND e.id <> origem.id
-JOIN INSTALACAO io ON io.equipamento_id = origem.id
-JOIN PONTO_FISCALIZACAO po ON po.id = io.ponto_id
-JOIN INSTALACAO i ON i.equipamento_id = e.id
-JOIN PONTO_FISCALIZACAO p ON p.id = i.ponto_id AND p.municipio_id = po.municipio_id
-JOIN VINCULO_REGISTRO_EQUIPAMENTO vo ON vo.equipamento_id = origem.id AND vo.decisao_id IS NULL
-JOIN REGISTRO_FONTE ro ON ro.id = vo.registro_id
-JOIN ARTEFATO_COLETA ao ON ao.id = ro.artefato_id
-JOIN RECURSO_FONTE rfo ON rfo.id = ao.recurso_id
-JOIN FONTE f_o ON f_o.id = rfo.fonte_id
-JOIN NATUREZA_FONTE no ON no.id = f_o.natureza_id AND no.codigo = 'oficial'
-JOIN VERIFICACAO_METROLOGICA vm ON vm.equipamento_id = e.id
-JOIN REGISTRO_FONTE r ON r.id = vm.registro_fonte_id
-JOIN ARTEFATO_COLETA a ON a.id = r.artefato_id
-JOIN RECURSO_FONTE rf ON rf.id = a.recurso_id
-JOIN FONTE f ON f.id = rf.fonte_id AND f.id <> f_o.id
-JOIN NATUREZA_FONTE n ON n.id = f.natureza_id AND n.codigo = 'oficial'
-LEFT JOIN MODELO_EQUIPAMENTO mo ON mo.id = origem.modelo_id
+FROM pares_serie par
+{juncao} INSTALACAO io ON io.equipamento_id=par.origem_id
+{juncao} PONTO_FISCALIZACAO po ON po.id = io.ponto_id
+{juncao} INSTALACAO i ON i.equipamento_id=par.destino_id
+{juncao} PONTO_FISCALIZACAO p ON p.id = i.ponto_id AND p.municipio_id = po.municipio_id
+{juncao} VINCULO_REGISTRO_EQUIPAMENTO vo ON vo.equipamento_id=par.origem_id AND vo.decisao_id IS NULL
+{juncao} REGISTRO_FONTE ro ON ro.id = vo.registro_id
+{juncao} ARTEFATO_COLETA ao ON ao.id = ro.artefato_id
+{juncao} RECURSO_FONTE rfo ON rfo.id = ao.recurso_id
+{juncao} FONTE f_o ON f_o.id = rfo.fonte_id
+{juncao} NATUREZA_FONTE no ON no.id = f_o.natureza_id AND no.codigo = 'oficial'
+{juncao} REGISTRO_FONTE r ON r.id=par.registro_fonte_id
+{juncao} ARTEFATO_COLETA a ON a.id = r.artefato_id
+{juncao} RECURSO_FONTE rf ON rf.id = a.recurso_id
+{juncao} FONTE f ON f.id = rf.fonte_id AND f.id <> f_o.id
+{juncao} NATUREZA_FONTE n ON n.id = f.natureza_id AND n.codigo = 'oficial'
+LEFT JOIN MODELO_EQUIPAMENTO mo ON mo.id=par.modelo_origem_id
 LEFT JOIN ORGANIZACAO fo ON fo.id = mo.fabricante_id
-LEFT JOIN MODELO_EQUIPAMENTO me ON me.id = e.modelo_id
+LEFT JOIN MODELO_EQUIPAMENTO me ON me.id=par.modelo_id
 LEFT JOIN ORGANIZACAO fe ON fe.id = me.fabricante_id
-WHERE origem.id IN ({ids})
 """
 
 
@@ -91,8 +87,34 @@ def _modelos_sem_conflito(rows):
 
 
 def incluir_relacoes(q, ids, cond):
-    q.definir("relacionados", _RELACIONADOS_SQL.format(ids=ids)
-              + (" AND " + " AND ".join(cond) if cond else ""))
+    # A página é o lado externo. Evite juntar todo o cadastro consigo
+    # mesmo (inclusive as séries vazias) antes de olhar os instrumentos.
+    mesma_serie = """UPPER(TRIM(e.numero_serie))=UPPER(TRIM(origem.numero_serie))
+        AND e.tipo_radar_id=origem.tipo_radar_id AND e.id<>origem.id"""
+    candidatos = f"""
+        SELECT e.id,e.modelo_id,vm.registro_fonte_id
+        FROM EQUIPAMENTO e JOIN VERIFICACAO_METROLOGICA vm ON vm.equipamento_id=e.id
+        WHERE {mesma_serie}
+    """
+    if q.postgres:
+        pares = f"JOIN LATERAL ({candidatos} OFFSET 0) dest ON true"
+    else:
+        # CROSS JOIN fixa a ordem no SQLite. Com ANALYZE ele pode começar
+        # pelos artefatos e percorrer registros mesmo com a página vazia.
+        pares = f"""
+            CROSS JOIN EQUIPAMENTO e ON {mesma_serie}
+            CROSS JOIN VERIFICACAO_METROLOGICA vm ON vm.equipamento_id=e.id
+        """
+    destino = ("dest.id AS destino_id,dest.modelo_id,dest.registro_fonte_id" if q.postgres
+               else "e.id AS destino_id,e.modelo_id,vm.registro_fonte_id")
+    q.definir("pares_serie", f"""
+        SELECT origem.id AS origem_id,origem.modelo_id AS modelo_origem_id,{destino}
+        FROM ({ids}) alvo JOIN EQUIPAMENTO origem ON origem.id=alvo.id
+        {pares}
+        WHERE TRIM(origem.numero_serie)<>''
+    """)
+    q.definir("relacionados", _RELACIONADOS_SQL.format(juncao="JOIN" if q.postgres else "CROSS JOIN")
+              + (" WHERE " + " AND ".join(cond) if cond else ""))
     q.incluir("rel", "SELECT * FROM relacionados ORDER BY origem_id,id,ponto_id",
               "origem_id id ponto_id modelo_id registro_fonte_id modelo_origem fabricante_origem modelo fabricante")
     q.definir("examinados", ids + " UNION SELECT id FROM relacionados")
@@ -123,7 +145,6 @@ def _consultar_relacoes(conn, ids, series=None):
 
     q = Leitura(conn)
     publicacao = db.publicacao(conn)
-    consultas._identidades(q, publicacao)
     q.definir("entrada", *db.entrada_ids(conn, ids))
     if series is None:
         q.incluir("eq", "SELECT id AS equipamento_id,numero_serie FROM EQUIPAMENTO WHERE id IN (SELECT id FROM entrada)",

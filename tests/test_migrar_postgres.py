@@ -303,7 +303,14 @@ class MigrarPostgresTest(unittest.TestCase):
                                         snapshot)
                 self.assertEqual(db.scalar(escrita, "SELECT snapshot_id FROM COBERTURA_PONTO_PUBLICADA LIMIT 1"), snapshot)
                 nacional = rota("/api/v1/status/estados")["resultado"]["totais"]
-                self.assertTrue(any("with pontos as (select * from cobertura_ponto_publicada" in q for q in comandos))
+                # O ramo publicado projeta só as colunas comuns à cobertura
+                # ao vivo. Verifique a origem, os canônicos e as duas guardas.
+                resumo_sql = " ".join(comandos[0].split())
+                self.assertIn("with pontos as ( select id, municipio_id, municipio, uf, latitude, "
+                              "longitude, qualidade_posicao, esfera, classificacao "
+                              "from cobertura_ponto_publicada where id=canonico_id and "
+                              "(select ok from vigencia) union all select * from ao_vivo)", resumo_sql)
+                self.assertIn("from cobertura_ponto_atual where not (select ok from vigencia)", resumo_sql)
                 self.assertEqual(rota("/api/v1/status/estados/MG")["resultado"]["totais"], nacional)
             with closing(postgres_runtime.conectar(db.connect_postgres, leitura=True, opcoes=opcoes,
                                                     timeout_ms=17000)) as leitura:

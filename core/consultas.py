@@ -45,7 +45,6 @@ SELECT p.id AS ponto_id, p.km AS km, p.tipo_pista AS tipo_pista,
        en.bairro, en.complemento, en.cep, en.ponto_referencia
 FROM alvos a
 JOIN PONTO_FISCALIZACAO p ON p.id=a.id
-LEFT JOIN pagina pg ON pg.id=p.id
 LEFT JOIN ENDERECO en ON en.id = p.endereco_id
 LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id = p.posicao_id
 LEFT JOIN QUALIDADE_POSICAO qp ON qp.id = pos.qualidade_posicao_id
@@ -176,24 +175,29 @@ def buscar_pontos(conn, lat, lon, raio, filtros=None, limite=100, cursor=None, *
         LEFT JOIN mapa_ponto m ON m.canonico_id=i.canonico_id WHERE d.distancia<=?
     """, [raio])
     pontual = filtros.get("fiscalizacao_pontual")
-    elegiveis = "SELECT id FROM membros_raio"
+    elegiveis, argumentos = "distancia<=?", [raio]
+    origem = "membros_raio m"
     if pontual is not None:
         operador = "=" if pontual else "<>"
-        elegiveis = f"""SELECT m.id FROM membros_raio m
+        argumentos = []
+        origem = "pagina_total d JOIN membros_raio m ON m.id=d.id"
+        elegiveis = f"""id IN (SELECT m.id FROM membros_raio m
             JOIN REGIME_FISCALIZACAO r ON r.ponto_id=m.membro
             JOIN MODALIDADE_FISCALIZACAO f ON f.id=r.modalidade_id
-            WHERE f.codigo<>'desconhecida' AND f.codigo {operador} 'pontual'"""
+            WHERE f.codigo<>'desconhecida' AND f.codigo {operador} 'pontual')"""
     offset = _offset_cursor(cursor)
-    q.pagina(f"SELECT * FROM distancias WHERE id IN ({elegiveis})", [], "distancia,id", limite, offset)
+    q.pagina(f"SELECT * FROM distancias WHERE {elegiveis}", argumentos, "distancia,id", limite, offset)
+    q.definir("equipamentos_raio", f"""
+        SELECT DISTINCT COALESCE(l.equipamento_id,i.equipamento_id) AS id
+        FROM {origem} JOIN INSTALACAO i ON i.ponto_id=m.membro
+        LEFT JOIN legados l ON l.alias_id=i.equipamento_id
+    """)
     q.incluir("totais", """
         SELECT (SELECT COUNT(*) FROM pagina_total WHERE inferida=1) AS inferidos,
-               COUNT(DISTINCT COALESCE(me.canonico_id,l.equipamento_id,i.equipamento_id)) AS equipamentos
-        FROM pagina_total d JOIN membros_raio m ON m.id=d.id
-        JOIN INSTALACAO i ON i.ponto_id=m.membro
-        LEFT JOIN legados l ON l.alias_id=i.equipamento_id
-        LEFT JOIN mapa_equipamento me ON me.entidade_id=COALESCE(l.equipamento_id,i.equipamento_id)
+               COUNT(DISTINCT COALESCE(me.canonico_id,e.id)) AS equipamentos
+        FROM equipamentos_raio e LEFT JOIN mapa_equipamento me ON me.entidade_id=e.id
     """, "inferidos equipamentos")
-    _incluir_pontos(q, publicacao, filtros.get("incluir_operacoes", True), ordem="pg.distancia,pg.id")
+    _incluir_pontos(q, publicacao, filtros.get("incluir_operacoes", True), raio=True)
     if inferidos:
         q.incluir("inferidos", "SELECT id,lat,lon FROM pagina WHERE id IN (SELECT id FROM inferidos)",
                   "id lat lon")
@@ -378,14 +382,14 @@ _LIMITES_SQL = """
     FROM (
         SELECT l.ponto_id, l.id, l.faixa_id, l.velocidade_kmh, l.vigencia_inicio,
                l.vigencia_fim, l.registro_fonte_id, l.categoria_veiculo_id
-        FROM LIMITE_VELOCIDADE l WHERE l.ponto_id IS NOT NULL
+        FROM LIMITE_VELOCIDADE l WHERE l.ponto_id IN ({ids})
         UNION ALL
         SELECT f.ponto_id, l.id, l.faixa_id, l.velocidade_kmh, l.vigencia_inicio,
                l.vigencia_fim, l.registro_fonte_id, l.categoria_veiculo_id
         FROM LIMITE_VELOCIDADE l JOIN FAIXA_FISCALIZACAO f ON f.id=l.faixa_id
-        WHERE l.ponto_id IS NULL
+        WHERE l.ponto_id IS NULL AND f.ponto_id IN ({ids})
     ) vinculo LEFT JOIN CATEGORIA_VEICULO c ON c.id=vinculo.categoria_veiculo_id
-    WHERE vinculo.ponto_id IN ({ids}) ORDER BY vinculo.id
+    ORDER BY vinculo.id
 """
 _REGIMES_SQL = """
     SELECT r.ponto_id, r.id, r.inicio_em, r.fim_em,
@@ -1730,7 +1734,11 @@ def _resolver_pontos(q, condicoes, params, publicacao, *, inferidos=False, audit
     complemento = "LEFT JOIN inferidos inf ON inf.id=p.id" if inferidos else ""
     origem = "p.id AS original, pos.latitude, pos.longitude," if auditar else ""
     origem_pontos = "PONTO_FISCALIZACAO"
-    if uf:
+    if uf and "p.municipio_id = ?" in condicoes:
+        # Município confirmado prevalece sobre a UF da publicação.
+        condicoes = [*condicoes, "m.uf_sigla=?"]
+        params = [*params, uf.upper()]
+    elif uf:
         # Caminhos disjuntos. A UF do município tem precedência. Só os
         # pontos sem município precisam consultar a publicação de origem.
         campos = "p.id,p.municipio_id,p.situacao_operacional_id,p.km,p.posicao_id,p.via_id"
@@ -1744,6 +1752,21 @@ def _resolver_pontos(q, condicoes, params, publicacao, *, inferidos=False, audit
             WHERE p.municipio_id IS NULL AND ({_UF_PUBLICADA_PONTO})=?
         """, (uf.upper(), uf.upper()))
         origem_pontos = "pontos_uf"
+    recorte = "candidatos_" + nome
+    mapa = "mapa_ponto" if nome == "resolvidos" else "mapa_" + nome
+    filtro = " AND ".join(condicoes) or "1=1"
+    tabelas = (("m", "MUNICIPIO m ON m.codigo_ibge=p.municipio_id"),
+               ("v", "VIA v ON v.id=p.via_id"),
+               ("so", "SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id"),
+               ("pos", "POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id"))
+    juncoes = " ".join("LEFT JOIN " + tabela for alias, tabela in tabelas
+                       if re.search(rf"\b{alias}\.", filtro))
+    q.definir(recorte, f"""
+        SELECT p.id FROM {"centro CROSS JOIN " if com_centro else ""}{origem_pontos} p
+        {juncoes} {complemento}
+        WHERE {filtro}
+    """, params)
+    _mapa(q, "ponto", f"SELECT id FROM {recorte}", mapa)
     q.definir(nome, f"""
         SELECT DISTINCT {origem} CASE
             WHEN alvo.id IS NULL OR NOT (
@@ -1755,20 +1778,19 @@ def _resolver_pontos(q, condicoes, params, publicacao, *, inferidos=False, audit
                 THEN p.id
             WHEN {visivel} THEN alvo.id
         END AS id
-        FROM {"centro CROSS JOIN " if com_centro else ""}{origem_pontos} p
+        FROM {recorte} c JOIN PONTO_FISCALIZACAO p ON p.id=c.id
         LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
         LEFT JOIN VIA v ON v.id=p.via_id
         LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id
         LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
         {complemento}
-        LEFT JOIN mapa_ponto i ON i.entidade_id=p.id AND i.canonico_id<>p.id
+        LEFT JOIN {mapa} i ON i.entidade_id=p.id AND i.canonico_id<>p.id
         LEFT JOIN PONTO_FISCALIZACAO alvo ON alvo.id=i.canonico_id
         LEFT JOIN MUNICIPIO ma ON ma.codigo_ibge=alvo.municipio_id
         LEFT JOIN VIA va ON va.id=alvo.via_id
         LEFT JOIN SITUACAO_OPERACIONAL sa ON sa.id=alvo.situacao_operacional_id
         LEFT JOIN POSICAO_GEOGRAFICA pa ON pa.id=alvo.posicao_id
-        WHERE {" AND ".join(condicoes) or "1=1"}
-    """, params)
+    """)
 
 
 def buscar_cadastral(conn, filtros=None, limite=100, cursor=None, *, base=None):
@@ -1777,8 +1799,9 @@ def buscar_cadastral(conn, filtros=None, limite=100, cursor=None, *, base=None):
     publicacao = dbmod.publicacao(conn)
     _identidades(q, publicacao)
     offset = max(0, _offset_cursor(cursor))
-    clauses, params = _filtros_extra(filtros, recortar_uf=True)
-    _resolver_pontos(q, clauses + _visibilidade(publicacao), params, publicacao, uf=filtros.get("uf"))
+    uf = filtros.get("uf") if not filtros.get("rodovia") else None
+    clauses, params = _filtros_extra(filtros, recortar_uf=bool(uf))
+    _resolver_pontos(q, clauses + _visibilidade(publicacao), params, publicacao, uf=uf)
     q.pagina("SELECT id, NULL AS distancia FROM resolvidos WHERE id IS NOT NULL",
              [], "id", limite, offset)
     _incluir_pontos(q, publicacao, filtros.get("incluir_operacoes", True))
@@ -1879,27 +1902,43 @@ class _Identidades:
 
 
 def _identidades(q, publicacao):
-    for tipo in ("ponto", "equipamento"):
-        q.definir("mapa_" + tipo, "SELECT entidade_id, canonico_id FROM IDENTIDADE_" + tipo)
     q.definir("legados", "SELECT alias_id,equipamento_id FROM EQUIPAMENTO_ALIAS" if publicacao else
               "SELECT id AS alias_id,id AS equipamento_id FROM EQUIPAMENTO WHERE 1=0")
 
 
-def _incluir_mapa(q, tipo, ids):
-    q.definir("grupos_" + tipo, f"""
-        SELECT DISTINCT canonico_id FROM mapa_{tipo} WHERE entidade_id IN ({ids})
-    """)
-    q.incluir("mapa_" + tipo, f"""SELECT m.* FROM mapa_{tipo} m
-        JOIN grupos_{tipo} g ON g.canonico_id=m.canonico_id ORDER BY m.entidade_id""",
-              "entidade_id canonico_id")
+def _mapa(q, tipo, ids, nome):
+    from .identidade_sql import mapa_recortado
+    q.definir(nome, mapa_recortado(tipo, ids, postgres=q.postgres))
+
+
+def _incluir_mapa(q, tipo, ids, *, anterior=False, separacoes=True):
+    # Instalações e verificações podem citar pontos e instrumentos de fora
+    # da página. Complete apenas esses componentes na própria instrução.
+    mapa = "mapa_" + tipo
+    if anterior:
+        _mapa(q, tipo, f"{ids} EXCEPT SELECT entidade_id FROM {mapa}", "extras_" + tipo)
+        sql = f"""SELECT * FROM {mapa} WHERE canonico_id IN (
+            SELECT canonico_id FROM {mapa} WHERE entidade_id IN ({ids})
+        ) UNION ALL SELECT * FROM extras_{tipo}"""
+    else:
+        _mapa(q, tipo, ids, mapa)
+        sql = f"SELECT * FROM {mapa}"
+    q.incluir(mapa, sql + " ORDER BY entidade_id", "entidade_id canonico_id")
+    if not separacoes:
+        return
     q.incluir("sep_" + tipo, f"""SELECT entidade_a,entidade_b FROM SEPARACAO_{tipo}
         WHERE entidade_a IN ({ids}) OR entidade_b IN ({ids})""", "entidade_a entidade_b")
 
 
-def _incluir_instrumentos(q, pedidos, publicacao, *, completos, pontos="SELECT ponto_id FROM eq_inst"):
+def _incluir_instrumentos(q, pedidos, publicacao, *, completos, pontos="SELECT ponto_id AS id FROM eq_inst",
+                          com_pagina=False, raio=False):
     from . import metrologia
     q.definir("pedidos", pedidos)
     q.incluir("legados", "SELECT * FROM legados WHERE alias_id IN (SELECT id FROM pedidos)", "alias_id equipamento_id")
+    sementes = ("SELECT id FROM equipamentos_raio" if raio else """
+        SELECT COALESCE(l.equipamento_id,p.id) AS id FROM pedidos p
+        LEFT JOIN legados l ON l.alias_id=p.id""")
+    _mapa(q, "equipamento", sementes, "mapa_equipamento")
     q.definir("instrumentos", """
         SELECT DISTINCT COALESCE(m.canonico_id,l.equipamento_id,p.id) AS id
         FROM pedidos p LEFT JOIN legados l ON l.alias_id=p.id
@@ -1925,8 +1964,8 @@ def _incluir_instrumentos(q, pedidos, publicacao, *, completos, pontos="SELECT p
     _incluir_anexos(q, "equipamento", ids)
     _incluir_anexos(q, "verificacao", "SELECT id FROM verificacoes")
     _incluir_fontes(q, "verificacao", "SELECT registro_fonte_id FROM verificacoes")
-    _incluir_mapa(q, "equipamento", todos)
-    _incluir_mapa(q, "ponto", pontos)
+    _incluir_mapa(q, "equipamento", todos, anterior=True)
+    _incluir_mapa(q, "ponto", pontos, anterior=com_pagina, separacoes=com_pagina and completos)
 
 
 def _formatar_instrumentos(linhas, visao):
@@ -1945,15 +1984,21 @@ def _formatar_instrumentos(linhas, visao):
             for eid in equipamentos if visao.canonico("equipamento", eid) == eid}
 
 
-def _incluir_pontos(q, publicacao, operacoes, *, detalhe=False, ordem="pg.id"):
+def _incluir_pontos(q, publicacao, operacoes, *, detalhe=False, raio=False):
+    ordem = "a.distancia,a.principal" if raio else "a.principal"
+    # A página já tem a posição e a distância de cada principal. Acrescente
+    # apenas os membros ausentes, sem procurar cada ponto na página inteira.
     q.definir("alvos", """
-        SELECT DISTINCT COALESCE(m.entidade_id,pg.id) AS id FROM pagina pg
-        LEFT JOIN mapa_ponto i ON i.entidade_id=pg.id
-        LEFT JOIN mapa_ponto m ON m.canonico_id=i.canonico_id
+        SELECT id,id AS principal,distancia FROM pagina
+        UNION ALL
+        SELECT entidade_id,NULL,NULL FROM mapa_ponto
+        WHERE canonico_id IN (SELECT canonico_id FROM mapa_ponto
+                              WHERE entidade_id IN (SELECT id FROM pagina))
+          AND entidade_id NOT IN (SELECT id FROM pagina)
     """)
     ids = "SELECT id FROM alvos"
     gov = "procedencia verificacao_status removido_em motivo_remocao" if publicacao else ""
-    projecao = _PONTO_SQL.replace("SELECT p.id", "SELECT pg.id AS principal, pg.distancia, "
+    projecao = _PONTO_SQL.replace("SELECT p.id", "SELECT a.principal, a.distancia, "
                                  + "".join("p." + c + ", " for c in gov.split()) + "p.id", 1)
     q.incluir("pontos", projecao + " ORDER BY " + ordem, "principal distancia ponto_id km tipo_pista observacoes inicio_operacao "
               "data_inativacao posicao_id latitude longitude precisao_metros metodo_obtencao registro_posicao "
@@ -1971,11 +2016,12 @@ def _incluir_pontos(q, publicacao, operacoes, *, detalhe=False, ordem="pg.id"):
     if operacoes:
         _incluir_operacoes(q, _OPERACAO_SQL + " WHERE o.ponto_id IN (" + ids + ")", "operacao_id")
     pedidos = "SELECT DISTINCT equipamento_id AS id FROM INSTALACAO WHERE ponto_id IN (" + ids + ")"
-    pontos = "SELECT ponto_id FROM eq_inst UNION SELECT id FROM alvos"
+    pontos = "SELECT ponto_id AS id FROM eq_inst UNION SELECT id FROM alvos"
     if detalhe:
         pedidos += " UNION SELECT equipamento_id FROM locais"
         pontos += " UNION SELECT ponto_id FROM locais"
-    _incluir_instrumentos(q, pedidos, publicacao, completos=detalhe, pontos=pontos)
+    _incluir_instrumentos(q, pedidos, publicacao, completos=detalhe, pontos=pontos,
+                          com_pagina=True, raio=raio)
 
 
 def _formatar_pontos(linhas, visao, instrumentos):

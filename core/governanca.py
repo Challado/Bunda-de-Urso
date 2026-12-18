@@ -660,10 +660,13 @@ def historico(conn, ponto_id, publico=False, *, preparar=True, visao=None):
         garantir_esquema(conn)
     if not dbmod.publicacao(conn):
         return []
-    linhas = conn.execute("""
-        WITH mapa AS MATERIALIZED (SELECT * FROM IDENTIDADE_PONTO),
+    from .identidade_sql import mapa_recortado
+    mapa = mapa_recortado("ponto", "SELECT id FROM solicitado", postgres=dbmod.e_postgres(conn))
+    linhas = conn.execute(f"""
+        WITH solicitado AS (SELECT CAST(? AS BIGINT) AS id),
+        mapa AS MATERIALIZED ({mapa}),
         membros AS (
-            SELECT COALESCE(m.entidade_id,e.id) AS id FROM (SELECT CAST(? AS BIGINT) AS id) e
+            SELECT COALESCE(m.entidade_id,e.id) AS id FROM solicitado e
             LEFT JOIN mapa a ON a.entidade_id=e.id LEFT JOIN mapa m ON m.canonico_id=a.canonico_id
         )
         SELECT id,ponto_id,quem_usuario_id,quem_token_id,quem_rotulo,quando,tipo,motivo,campos_json,ip

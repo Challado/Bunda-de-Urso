@@ -30,12 +30,12 @@ _CONTADORES = dict.fromkeys(("total", *ESFERAS, "municipios_com_pontos",
 
 def _sql_base(conn, hoje, uf=None):
     from .consultas import _visibilidade
-    clausulas, params = _visibilidade(db.publicacao(conn)), []
-    sql = cobertura_sql.BASE.format(aliases=cobertura_sql.ALIASES, fontes=cobertura_sql.FONTES,
+    clausulas = _visibilidade(db.publicacao(conn))
+    sql = cobertura_sql.BASE.format(aliases="SELECT * FROM aliases_nacionais", fontes=cobertura_sql.FONTES,
         visibilidade="WHERE " + " AND ".join(clausulas) if clausulas else "",
         filtro_uf="WHERE t.uf=?" if uf else "")
     inmetro = cobertura_sql.INMETRO
-    return sql, [*params, *([uf] if uf else []), inmetro, hoje, hoje, inmetro]
+    return sql, [*([uf] if uf else []), inmetro, hoje, hoje, inmetro]
 
 
 def _resumo(rows):
@@ -46,18 +46,30 @@ def _resumo(rows):
             "totais": {k: sum(r[k] for r in por_uf.values()) for k in _CONTADORES}}
 
 
-def _incluir_cobertura(q, nome, atual, params, publicada=None, parametros_publicados=()):
-    campos = ("uf " + " ".join(_CONTADORES)) if nome == "resumo" else cobertura_sql.CAMPOS_DETALHE
+def _cobertura_nacional(q, hoje):
     if q.postgres:
-        # A guarda de cada ramo é constante na instrução. O executor só
-        # percorre a cobertura ao vivo quando a publicação perdeu validade.
-        sql = f"""SELECT * FROM ({publicada}) pronta WHERE (SELECT ok FROM vigencia)
-                  UNION ALL SELECT * FROM ({atual}) viva WHERE NOT (SELECT ok FROM vigencia)"""
-        if nome == "detalhe":
-            sql = f'SELECT * FROM ({sql}) ordenada ORDER BY tipo,id,nome_ordem COLLATE "C"'
-        q.incluir(nome, sql, campos, [*parametros_publicados, *params])
-    else:
-        q.incluir(nome, atual, campos, params)
+        q.definir("vigencia", cobertura_sql.PUBLICACAO_VIGENTE.strip() + " AS ok")
+        # Se a publicação venceu, apure o país uma única vez. A publicação
+        # válida já tem índices para recortar a UF sem copiar todas as colunas.
+        q.definir("ao_vivo", "SELECT * FROM COBERTURA_PONTO_ATUAL WHERE NOT (SELECT ok FROM vigencia)")
+        return cobertura_sql.PUBLICADOS + " UNION ALL SELECT * FROM ao_vivo"
+    q.definir("aliases_nacionais", cobertura_sql.ALIASES)
+    sql, params = _sql_base(q.conn, hoje)
+    q.definir("nacional", sql + " SELECT * FROM pontos", params)
+    return "SELECT * FROM nacional"
+
+
+def _membros_estado_postgres():
+    from .identidade_sql import mapa_recortado
+    sementes = "SELECT id FROM pontos WHERE NOT (SELECT ok FROM vigencia)"
+    mapa = mapa_recortado("ponto", sementes, postgres=True)
+    return f"""
+        SELECT m.id AS ponto_id,m.canonico_id FROM COBERTURA_PONTO_PUBLICADA m
+        JOIN pontos p ON p.id=m.canonico_id WHERE (SELECT ok FROM vigencia)
+        UNION ALL SELECT id,id FROM pontos WHERE NOT (SELECT ok FROM vigencia)
+        UNION ALL SELECT entidade_id,canonico_id FROM ({mapa}) a
+        WHERE entidade_id<>canonico_id AND canonico_id IN (SELECT id FROM pontos)
+    """
 
 
 def _detalhe(rows):
@@ -92,25 +104,25 @@ def cobertura(conn, uf=None, limite=100, depois=0):
         raise ValueError("UF desconhecida")
     hoje = dt.datetime.now(dt.timezone.utc).isoformat()
     q = Leitura(conn)
-    if q.postgres:
-        q.definir("vigencia", cobertura_sql.PUBLICACAO_VIGENTE.strip() + " AS ok")
-    if q.postgres or getattr(conn, "cobertura", False):
-        atual, params = "WITH pontos AS (SELECT * FROM COBERTURA_PONTO_ATUAL)", []
-    else:
-        atual, params = _sql_base(conn, hoje)
-    publicada = "WITH pontos AS (SELECT * FROM COBERTURA_PONTO_PUBLICADA WHERE id=canonico_id)"
-    _incluir_cobertura(q, "resumo", atual + cobertura_sql.CONTAGEM, params,
-                       publicada + cobertura_sql.CONTAGEM)
+    nacional = _cobertura_nacional(q, hoje)
+    q.incluir("resumo", f"WITH pontos AS ({nacional})" + cobertura_sql.CONTAGEM,
+              "uf " + " ".join(_CONTADORES))
     if uf:
-        atual, params = _sql_base(conn, hoje, uf)
-        publicada = cobertura_sql.PUBLICADA_ESTADO.format(fontes=cobertura_sql.FONTES)
-        inmetro = cobertura_sql.INMETRO
+        if q.postgres:
+            q.definir("pontos", f"SELECT * FROM ({nacional}) pais WHERE uf=?", [uf])
+            q.definir("membros_alvo", _membros_estado_postgres())
+            inmetro = cobertura_sql.INMETRO
+            detalhe, params = "WITH " + cobertura_sql.FONTES, [inmetro, hoje, hoje, inmetro]
+        else:
+            # A expansão sintática de nacional em cada uso de fontes torna
+            # a preparação cara no SQLite mesmo com a base vazia. Compartilhe
+            # os aliases e restrinja a UF antes de compor as evidências.
+            detalhe, params = _sql_base(conn, hoje, uf)
         consulta = cobertura_sql.DETALHE.format(
             sem_ponto=", ".join("NULL" for _ in cobertura_sql.CAMPOS_PONTO.split()),
             limite=" LIMIT ?" if limite else "", collation='"C"' if q.postgres else "BINARY")
         pagina = [depois, limite] if limite else [depois]
-        _incluir_cobertura(q, "detalhe", atual + consulta, [*params, *pagina],
-                          publicada + consulta, [uf, inmetro, hoje, hoje, inmetro, *pagina])
+        q.incluir("detalhe", detalhe + consulta, cobertura_sql.CAMPOS_DETALHE, [*params, *pagina])
     linhas = q.executar()
     resumo = _resumo(linhas["resumo"])
     resultado = {"gerado_em": atualizacoes.agora(), "criterio": REGRA,

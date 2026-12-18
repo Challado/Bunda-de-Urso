@@ -1,5 +1,22 @@
 # Histórico de alterações
 
+## Recorte as identidades nas consultas públicas
+
+- Resolva apenas os componentes dos candidatos da busca, do raio, do
+  detalhe, do histórico e da assistência. Preserve a preferência oficial
+  e os membros de cadeias de decisões.
+- Use os índices existentes de série e verificação, evite reler a página
+  inteira por ponto e compartilhe a identidade do painel entre resumo e UF.
+- Confira os índices no plano da instrução executada pela metrologia.
+  A busca por série passou para a CTE dos pares, então o trecho isolado
+  usado pelo teste anterior deixou de ser uma consulta completa.
+- O resumo do PostgreSQL agora seleciona as colunas comuns à publicação e
+  à cobertura ao vivo. Atualize o teste que exigia `SELECT *` para conferir
+  a projeção, a seleção de canônicos e as duas condições de vigência.
+- Amplie a prova de um comando nos dois motores e registre as
+  [medições e limitações](docs/AUDITORIA_SQL.md#leituras-públicas-pequenas).
+  A atualização dispensa migrações.
+
 ## Elimine releituras e fiscalize as consultas no CI
 
 - Una dados, evidências, totais e paginação em uma instrução por leitura de

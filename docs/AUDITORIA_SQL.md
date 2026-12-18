@@ -1,9 +1,75 @@
 # Auditoria das consultas de 18/12/2026
 
-A referência da comparação é o commit `5561dd1`. A regra do
+A auditoria interna usou o commit `5561dd1`. A revisão das leituras públicas usa `c62256c`. A regra do
 [AGENTS.md](../AGENTS.md) vale para qualquer leitor. A informação completa
 solicitada deve sair de uma instrução parametrizada, inclusive quando o
 cliente pede todos os registros de uma UF ou quando a página está vazia.
+
+## Leituras públicas pequenas
+
+Filtre primeiro os candidatos por ID, caixa, rodovia ou território. A partir
+deles, `mapa_recortado` percorre as unificações vigentes e aplicadas nos dois
+sentidos. Uma janela por semente escolhe o menor ID com registro oficial ou,
+se não houver, o menor ID do grupo. O mapa inclui todos os membros alcançados,
+inclusive os de fora do filtro. Um ID sem decisão conserva a própria identidade
+e não dispara a expansão de um instrumento agrupado.
+
+A resolução de marcações equivalentes continua antes da contagem e da
+paginação. O raio conta os instrumentos de todos os elegíveis. Instalações e
+verificações podem exigir outros componentes, obtidos na mesma instrução.
+A página fornece a posição dos principais sem uma nova varredura por membro.
+A comparação de séries parte da página e usa `IX_EQUIPAMENTO_SERIE_TIPO`
+e `IX_VERIFICACAO_EQUIPAMENTO`. O detalhe só usa o ramo de separação de
+pontos para correspondências por local.
+
+A assistência, a fila de intercâmbio e o histórico também partem dos IDs
+selecionados. A auditoria de conservação percorre os pontos com coordenadas.
+O resumo nacional e a publicação da cobertura continuam precisando da
+identidade nacional. Um ponto pode herdar o município de um membro. Na
+cobertura estadual, o PostgreSQL usa a publicação se vigente e a apuração
+ao vivo em caso contrário. O SQLite reaproveita os aliases do resumo.
+O detalhe estadual no SQLite restringe o território antes das evidências.
+Aninhar o resumo inteiro em cada uso do detalhe tornava a preparação da
+consulta lenta até em base vazia. O teste do Paraná e o do Acre detectaram
+o problema no Chromium. Ambos mantêm o prazo original.
+O agrupamento por UF e município conserva os pontos sem município no total
+e os exclui da contagem de municípios.
+
+### Medição local contra `c62256c`
+
+Medianas em ms, três execuções CGI por rota com JSON, relógio fixo e
+um comando por execução. O ensaio usou uma cópia com 50.251 pontos,
+50.251 equipamentos e 5.575 decisões de unificação aplicadas em laboratório.
+Cada mapa nacional tinha 7.518 membros. PostgreSQL 16 com JIT desligado e
+SQLite 3.46.1, ambos com estatísticas. O relógio de duração é monotônico.
+A máquina compartilhada e a distribuição dos grupos diferem das da solicitação.
+
+| Leitura | PostgreSQL antes | Depois | SQLite antes | Depois |
+|---|---:|---:|---:|---:|
+| Raio vazio, 2 km | 738 | 279 | 2301 | 489 |
+| P-225 | 1094 | 338 | 1714 | 1119 |
+| P-14 | 1063 | 391 | 1337 | 1052 |
+| BH, raio de 3 km | 1120 | 379 | 944 | 510 |
+| BH, até 200 | 1876 | 541 | 917 | 601 |
+| MG, BR-040 sem teto | 687 | 321 | 620 | 677 |
+| Estados | 298 | 263 | 29647 | 2705 |
+| MG | 437 | 351 | 41485 | 2644 |
+| SP sem teto | 5270 | 4606 | 11418 | 3265 |
+
+No PostgreSQL, `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` mostrou 1.217
+varreduras de 7.518 linhas de `mapa_ponto` na busca de BH. Depois do recorte,
+cada leitura do mapa fez uma passagem por até 795 linhas. A mediana de
+execução do plano caiu de 1.586 para 121,5 ms. Em P-225 caiu de 791 para
+10 ms. Em SP a maior CTE relida no laço tinha nove confirmações.
+No SQLite, `EXPLAIN QUERY PLAN` mostrou a busca pelo índice de série e o
+fim da varredura de `pagina` por ponto. A diferença na BR-040 do SQLite
+merece nova medição em ambiente isolado.
+
+As metas absolutas de CGI e de planejamento seguem em aberto. O plano de
+P-225 exige mais planejamento e a instrução passou de 38 para 46 kB com
+as recursões locais. O ganho medido veio da execução. Uma eventual visão
+materializada de identidade no PostgreSQL depende de autorização explícita
+e de uma política para decisões tomadas entre publicações. Nenhuma foi criada.
 
 ## Escopo da revisão
 
@@ -96,7 +162,7 @@ Quem já opera em PostgreSQL não precisa migrar de novo.
    só é aceita com o hash original. A 0029 substituiu a expressão de trava.
    Para DDL e cópia transacional há limites explícitos por função.
 3. `tests/test_auditoria_sql.py` e `tests/test_migrar_postgres.py` executam
-   28 cenários com grupos de 2 e 24, contam comandos reais e consultam os
+   cenários internos e públicos com grupos de 2 e 24 e mais de mil pontos, contam comandos reais e consultam os
    planos com `EXPLAIN QUERY PLAN` e `EXPLAIN`. Executar o plano não avalia
    automaticamente o custo. Revise-o ao alterar filtros ou cardinalidades.
 4. `tests/test_leitura_sql.py` cobre mais de mil linhas, filtros, total e

@@ -6,7 +6,7 @@ TIPOS_SQL = {
 }
 
 
-def componentes(tipo, sementes, *, lateral=False):
+def componentes(tipo, sementes, *, lateral=False, indexado=False):
     """CTEs recursivas. Cada semente só percorre as arestas que alcança."""
     decisao, vinculo, chave = TIPOS_SQL[tipo]
     membros_decididos = f"""
@@ -27,6 +27,17 @@ def componentes(tipo, sementes, *, lateral=False):
     # evita o produto cartesiano entre participantes de um mesmo grupo.
     arestas = "JOIN arestas_identidade a ON a.origem=r.entidade_id"
     alvo = "a.destino"
+    if indexado and not lateral:
+        # SQLite visita os índices da entidade e da decisão a partir do
+        # vértice recursivo. Não construa arestas para todo o país.
+        membros_decididos = ""
+        arestas = f"""
+        JOIN {decisao} src ON src.{chave}=r.entidade_id
+        JOIN DECISAO_DUPLICIDADE_VIGENTE d ON d.id=src.decisao_id AND d.decisao='unificar'
+        JOIN DECISAO_DUPLICIDADE_APLICACAO ap ON ap.decisao_id=d.id
+        JOIN {decisao} dst ON dst.decisao_id=src.decisao_id AND dst.{chave}<>r.entidade_id
+        """
+        alvo = f"dst.{chave}"
     if lateral:
         # Um recorte pequeno deve alcançar os índices do vértice e da decisão.
         # OFFSET 0 evita que o PostgreSQL transforme o recorte em hash global.
@@ -50,7 +61,7 @@ def componentes(tipo, sementes, *, lateral=False):
         SELECT 1 FROM {vinculo} v JOIN REGISTRO_FONTE_OFICIAL o ON o.registro_id=v.registro_id
         WHERE v.{chave}=m.entidade_id AND v.decisao_id IS NULL
     ) THEN 1 ELSE 0 END""")
-    return f"""
+    percurso = f"""
     {membros_decididos}sementes_identidade AS MATERIALIZED ({sementes}),
     alcance(semente, entidade_id) AS (
         SELECT id, id FROM sementes_identidade
@@ -58,7 +69,19 @@ def componentes(tipo, sementes, *, lateral=False):
         SELECT r.semente, {alvo}
         FROM alcance r
         {arestas.strip()}
-    ),
+    )"""
+    if indexado:
+        # O percurso é simétrico. Cada semente alcança todos os membros
+        # e a janela dá a mesma preferência oficial a cada um deles.
+        return percurso + f""",
+        grupos_identidade AS (
+            SELECT DISTINCT m.entidade_id,
+                   COALESCE(MIN(CASE WHEN {oficial}=1 THEN m.entidade_id END)
+                            OVER (PARTITION BY m.semente),
+                            MIN(m.entidade_id) OVER (PARTITION BY m.semente)) AS canonico_id
+            FROM alcance m
+        )"""
+    return percurso.lstrip() + f""",
     membros_identidade AS MATERIALIZED (
         SELECT DISTINCT entidade_id FROM alcance
     ),
@@ -74,6 +97,28 @@ def componentes(tipo, sementes, *, lateral=False):
         GROUP BY a.semente
     )
     """.strip()
+
+
+def mapa_recortado(tipo, ids, *, postgres):
+    """Mesma projeção da view para todos os componentes tocados pelas sementes.
+
+    Uma entidade sem unificação aplicada não pertence ao mapa. Essa diferença
+    importa na lista, que só expande o equipamento se ele estiver no mapa.
+    """
+    tabela, _, chave = TIPOS_SQL[tipo]
+    sementes = f"""
+        SELECT DISTINCT s.id FROM ({ids}) s
+        WHERE EXISTS (
+            SELECT 1 FROM {tabela} src
+            JOIN DECISAO_DUPLICIDADE_VIGENTE d ON d.id=src.decisao_id AND d.decisao='unificar'
+            JOIN DECISAO_DUPLICIDADE_APLICACAO ap ON ap.decisao_id=d.id
+            WHERE src.{chave}=s.id LIMIT 1 {"OFFSET 0" if postgres else ""}
+        )
+    """
+    return f"""
+        WITH RECURSIVE {componentes(tipo, sementes, lateral=postgres, indexado=True)}
+        SELECT entidade_id,canonico_id FROM grupos_identidade
+    """
 
 
 VISOES = """

@@ -126,7 +126,6 @@ def _correspondencias(conn, valor):
     pid = _id(valor, "P-")
     q = Leitura(conn)
     publicacao = db.publicacao(conn)
-    consultas._identidades(q, publicacao)
     raio = caminhos.inteiro("governanca", "raio_correspondencia_m")
     visibilidade = consultas._visibilidade(publicacao)
     # Resolva o alvo e os vizinhos com a mesma regra de visibilidade e alias da busca.
@@ -153,11 +152,12 @@ def _correspondencias(conn, valor):
     """)
     q.definir("vizinhos", "SELECT * FROM distancias WHERE distancia<=? ORDER BY distancia,id LIMIT 20", [raio])
     q.incluir("vizinhos", "SELECT * FROM vizinhos ORDER BY distancia,id", "id distancia")
+    q.definir("mapas", "SELECT * FROM mapa_solicitado UNION SELECT * FROM mapa_ponto")
     q.definir("membros", """
         SELECT DISTINCT p.id,COALESCE(m.entidade_id,p.id) AS membro
         FROM (SELECT id FROM centro UNION SELECT id FROM vizinhos) p
-        LEFT JOIN mapa_ponto i ON i.entidade_id=p.id
-        LEFT JOIN mapa_ponto m ON m.canonico_id=i.canonico_id
+        LEFT JOIN mapas i ON i.entidade_id=p.id
+        LEFT JOIN mapas m ON m.canonico_id=i.canonico_id
     """)
     q.definir("fontes_locais", """
         SELECT v.id,r.id AS registro,f.nome,ROW_NUMBER() OVER (
