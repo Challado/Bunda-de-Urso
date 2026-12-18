@@ -106,10 +106,16 @@ class MigrarPostgresTest(unittest.TestCase):
             ponto_id = coleta["detalhes"][0]["ponto_id"]
             bundita = governanca.submeter(conn, {"latitude": -23.55, "longitude": -46.63})
             conn.execute("UPDATE PONTO_FISCALIZACAO SET verificacao_status='nao_verificado' WHERE id=?", (ponto_id,))
-            conn.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0028'")
+            conn.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao IN ('0028','0029')")
             conn.commit()
 
             governanca.atualizar_esquema_postgres(conn)
+            conn.execute("""WITH evento AS (
+                INSERT INTO TRASEIRO_EVENTO(uuid,origem,tipo,chave,revisao,acao,documento,recebido_em)
+                VALUES ('evento','par','radar.v1','uma chave',1,'publicar','{}','2026-12-01')
+                RETURNING seq)
+                INSERT INTO TRASEIRO_CADASTRO(evento_id) SELECT seq FROM evento""")
+            self.assertEqual(db.scalar(conn, "SELECT count(*) FROM TRASEIRO_CADASTRO"), 1)
             ponto = db.query_one(conn, "SELECT procedencia,verificacao_status FROM PONTO_FISCALIZACAO WHERE id=?",
                                  (ponto_id,))
             self.assertEqual(tuple(ponto), ("colaborativo", "verificado"))
@@ -138,7 +144,7 @@ class MigrarPostgresTest(unittest.TestCase):
                 self.assertEqual(len(ponto["aliases"]), total - 1)
                 self.assertEqual(len(ponto["equipamentos"]), total // 2)
                 self.assertEqual(len(ponto["equipamentos"][0]["verificacoes_metrologicas"]), 3)
-        self.assertEqual(contagens[0], contagens[1], contagens)
+        self.assertEqual(contagens, [1, 1])
 
     def test_migracao_das_projecoes_e_consultas_publicas_indexadas(self):
         from psycopg import Connection
@@ -165,6 +171,7 @@ class MigrarPostgresTest(unittest.TestCase):
                 "REQUEST_METHOD": "GET", "PATH_INFO": caminho, "QUERY_STRING": consulta,
             })
             self.assertEqual(status, 200)
+            self.assertEqual(len(comandos), 1, (caminho, [q[:80] for q in comandos]))
             self.assertFalse(any(not q.startswith(("select", "with", "show")) for q in comandos), comandos)
             return corpo if isinstance(corpo, dict) else json.loads(corpo)
 
@@ -206,6 +213,7 @@ class MigrarPostgresTest(unittest.TestCase):
                   patch("core.identidade.VisaoCanonica", side_effect=AssertionError("grafo Python"))):
                 for caminho, consulta in (
                     ("/api/v1/radares/P-225", ""), ("/api/v1/radares/busca", "uf=MG&limite=200"),
+                    ("/api/v1/radares/busca", "uf=MG&limite=0"),
                     ("/api/v1/radares", "lat=-19.9&lon=-43.9&raio=2000&limite=200"),
                     ("/api/v1/status/estados", ""), ("/api/v1/status/estados/MG", ""),
                     ("/api/v1/radares/P-225/historico", ""),

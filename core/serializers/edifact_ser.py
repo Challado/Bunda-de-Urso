@@ -147,7 +147,7 @@ def _split_elementos(corpo):
     return partes
 
 
-def _cabecalho(segs, ref, meta, nota_layout=True):
+def _cabecalho(segs, ref, meta, nota_layout=True, colunas=campos.TXT_COLUMNS):
     """Acrescenta UNH/BGM/DTM(/FTX de layout) ao inicio da mensagem."""
     segs.append("UNH" + ELEM + ref + ELEM + "GENRAL" + COMP + "D" + COMP +
                 "96A" + COMP + "UN")
@@ -156,7 +156,7 @@ def _cabecalho(segs, ref, meta, nota_layout=True):
                 esc(str(meta.get("consultado_em") or "")))
     if nota_layout:
         segs.append("FTX" + ELEM + "AAI" + ELEM + "1" + ELEM +
-                    esc("RAD0: 32 colunas TXT v1 na ordem canonica; "
+                    esc(f"RAD0: {len(colunas)} colunas TXT v1 na ordem canonica; "
                         "ver /api/v1/ajuda; elemento vazio = NULL"))
 
 
@@ -179,14 +179,14 @@ def _novo_intercambio():
     return [unb], ref
 
 
-def dumps_celulas(rows, meta=None):
+def dumps_celulas(rows, meta=None, colunas=campos.TXT_COLUMNS):
     """Serializa uma matriz de celulas (linha = lista de valores canonicos).
 
     Cada linha vira um segmento RAD0 com um elemento por coluna.
     """
     meta = meta or {}
     segs, ref = _novo_intercambio()
-    _cabecalho(segs, ref, meta)
+    _cabecalho(segs, ref, meta, colunas=colunas)
     for linha in rows:
         segs.append("RAD0" + ELEM + ELEM.join(celula(c) for c in linha))
     return _fechar(segs, ref)

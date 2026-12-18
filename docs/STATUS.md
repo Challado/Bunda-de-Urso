@@ -84,7 +84,11 @@ mostra as informações públicas e oferece o link para entrar novamente.
 
 Abrir ou atualizar a página consulta o histórico armazenado pela API.
 
-| Rota GET ou POST (JSON) | Resultado |
+O painel pede JSON por padrão. Todas as rotas também oferecem NDJSON, XML,
+TXT delimitado, EDIFACT e DIF pelo parâmetro `formato`.
+Veja o [contrato de saída](API_E_EXPORTACAO.md#formatos-de-exportação).
+
+| Rota GET ou POST | Resultado |
 |---|---|
 | `/api/v1/status/estados` | 27 UFs, totais nacionais, sem UF e critério |
 | `/api/v1/status/estados/{uf}` | Estado, municípios, órgãos, fontes e pontos |

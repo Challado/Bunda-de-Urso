@@ -15,19 +15,17 @@ CONTAGENS = (
 
 
 def retrato(conn):
-    snapshot = db.query_one(conn, """
-        SELECT id, identificador_versao FROM SNAPSHOT_PUBLICADO ORDER BY id DESC LIMIT 1
+    totais = ",".join(f"(SELECT COUNT(*) FROM {t}) AS {t}" for t in CONTAGENS)
+    row = db.query_one(conn, f"""
+        SELECT s.id AS snapshot_id,s.identificador_versao AS snapshot_versao,{totais},
+               a.*, (SELECT COUNT(*) FROM EXECUCAO_COLETA) AS execucoes
+        FROM (SELECT COUNT(*) AS artefatos, COALESCE(MAX(id),0) AS artefato_max_id,
+                     COALESCE(SUM(bytes_arquivo),0) AS artefato_bytes FROM ARTEFATO_COLETA_DETALHE) a
+        LEFT JOIN (SELECT id,identificador_versao FROM SNAPSHOT_PUBLICADO ORDER BY id DESC LIMIT 1) s ON 1=1
     """)
-    artefatos = db.query_one(conn, """
-        SELECT COUNT(*), COALESCE(MAX(id),0), COALESCE(SUM(bytes_arquivo),0) FROM ARTEFATO_COLETA_DETALHE
-    """)
-    return {
-        "snapshot_id": snapshot[0] if snapshot else None,
-        "snapshot_versao": snapshot[1] if snapshot else None,
-        **{t: db.scalar(conn, "SELECT COUNT(*) FROM " + t) for t in CONTAGENS},
-        "artefatos": artefatos[0], "artefato_max_id": artefatos[1], "artefato_bytes": int(artefatos[2]),
-        "execucoes": db.scalar(conn, "SELECT COUNT(*) FROM EXECUCAO_COLETA"),
-    }
+    return {**{t: row[t.lower()] for t in CONTAGENS},
+            **{k: row[k] for k in ("snapshot_id","snapshot_versao","artefatos","artefato_max_id","execucoes")},
+            "artefato_bytes": int(row["artefato_bytes"])}
 
 
 @operacao_local

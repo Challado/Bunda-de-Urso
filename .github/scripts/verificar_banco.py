@@ -15,6 +15,14 @@ PASTAS = ("core", "coletor", "web", "tools", "deploy")
 ENTRADAS = {"web/api.pse", "deploy/api.pse"}
 
 
+# Não confundir a leitura de um documento recebido (json_each, json_extract)
+# com a construção do formato da resposta, que pertence aos serializadores.
+SERIALIZACAO_SQL = re.compile(
+    r"\b(?:jsonb?_(?:build_(?:object|array)|group_(?:object|array)|object(?:_agg|agg)?|"
+    r"array(?:agg)?|agg|serialize)|(?:row_)?to_jsonb?|row_to_json|"
+    r"xml(?:agg|element|forest|serialize|concat)|(?:table|query|cursor)_to_xml)\s*\(", re.I)
+
+
 def verificar_arquivo(rel, texto):
     problemas = []
     if rel.endswith(".html"):
@@ -29,6 +37,8 @@ def verificar_arquivo(rel, texto):
         arvore = ast.parse(texto, filename=rel)
     except SyntaxError as exc:
         return [f"{rel}: sintaxe invalida: {exc}"]
+    if SERIALIZACAO_SQL.search(texto):
+        problemas.append(f"{rel}: formate respostas na aplicação, sem serialização SQL")
     sqlite, conectar, clientes = {"sqlite3"}, set(), set()
     e_cliente = rel.startswith("tools/") or rel == "web/terminal.py"
     for node in ast.walk(arvore):

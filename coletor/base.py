@@ -264,26 +264,32 @@ class ColetorBase(object):
         """
         if not registros:
             return None
-        row = dbmod.query_one(
-            self.conn, "SELECT id FROM ARTEFATO_COLETA WHERE recurso_id = ? "
-                       "ORDER BY id DESC LIMIT 1", (recurso_id,))
-        if row is None:
-            return None
         ##-- BUNDITA DE URSO #{9} -- Conteudo de uma tentativa rejeitada precisa poder ser reprocessado. ##
-        if not dbmod.scalar(self.conn, "SELECT 1 FROM EXECUCAO_COLETA_DETALHE "
-                            "WHERE artefato_id=? AND status IN ('ok','documentado') AND "
-                            "(linhas_validas>0 OR registros_criados>0 OR registros_alterados>0) LIMIT 1", (row["id"],)):
+        documental = """AND NOT EXISTS (
+            SELECT 1 FROM REGISTRO_FONTE x
+            WHERE x.artefato_id=a.id AND x.status_validacao<>'documental'
+        )""" if self.MODO_COLETA == "documental" else ""
+        registros_anteriores = self.conn.execute(f"""
+            WITH ultimo AS (
+                SELECT id FROM ARTEFATO_COLETA WHERE recurso_id=? ORDER BY id DESC LIMIT 1
+            )
+            SELECT a.id, r.hash_registro FROM ultimo a
+            JOIN REGISTRO_FONTE r ON r.artefato_id=a.id
+            WHERE EXISTS (
+                SELECT 1 FROM EXECUCAO_COLETA_DETALHE e
+                WHERE e.artefato_id=a.id AND e.status IN ('ok','documentado')
+                  AND (e.linhas_validas>0 OR e.registros_criados>0 OR e.registros_alterados>0)
+            ) {documental}
+            ORDER BY r.hash_registro
+        """, (recurso_id,))
+        primeiro = registros_anteriores.fetchone()
+        if primeiro is None:
             return None
-        hs = [r[0] for r in dbmod.query_all(
-            self.conn, "SELECT hash_registro FROM REGISTRO_FONTE "
-                       "WHERE artefato_id = ? ORDER BY id", (row["id"],))]
-        if not hs:
-            return None
-        if self.MODO_COLETA == "documental" and dbmod.scalar(self.conn,
-                "SELECT COUNT(*) FROM REGISTRO_FONTE WHERE artefato_id=? AND status_validacao<>'documental'", (row["id"],)):
-            return None
-        if sha256_bytes("".join(sorted(hs)).encode("utf-8")) == self._assinatura(registros):
-            return row["id"]
+        assinatura = hashlib.sha256(primeiro["hash_registro"].encode("utf-8"))
+        for row in registros_anteriores:
+            assinatura.update(row["hash_registro"].encode("utf-8"))
+        if assinatura.hexdigest() == self._assinatura(registros):
+            return primeiro["id"]
         return None
 
     # -- snapshot ----------------------------------------------------------
@@ -291,23 +297,32 @@ class ColetorBase(object):
         """pares: lista de (recurso_id, artefato_id)."""
         versao = "rb-" + datetime.datetime.now(datetime.timezone.utc).strftime(
             "%Y%m%dT%H%M%S%fZ")
-        anterior = dbmod.scalar(
-            self.conn,
-            "SELECT id FROM SNAPSHOT_PUBLICADO WHERE status='publicado' "
-            "ORDER BY publicado_em DESC LIMIT 1")
-        snap_id = dbmod.insert(self.conn, "SNAPSHOT_PUBLICADO", {
-            "anterior_id": anterior,
-            "publicado_em": agora_utc(),
-            "status": status,
-            "resumo_validacao": resumo,
-            "identificador_versao": versao,
-        })
-        for recurso_id, artefato_id in pares:
-            if recurso_id != dbmod.scalar(self.conn, "SELECT recurso_id FROM ARTEFATO_COLETA WHERE id=?", (artefato_id,)):
-                raise ValueError("artefato pertence a outro recurso")
-            self.conn.execute(
-                "INSERT OR IGNORE INTO SNAPSHOT_RECURSO "
-                "(snapshot_id, artefato_id) VALUES (?,?)", (snap_id, artefato_id))
+        pares = sorted(set(pares))
+        validacao = ""
+        parametros = [agora_utc(), status, resumo, versao]
+        if pares:
+            valores = ",".join("(?,?)" for _ in pares)
+            validacao = f"""WHERE NOT EXISTS (
+                WITH pares(recurso, artefato) AS (VALUES {valores})
+                SELECT 1 FROM pares p LEFT JOIN ARTEFATO_COLETA a
+                  ON a.id=p.artefato AND a.recurso_id=p.recurso WHERE a.id IS NULL
+            )"""
+            parametros.extend(valor for par in pares for valor in par)
+        snap_id = dbmod.inserir_id(self.conn, f"""
+            INSERT INTO SNAPSHOT_PUBLICADO
+                (anterior_id, publicado_em, status, resumo_validacao, identificador_versao)
+            SELECT (SELECT id FROM SNAPSHOT_PUBLICADO WHERE status='publicado'
+                    ORDER BY publicado_em DESC, id DESC LIMIT 1), ?, ?, ?, ?
+            {validacao}
+        """, parametros)
+        if snap_id is None:
+            raise ValueError("artefato pertence a outro recurso")
+        if pares:
+            entrada, argumentos = dbmod.entrada_ids(self.conn, (aid for _, aid in pares))
+            self.conn.execute(f"""
+                INSERT INTO SNAPSHOT_RECURSO(snapshot_id, artefato_id)
+                SELECT ?, id FROM ({entrada}) lote
+            """, (snap_id, *argumentos))
         dbmod.confirmar_publicacao(self.conn, status == "publicado")
         return snap_id, versao
 

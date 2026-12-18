@@ -14,7 +14,7 @@ from core import caminhos
 
 
 from core import consultas, db, dedup, governanca
-from core.identidade_leitura import IdentidadeSQL
+from core.leitura_sql import Leitura
 from core.contexto_api import operacao_local
 from core import db as dbmod
 
@@ -53,27 +53,23 @@ def _inventario(conn):
 
 
 def _conservacao_consulta(conn):
-    visao = IdentidadeSQL(conn)
-    clausulas, params = consultas._filtros_extra({"incluir_inativos": True}, conn)
-    where = ["pos.latitude IS NOT NULL", "pos.longitude IS NOT NULL"] + clausulas
-    rows = db.query_all(conn, consultas._PONTO_SQL + " WHERE " + " AND ".join(where), params)
-    contexto = consultas._contexto_canonico(conn, rows, visao)
+    q = Leitura(conn)
+    publicacao = db.publicacao(conn)
+    consultas._identidades(q, publicacao)
+    filtros = ["pos.latitude IS NOT NULL", "pos.longitude IS NOT NULL", *consultas._visibilidade(publicacao)]
+    consultas._resolver_pontos(q, filtros, [], publicacao, auditar=True)
+    q.incluir("projecoes", """
+        SELECT r.*,pos.latitude AS lat_projetada,pos.longitude AS lon_projetada FROM resolvidos r
+        LEFT JOIN PONTO_FISCALIZACAO p ON p.id=r.id LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
+        ORDER BY r.original
+    """, "original latitude longitude id lat_projetada lon_projetada")
+    rows = q.executar()["projecoes"]
     perdas, explicitas = [], 0
     for row in rows:
-        projetada = consultas._linha_canonica(conn, row, visao, contexto)
-        if projetada is None:
-            # Uma exclusao/moderacao explicita do mesmo local nao e perda acidental.
-            canonico = visao.canonico("ponto", row["ponto_id"])
-            sql = consultas._PONTO_SQL + " WHERE p.id=?"
-            original = db.query_one(conn, sql, (canonico,))
-            if clausulas:
-                sql += " AND " + " AND ".join(clausulas)
-            visivel = db.query_one(conn, sql, [canonico] + params)
-            if canonico != row["ponto_id"] and original is not None and visivel is None:
-                explicitas += 1
-                continue
-        if projetada is None or any(projetada[k] != row[k] for k in ("latitude", "longitude")):
-            perdas.append("P-%d" % row["ponto_id"])
+        if row["id"] is None:
+            explicitas += 1
+        elif consultas._linha_canonica(row) != (row["latitude"], row["longitude"]):
+            perdas.append("P-%d" % row["original"])
     return {"marcacoes_com_gps_examinadas": len(rows),
             "ocultacoes_explicitas_de_aliases": explicitas,
             "marcacoes_nao_representadas": perdas}

@@ -302,9 +302,7 @@ def normalizar_sentido(valor):
 
 # ---------------------------------------------------------------- linhagem
 
-def _base_registro(conn, registro_id):
-    return dbmod.query_one(conn, """
-        SELECT r.id AS registro_id, r.artefato_id, r.identificador_na_fonte,
+_BASE_REGISTRO = """SELECT r.id AS registro_id, r.artefato_id, r.identificador_na_fonte,
                r.hash_registro, r.payload_original,
                a.hash_sha256 AS artefato_hash, a.recurso_id,
                rf.fonte_id, rf.nome AS recurso_nome, rf.url_recurso,
@@ -313,40 +311,38 @@ def _base_registro(conn, registro_id):
         JOIN ARTEFATO_COLETA a ON a.id = r.artefato_id
         JOIN RECURSO_FONTE rf ON rf.id = a.recurso_id
         JOIN FONTE f ON f.id = rf.fonte_id
-        JOIN NATUREZA_FONTE nf ON nf.id = f.natureza_id
-        WHERE r.id = ?""", (registro_id,))
+        JOIN NATUREZA_FONTE nf ON nf.id = f.natureza_id"""
+
+
+def _base_registro(conn, registro_id):
+    return dbmod.query_one(conn, _BASE_REGISTRO + " WHERE r.id=?", (registro_id,))
+
+
+def _cadeias(conn, ids):
+    """Uma cadeia por hash, com todas as fontes e o menor recurso comum."""
+    ids = set(ids)
+    sql = """
+        WITH origem AS (""" + _BASE_REGISTRO + """ WHERE r.id IN ({ids}))
+        SELECT DISTINCT o.registro_id,o.artefato_hash,o.recurso_id,o.natureza,o.hash_registro,
+            o.identificador_na_fonte,MIN(rf.id) OVER (PARTITION BY o.registro_id) AS primario,rf.fonte_id
+        FROM origem o JOIN ARTEFATO_COLETA a ON a.hash_sha256=o.artefato_hash
+        JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id ORDER BY o.registro_id,rf.fonte_id"""
+    saida = {}
+    for r in dbmod.consultar_ids(conn, sql, ids):
+        rid = r["registro_id"]
+        if rid not in saida:
+            saida[rid] = {"chave": "art:%s" % r["artefato_hash"], "fonte_ids": [],
+                          "recurso_primario_id": r["primario"],
+                          **{k: r[k] for k in ("registro_id","artefato_hash","recurso_id","natureza",
+                                               "hash_registro","identificador_na_fonte")}}
+        saida[rid]["fonte_ids"].append(r["fonte_id"])
+    if ids - saida.keys():
+        raise ValueError("REGISTRO_FONTE %r inexistente" % min(ids - saida.keys()))
+    return saida
 
 
 def cadeia_evidencia(conn, registro_id):
-    """Cadeia de evidencia de um REGISTRO_FONTE (spec 17.4-3).
-
-    A chave e o hash do artefato: dois recursos/mirrors que baixaram o MESMO
-    arquivo formam UMA cadeia. `recurso_primario_id` e o recurso de menor id
-    que compartilha o hash (origem presumida).
-    """
-    base = _base_registro(conn, registro_id)
-    if base is None:
-        raise ValueError("REGISTRO_FONTE %r inexistente" % (registro_id,))
-    h = base["artefato_hash"]
-    prim = dbmod.scalar(
-        conn, "SELECT MIN(rf.id) FROM ARTEFATO_COLETA a "
-              "JOIN RECURSO_FONTE rf ON rf.id = a.recurso_id "
-              "WHERE a.hash_sha256 = ?", (h,))
-    fontes = [r[0] for r in dbmod.query_all(
-        conn, "SELECT DISTINCT rf.fonte_id FROM ARTEFATO_COLETA a "
-              "JOIN RECURSO_FONTE rf ON rf.id = a.recurso_id "
-              "WHERE a.hash_sha256 = ? ORDER BY rf.fonte_id", (h,))]
-    return {
-        "chave": "art:%s" % h,
-        "registro_id": registro_id,
-        "artefato_hash": h,
-        "recurso_id": base["recurso_id"],
-        "recurso_primario_id": prim,
-        "fonte_ids": fontes,
-        "natureza": base["natureza"],
-        "hash_registro": base["hash_registro"],
-        "identificador_na_fonte": base["identificador_na_fonte"],
-    }
+    return _cadeias(conn, [registro_id])[registro_id]
 
 
 def mesma_cadeia(conn, registro_a, registro_b):
@@ -355,8 +351,8 @@ def mesma_cadeia(conn, registro_a, registro_b):
     Espelho: mesmo hash de artefato; copia: mesmo hash_registro; mesmo
     recurso: mesmo arquivo baixado.
     """
-    ca = cadeia_evidencia(conn, registro_a)
-    cb = cadeia_evidencia(conn, registro_b)
+    cadeias = _cadeias(conn, [registro_a, registro_b])
+    ca, cb = cadeias[registro_a], cadeias[registro_b]
     if ca["chave"] == cb["chave"]:
         return True
     if ca["hash_registro"] and ca["hash_registro"] == cb["hash_registro"]:
@@ -369,6 +365,10 @@ def mesma_cadeia(conn, registro_a, registro_b):
 ##-- BUNDITA DE URSO #{6} -- Contar apenas arquivos diferentes superestimava a independencia da evidencia. ##
 def evidencias_independentes(conn, registro_ids):
     """Numero de cadeias de evidencia distintas entre os registros dados."""
+    return _independentes(_cadeias(conn, registro_ids))
+
+
+def _independentes(cadeias):
     # Union-find por chaves evita comparar todos os registros entre si.
     parents, vistos = {}, {}
 
@@ -378,9 +378,8 @@ def evidencias_independentes(conn, registro_ids):
             item = parents[item]
         return item
 
-    for rid in dict.fromkeys(registro_ids):
+    for rid, cadeia in cadeias.items():
         parents[rid] = rid
-        cadeia = cadeia_evidencia(conn, rid)
         for nome in ("chave", "recurso_id", "hash_registro"):
             valor = cadeia[nome]
             if valor is None:
@@ -397,16 +396,66 @@ def evidencias_independentes(conn, registro_ids):
 
 ##-- BUNDITA DE URSO #{17} -- Vinculos de decisoes anteriores nao podem servir de prova para a proxima decisao. ##
 def atributos_registro(conn, registro_id):
-    """Atributos normalizados de um registro (spec 8.2), sem alterar o dado.
+    return _atributos(conn, [registro_id])[registro_id]
 
-    Valores observados e payload original precedem entidades mutaveis.
-    Coordenadas normalizadas da propria observacao mantem precedencia.
-    Vinculos derivados de outras decisoes nunca alimentam a comparacao.
-    """
-    base = _base_registro(conn, registro_id)
-    if base is None:
-        raise ValueError("REGISTRO_FONTE %r inexistente" % (registro_id,))
 
+def _atributos(conn, ids=None, *, com_visao=False):
+    from .leitura_sql import Leitura, agrupar
+    q = Leitura(conn)
+    if ids is None:
+        q.definir("alvos", "SELECT id FROM REGISTRO_FONTE")
+    else:
+        q.definir("alvos", *dbmod.entrada_ids(conn, ids))
+    q.incluir("bases", _BASE_REGISTRO + " JOIN alvos x ON x.id=r.id ORDER BY r.id",
+              "registro_id artefato_id identificador_na_fonte hash_registro payload_original "
+              "artefato_hash recurso_id fonte_id natureza")
+    q.incluir("valores", """
+        SELECT v.registro_id,c.nome_campo AS campo,v.valor_normalizado AS vn,v.valor_original AS vo
+        FROM VALOR_OBSERVADO v JOIN alvos a ON a.id=v.registro_id
+        JOIN CATALOGO_CAMPO c ON c.id=v.campo_id ORDER BY v.id
+    """, "registro_id campo vn vo")
+    q.incluir("posicoes", """
+        SELECT * FROM (SELECT p.registro_fonte_id AS registro_id,p.latitude,p.longitude,p.precisao_metros,
+            qp.codigo AS qualidade, ROW_NUMBER() OVER (PARTITION BY p.registro_fonte_id
+                ORDER BY (qp.codigo='oficial') DESC,p.id) AS ordem
+        FROM POSICAO_GEOGRAFICA p JOIN alvos a ON a.id=p.registro_fonte_id
+        JOIN QUALIDADE_POSICAO qp ON qp.id=p.qualidade_posicao_id) pos WHERE ordem=1
+    """, "registro_id latitude longitude precisao_metros qualidade")
+    q.incluir("pontos", """
+        SELECT v.registro_id,v.ponto_id,pos.latitude,pos.longitude,pos.precisao_metros,
+               qp.codigo AS qualidade,via.codigo AS via,p.km,s.codigo,f.sentido_original AS original,mun.uf_sigla
+        FROM VINCULO_REGISTRO_PONTO v JOIN alvos a ON a.id=v.registro_id
+        LEFT JOIN PONTO_FISCALIZACAO p ON p.id=v.ponto_id
+        LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
+        LEFT JOIN QUALIDADE_POSICAO qp ON qp.id=pos.qualidade_posicao_id
+        LEFT JOIN VIA via ON via.id=p.via_id
+        LEFT JOIN MUNICIPIO mun ON mun.codigo_ibge=p.municipio_id
+        LEFT JOIN FAIXA_FISCALIZACAO f ON f.id=(SELECT MIN(id) FROM FAIXA_FISCALIZACAO WHERE ponto_id=p.id)
+        LEFT JOIN SENTIDO s ON s.id=f.sentido_id WHERE v.decisao_id IS NULL ORDER BY v.ponto_id
+    """, "registro_id ponto_id latitude longitude precisao_metros qualidade via km codigo original uf_sigla")
+    q.incluir("equipamentos", """
+        SELECT v.registro_id,v.equipamento_id,e.numero_serie,m.nome_modelo,org.nome AS fabricante
+        FROM VINCULO_REGISTRO_EQUIPAMENTO v JOIN alvos a ON a.id=v.registro_id
+        LEFT JOIN EQUIPAMENTO e ON e.id=v.equipamento_id
+        LEFT JOIN MODELO_EQUIPAMENTO m ON m.id=e.modelo_id
+        LEFT JOIN ORGANIZACAO org ON org.id=m.fabricante_id
+        WHERE v.decisao_id IS NULL ORDER BY v.equipamento_id
+    """, "registro_id equipamento_id numero_serie nome_modelo fabricante")
+    if com_visao:
+        identidade.VisaoCanonica.incluir(q)
+    linhas = q.executar()
+    grupos = [agrupar(linhas[k], "registro_id") for k in ("valores","posicoes","pontos","equipamentos")]
+    resultado = {r["registro_id"]: _atributo(r, *(g.get(r["registro_id"], ()) for g in grupos))
+                 for r in linhas["bases"]}
+    if ids is not None and set(ids) - resultado.keys():
+        raise ValueError("REGISTRO_FONTE %r inexistente" % min(set(ids) - resultado.keys()))
+    if com_visao:
+        return resultado, identidade.VisaoCanonica(conn, linhas=linhas)
+    return resultado
+
+
+def _atributo(base, observacoes, posicoes, pontos, equipamentos):
+    registro_id = base["registro_id"]
     at = {
         "registro_id": registro_id,
         "artefato_id": base["artefato_id"],
@@ -416,18 +465,12 @@ def atributos_registro(conn, registro_id):
         "artefato_hash": base["artefato_hash"],
         "hash_registro": base["hash_registro"],
         "identificador_na_fonte": base["identificador_na_fonte"],
-        "ponto_ids": identidade.originais(conn, "ponto", registro_id),
-        "equipamento_ids": identidade.originais(conn, "equipamento", registro_id),
+        "ponto_ids": [p["ponto_id"] for p in pontos],
+        "equipamento_ids": [e["equipamento_id"] for e in equipamentos],
+        "cadeia": "art:%s" % base["artefato_hash"],
     }
-    at["cadeia"] = cadeia_evidencia(conn, registro_id)["chave"]
-
-    # 1) valores normalizados por campo (T72)
     valores = {}
-    for row in dbmod.query_all(
-            conn, "SELECT c.nome_campo AS campo, v.valor_normalizado AS vn, "
-                  "v.valor_original AS vo FROM VALOR_OBSERVADO v "
-                  "JOIN CATALOGO_CAMPO c ON c.id = v.campo_id "
-                  "WHERE v.registro_id = ? ORDER BY v.id", (registro_id,)):
+    for row in observacoes:
         nc = _normaliza_chave(row["campo"])
         for alvo, aliases in CAMPO_ALIASES.items():
             if nc in aliases and alvo not in valores:
@@ -437,58 +480,25 @@ def atributos_registro(conn, registro_id):
 
     # 2) entidades ligadas
     lat = lon = precisao = qualidade = via = km = sentido = None
-    pos = dbmod.query_one(conn, """
-        SELECT p.latitude, p.longitude, p.precisao_metros, qp.codigo AS qualidade
-        FROM POSICAO_GEOGRAFICA p
-        JOIN QUALIDADE_POSICAO qp ON qp.id = p.qualidade_posicao_id
-        WHERE p.registro_fonte_id = ?
-        ORDER BY (qp.codigo = 'oficial') DESC, p.id LIMIT 1""", (registro_id,))
+    pos = next(iter(posicoes), None)
     if pos is not None:
         lat, lon = pos["latitude"], pos["longitude"]
         precisao, qualidade = pos["precisao_metros"], pos["qualidade"]
     posicao_observada = (lat, lon)
 
-    for pid in at["ponto_ids"]:
-        p = dbmod.query_one(conn, "SELECT * FROM PONTO_FISCALIZACAO WHERE id = ?",
-                            (pid,))
-        if p is None:
-            continue
-        if lat is None and p["posicao_id"] is not None:
-            pp = dbmod.query_one(conn, """
-                SELECT p.latitude, p.longitude, p.precisao_metros,
-                       qp.codigo AS qualidade
-                FROM POSICAO_GEOGRAFICA p
-                JOIN QUALIDADE_POSICAO qp ON qp.id = p.qualidade_posicao_id
-                WHERE p.id = ?""", (p["posicao_id"],))
-            if pp is not None:
-                lat, lon = pp["latitude"], pp["longitude"]
-                precisao, qualidade = pp["precisao_metros"], pp["qualidade"]
-        if via is None and p["via_id"] is not None:
-            v = dbmod.query_one(conn, "SELECT codigo FROM VIA WHERE id = ?",
-                                (p["via_id"],))
-            if v is not None:
-                via = v["codigo"]
-        if km is None and p["km"] is not None:
+    for p in pontos:
+        if lat is None and p["latitude"] is not None and p["qualidade"] is not None:
+            lat, lon = p["latitude"], p["longitude"]
+            precisao, qualidade = p["precisao_metros"], p["qualidade"]
+        if via is None:
+            via = p["via"]
+        if km is None:
             km = p["km"]
         if sentido is None:
-            fx = dbmod.query_one(conn, """
-                SELECT s.codigo AS codigo, f.sentido_original AS original
-                FROM FAIXA_FISCALIZACAO f
-                LEFT JOIN SENTIDO s ON s.id = f.sentido_id
-                WHERE f.ponto_id = ? ORDER BY f.id LIMIT 1""", (pid,))
-            if fx is not None:
-                sentido = fx["codigo"] or fx["original"]
+            sentido = p["codigo"] or p["original"]
 
     serie = fabricante = modelo = None
-    for eid in at["equipamento_ids"]:
-        e = dbmod.query_one(conn, """
-            SELECT e.numero_serie, m.nome_modelo, org.nome AS fabricante
-            FROM EQUIPAMENTO e
-            LEFT JOIN MODELO_EQUIPAMENTO m ON m.id = e.modelo_id
-            LEFT JOIN ORGANIZACAO org ON org.id = m.fabricante_id
-            WHERE e.id = ?""", (eid,))
-        if e is None:
-            continue
+    for e in equipamentos:
         if serie is None and e["numero_serie"]:
             serie = e["numero_serie"]
         if modelo is None and e["nome_modelo"]:
@@ -520,11 +530,7 @@ def atributos_registro(conn, registro_id):
         _primeiro(valores.get("km"), _extrair(payload, "km"), km))
     at["sentido"] = normalizar_sentido(
         _primeiro(valores.get("sentido"), _extrair(payload, "sentido"), sentido))
-    uf = None
-    if at["ponto_ids"]:
-        uf = dbmod.scalar(conn, "SELECT m.uf_sigla FROM PONTO_FISCALIZACAO p "
-                          "JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id WHERE p.id=?",
-                          (at["ponto_ids"][0],))
+    uf = pontos[0]["uf_sigla"] if pontos else None
     at["uf"] = (_uf_valida(valores.get("uf")) or _uf_payload(payload) or _uf_valida(uf))
     ##-- BUNDITA DE URSO #{24} -- Coordenadas fora da faixa nao servem como evidencia geografica, mesmo sendo numeros finitos. ##
     if (at["latitude"] is None or at["longitude"] is None
@@ -933,11 +939,9 @@ def gerar_candidatos(conn, regra=None, pesos=None, raio_m=None, agora=None):
                                agora=agora)
     agora = agora or _agora()
 
-    ids = [r[0] for r in dbmod.query_all(
-        conn, "SELECT id FROM REGISTRO_FONTE ORDER BY id")]
-    attrs = {rid: atributos_registro(conn, rid) for rid in ids}
+    attrs, visao = _atributos(conn, com_visao=True)
+    ids = list(attrs)
     grupos = _representantes(attrs)
-    visao = identidade.VisaoCanonica(conn)
 
     criados, existentes, ignorados, associados = [], [], 0, 0
     for a, b in _pares_candidatos(sorted(grupos), attrs, raio_m):
@@ -1043,43 +1047,60 @@ def candidatos_com_escopos(conn, ponto_id=None, estado=None, regra=VERSAO_REGRA_
         params.extend([ponto_id, ponto_id])
     if cond:
         sql += "WHERE " + " AND ".join(cond) + " "
-    sql += "ORDER BY cd.id"
-    rows = [dict(r) for r in dbmod.query_all(conn, sql, params)]
-    ##-- BUNDITA DE URSO #{26} -- Contraditorios e pistas fracas nao podem parecer propostas prontas de unificacao. ##
-    visao = None
-    sugestoes = defaultdict(list)
-    for cid, tipo in dbmod.consultar_ids(conn, """
-        SELECT candidato_id, escopo FROM AVALIACAO_CANDIDATO
-        WHERE candidato_id IN ({ids}) AND nivel IN ('moderado','forte')
-        ORDER BY CASE WHEN escopo='ponto' THEN 0 ELSE 1 END
-    """, (r["id"] for r in rows)):
-        sugestoes[cid].append(tipo)
-    for row in rows:
+    if not diagnostico:
+        sql += (" AND " if cond else " WHERE ") + """(es.estado<>'pendente' OR (
+            (tr.encaminhamento IS NULL OR tr.encaminhamento='revisao') AND tr.nivel IN ('moderado','forte')))"""
+    # Um registro pode ter várias entidades. Só há coincidência quando os
+    # dois lados apontam, cada um, para exatamente um canônico e ele é o mesmo.
+    escopos = []
+    for tipo, (tabela, coluna) in identidade.TIPOS.items():
+        sufixo = "_PUBLICA" if tipo == "equipamento" and dbmod.publicacao(conn) else ""
+        escopos.append(f"""
+            SELECT v.registro_id,'{tipo}' AS escopo,MIN(COALESCE(i.canonico_id,v.{coluna})) AS entidade
+            FROM {tabela} v LEFT JOIN IDENTIDADE_{tipo}{sufixo} i ON i.entidade_id=v.{coluna}
+            WHERE v.decisao_id IS NULL AND v.registro_id IN (SELECT id FROM registros)
+            GROUP BY v.registro_id HAVING COUNT(DISTINCT COALESCE(i.canonico_id,v.{coluna}))=1
+        """)
+    linhas = conn.execute(f"""
+        WITH fila AS MATERIALIZED ({sql}), registros AS (
+            SELECT registro_a_id AS id FROM fila UNION SELECT registro_b_id FROM fila
+        ), canonicos AS MATERIALIZED ({" UNION ALL ".join(escopos)}),
+        avaliacoes AS (
+            SELECT c.id, a.escopo,
+                   CASE WHEN c.estado_derivado='pendente' AND x.entidade=y.entidade THEN 1 ELSE 0 END AS feito
+            FROM fila c JOIN AVALIACAO_CANDIDATO a ON a.candidato_id=c.id
+            LEFT JOIN canonicos x ON x.registro_id=c.registro_a_id AND x.escopo=a.escopo
+            LEFT JOIN canonicos y ON y.registro_id=c.registro_b_id AND y.escopo=a.escopo
+            WHERE a.nivel IN ('moderado','forte')
+        ), decisoes AS (
+            SELECT id, MAX(CASE WHEN escopo='ponto' THEN feito END) AS feito_ponto,
+                       MAX(CASE WHEN escopo='equipamento' THEN feito END) AS feito_equipamento
+            FROM avaliacoes GROUP BY id
+        )
+        SELECT c.*,d.feito_ponto,d.feito_equipamento FROM fila c LEFT JOIN decisoes d ON d.id=c.id
+        WHERE (?=1 OR c.estado_derivado<>'pendente' OR
+               (COALESCE(d.feito_ponto,0)=0 AND COALESCE(d.feito_equipamento,0)=0)
+               OR d.feito_ponto=0 OR d.feito_equipamento=0)
+          AND (?=0 OR d.feito_ponto=0) AND (?=0 OR d.feito_equipamento=0) ORDER BY c.id
+    """, [*params, int(diagnostico), int(not diagnostico and escopo in ("ponto","ambos")),
+          int(not diagnostico and escopo in ("equipamento","ambos"))])
+    for linha in linhas:
+        row = dict(linha)
         row["estado"] = row.pop("estado_derivado")
-        nivel, encaminhamento = row.pop("nivel"), row.pop("encaminhamento")
-        sugeridos = sugestoes[row["id"]]
+        row.pop("nivel")
+        row.pop("encaminhamento")
+        feitos = {tipo:row.pop("feito_" + tipo) for tipo in identidade.TIPOS}
+        sugeridos = [tipo for tipo, feito in feitos.items() if feito is not None]
         if row["estado"] == "pendente" and sugeridos:
-            # Decisoes de outros pares podem ter associado estas entidades.
-            # Isso retira trabalho ja feito; nao serve como evidencia nova.
-            if visao is None:
-                visao = IdentidadeSQL(conn)
-            aa, bb = ({tipo + "_ids": identidade.originais(conn, tipo, row[chave])
-                       for tipo in identidade.TIPOS} for chave in ("registro_a_id", "registro_b_id"))
-            ja = [tipo for tipo in sugeridos if _mesma_entidade(aa, bb, tipo, visao)]
+            ja = [tipo for tipo in sugeridos if feitos[tipo]]
             if ja:
                 sugeridos = [tipo for tipo in sugeridos if tipo not in ja]
                 ev = _load_json(row["evidencias_resumo"])
                 ev["escopos_ja_associados"] = ja
                 ev["escopos_sugeridos"] = sugeridos
                 if not sugeridos:
-                    encaminhamento = ev["encaminhamento"] = "ja_associado"
+                    ev["encaminhamento"] = "ja_associado"
                 row["evidencias_resumo"] = json.dumps(ev, sort_keys=True, ensure_ascii=False)
-        if not diagnostico and row["estado"] == "pendente":
-            if encaminhamento not in (None, "revisao") or nivel not in ("moderado", "forte"):
-                continue
-        if escopo is not None and not diagnostico:
-            if not set(identidade.ESCOPOS[escopo]) <= set(sugeridos):
-                continue
         yield row, sugeridos
 
 
@@ -1240,7 +1261,8 @@ def aplicar(conn, candidato_id=None, usuario=None, agora=None):
                 continue
             a, b = cand["registro_a_id"], cand["registro_b_id"]
             # Medir antes dos vinculos derivados: a decisao nao e sua propria prova.
-            div = _divergencia(atributos_registro(conn, a), atributos_registro(conn, b))
+            atributos = _atributos(conn, [a,b])
+            div = _divergencia(atributos[a], atributos[b])
             if div:
                 evid["divergencia_posicao"] = div
             decisoes_identidade.registrar_aplicacoes(conn, [(dec["id"], agora, usuario)])
@@ -1339,13 +1361,10 @@ def classificacao_evidencia(conn, registro_ids):
     `confirmado_oficial` so e True se uma das cadeias independentes for de
     fonte oficial - radar comunitario nunca aparece como confirmado.
     """
-    naturezas = set()
-    for rid in registro_ids:
-        nat = _natureza(conn, rid)
-        if nat:
-            naturezas.add(nat)
+    cadeias = _cadeias(conn, registro_ids)
+    naturezas = {c["natureza"] for c in cadeias.values() if c["natureza"]}
     return {
-        "n_evidencias_independentes": evidencias_independentes(conn, registro_ids),
+        "n_evidencias_independentes": _independentes(cadeias),
         "naturezas": sorted(naturezas),
         "confirmado_oficial": "oficial" in naturezas,
     }

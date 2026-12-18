@@ -140,7 +140,7 @@ class TestEquipamentosEmLote(unittest.TestCase):
                     self.assertEqual(len(equipamento["instalacoes"]), 2)
                     self.assertEqual(len(equipamento["verificacoes_metrologicas"]), 3)
                     self.assertEqual(len(equipamento["verificacoes_metrologicas"][0]["origens"]), 2)
-        self.assertEqual(contagens[0], contagens[1], contagens)
+        self.assertEqual(contagens, [1, 1])
 
     def test_ids_legados_e_inexistentes_preservam_a_resolucao(self):
         with closing(db.connect_sqlite(":memory:")) as conn:

@@ -12,6 +12,31 @@ terceira formas normais em SQLite e PostgreSQL.
   existentes. Teste a alteração com dados e verifique chaves e integridade
   nos dois motores. Registre as dependências revisadas quando o modelo mudar.
 
+## Contrato de consulta e representação
+
+- Em todo o projeto, obtenha cada leitura lógica em **uma instrução SQL
+  parametrizada**. Inclua total, página, metadados e relações necessárias
+  ao resultado. O número de registros, membros, instrumentos e fontes não
+  pode aumentar a quantidade de consultas. Não consulte por linha, por
+  campo, por relação ou por lote de IDs para completar uma resposta.
+- Aplique filtros, inclusive UF e raio, antes da contagem e do recorte.
+  Ordene com desempate estável. Use `LIMIT` e `OFFSET` ou o equivalente
+  do motor. `limite=0` preserva o filtro e não impõe teto de linhas.
+  Respeite a validação de acesso e de cursores do serviço.
+- O banco retorna colunas tipadas. Nunca gere JSON, NDJSON, XML, TXT,
+  EDIFACT, DIF ou qualquer outra representação de saída em SQL.
+  Serialização, nomes dos campos públicos e escapes pertencem à aplicação.
+  A leitura de um parâmetro ou documento preexistente é outra operação.
+- **Toda rota da API**, inclusive escrita, gestão, saúde e intercâmbio,
+  oferece todos os formatos de resposta do registro de serializadores.
+  Preserve o JSON padrão, o alias `edi`, a autenticação, os códigos HTTP
+  e os cabeçalhos. Se adicionar um formato, cubra também as respostas
+  de erro e os objetos sem leiaute próprio. Atualize ajuda, contrato e testes.
+- Teste o número de comandos SQLite e PostgreSQL, a igualdade dos dados
+  entre formatos e a ordem das listas. Autenticação, mutações, migrações
+  e cópias transacionais têm efeitos próprios e devem ser testadas à parte.
+  Nenhuma delas justifica reconsultar a base durante a montagem da saída.
+
 ## Consultas e desempenho
 
 - Aplique filtros, junções, agrupamento, ordenação e paginação no SQL quando

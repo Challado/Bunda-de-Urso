@@ -40,7 +40,11 @@ class TestInterfacePublica(unittest.TestCase):
 
     def test_metodo_e_formato_incorretos_sao_recusados(self):
         self.assertEqual(self.pedir(metodo='PUT')[0],405)
-        self.assertEqual(self.pedir(extra='&formato=xml')[0],400)
+        self.assertEqual(self.pedir(extra='&formato=invalido')[0],400)
+        codigo, cabecalhos, xml = self.pedir(extra='&formato=xml')
+        self.assertEqual(codigo, 200)
+        self.assertIn("application/xml", cabecalhos["Content-Type"])
+        self.assertIn("<mapa_min_percentual>", xml)
 
     def test_editor_de_configuracao_valida_os_limites(self):
         configuracao._validar({('interface','mapa_min_percentual'):'65',('interface','mapa_min_altura_px'):'240'})

@@ -23,13 +23,13 @@ JOIN PONTO_FISCALIZACAO po ON po.id = io.ponto_id
 JOIN INSTALACAO i ON i.equipamento_id = e.id
 JOIN PONTO_FISCALIZACAO p ON p.id = i.ponto_id AND p.municipio_id = po.municipio_id
 JOIN VINCULO_REGISTRO_EQUIPAMENTO vo ON vo.equipamento_id = origem.id AND vo.decisao_id IS NULL
-JOIN REGISTRO_FONTE_DETALHE ro ON ro.id = vo.registro_id
+JOIN REGISTRO_FONTE ro ON ro.id = vo.registro_id
 JOIN ARTEFATO_COLETA ao ON ao.id = ro.artefato_id
 JOIN RECURSO_FONTE rfo ON rfo.id = ao.recurso_id
 JOIN FONTE f_o ON f_o.id = rfo.fonte_id
 JOIN NATUREZA_FONTE no ON no.id = f_o.natureza_id AND no.codigo = 'oficial'
 JOIN VERIFICACAO_METROLOGICA vm ON vm.equipamento_id = e.id
-JOIN REGISTRO_FONTE_DETALHE r ON r.id = vm.registro_fonte_id
+JOIN REGISTRO_FONTE r ON r.id = vm.registro_fonte_id
 JOIN ARTEFATO_COLETA a ON a.id = r.artefato_id
 JOIN RECURSO_FONTE rf ON rf.id = a.recurso_id
 JOIN FONTE f ON f.id = rf.fonte_id AND f.id <> f_o.id
@@ -42,9 +42,7 @@ WHERE origem.id IN ({ids})
 """
 
 
-def _numeros_inmetro(conn, ids):
-    """Números oficiais por instrumento, inclusive os publicados no ponto."""
-    rows = db.consultar_ids(conn, """
+_NUMEROS_SQL = """
         WITH alvos AS MATERIALIZED (SELECT id FROM EQUIPAMENTO WHERE id IN ({ids})),
         vinculos AS (
             SELECT v.equipamento_id, v.identificador_id FROM IDENTIFICADOR_EQUIPAMENTO v
@@ -59,7 +57,14 @@ def _numeros_inmetro(conn, ids):
         JOIN TIPO_IDENTIFICADOR ti ON ti.id=ie.tipo_identificador_id AND ti.codigo='numero_inmetro'
         JOIN FONTE f ON f.id=ie.fonte_id
         JOIN NATUREZA_FONTE n ON n.id=f.natureza_id AND n.codigo='oficial'
-    """, ids)
+    """
+
+
+def _numeros_inmetro(conn, ids):
+    return _numeros(ids, db.consultar_ids(conn, _NUMEROS_SQL, ids))
+
+
+def _numeros(ids, rows):
     numeros = {eid: set() for eid in ids}
     for eid, valor in rows:
         texto = str(valor or '').strip()
@@ -85,29 +90,65 @@ def _modelos_sem_conflito(rows):
     return len(modelos) <= 1 and len(fabricantes) <= 1
 
 
-def equipamentos_relacionados_em_lote(conn, series, visao):
-    """Para cada instrumento, encontre os registros metrológicos compatíveis."""
-    from . import governanca
+def incluir_relacoes(q, ids, cond):
+    q.definir("relacionados", _RELACIONADOS_SQL.format(ids=ids)
+              + (" AND " + " AND ".join(cond) if cond else ""))
+    q.incluir("rel", "SELECT * FROM relacionados ORDER BY origem_id,id,ponto_id",
+              "origem_id id ponto_id modelo_id registro_fonte_id modelo_origem fabricante_origem modelo fabricante")
+    q.definir("examinados", ids + " UNION SELECT id FROM relacionados")
+    todos = "SELECT id FROM examinados"
+    q.incluir("num", _NUMEROS_SQL.format(ids=todos), "equipamento_id valor")
+    return todos
 
+
+def relacoes(linhas, visao, series=None):
+    from .leitura_sql import agrupar
+
+    if series is None:
+        series = {e["equipamento_id"]: e["numero_serie"] for e in linhas["eq"]}
+    destinos = {r["id"] for r in linhas["rel"]}
+    numeros = _numeros(destinos | series.keys(),
+                       ((r["equipamento_id"], r["valor"]) for r in linhas["num"]))
+    series = _series(series)
+    return _relacionar(series, numeros, agrupar(linhas["rel"], "origem_id"), visao)
+
+
+def equipamentos_relacionados_em_lote(conn, series, visao):
+    return _consultar_relacoes(conn, series, series)
+
+
+def _consultar_relacoes(conn, ids, series=None):
+    from . import consultas
+    from .leitura_sql import Leitura
+
+    q = Leitura(conn)
+    publicacao = db.publicacao(conn)
+    consultas._identidades(q, publicacao)
+    q.definir("entrada", *db.entrada_ids(conn, ids))
+    if series is None:
+        q.incluir("eq", "SELECT id AS equipamento_id,numero_serie FROM EQUIPAMENTO WHERE id IN (SELECT id FROM entrada)",
+                  "equipamento_id numero_serie")
+    todos = incluir_relacoes(q, "SELECT id FROM entrada", consultas._visibilidade(publicacao))
+    consultas._incluir_mapa(q, "equipamento", todos)
+    linhas = q.executar()
+    return relacoes(linhas, consultas._Identidades(linhas), series)
+
+
+def _series(series):
     series = {eid: normalizar_serie(serie) for eid, serie in series.items()}
     series = {eid: serie for eid, serie in series.items()
               if serie and serie not in ("0", "DESCONHECIDO", "NAOINFORMADO")}
-    numeros = _numeros_inmetro(conn, series)
-    alvos = {eid for eid, serie in series.items() if not serie_generica(serie)
-             or (serie.isdigit() and len(numeros[eid]) == 1)}
-    if not alvos:
-        return {}
-    clausulas, params = governanca.clausulas_consulta(conn)
-    sql = _RELACIONADOS_SQL + (" AND " + " AND ".join(clausulas) if clausulas else "")
-    candidatos = defaultdict(list)
-    for row in db.consultar_ids(conn, sql + " ORDER BY origem.id, e.id, p.id", alvos, params):
-        candidatos[row["origem_id"]].append(row)
-    candidatos = {eid: rows for eid, rows in candidatos.items() if _modelos_sem_conflito(rows)}
-    destinos = {row["id"] for rows in candidatos.values() for row in rows}
-    numeros.update(_numeros_inmetro(conn, destinos - numeros.keys()))
-    visao.precarregar("equipamento", destinos)
-    visao.precarregar_separacoes("equipamento", candidatos)
+    return series
 
+
+def _alvos(series, numeros):
+    return {eid for eid, serie in series.items() if not serie_generica(serie)
+             or (serie.isdigit() and len(numeros[eid]) == 1)}
+
+
+def _relacionar(series, numeros, candidatos, visao):
+    alvos = _alvos(series, numeros)
+    candidatos = {eid: rows for eid, rows in candidatos.items() if eid in alvos and _modelos_sem_conflito(rows)}
     resultado = {}
     for eid, rows in candidatos.items():
         origem_inmetro = numeros[eid]
@@ -130,77 +171,96 @@ def equipamentos_relacionados_em_lote(conn, series, visao):
 
 
 def equipamentos_relacionados(conn, eid, visao):
-    serie = db.scalar(conn, "SELECT numero_serie FROM EQUIPAMENTO WHERE id=?", (eid,))
-    return equipamentos_relacionados_em_lote(conn, {eid: serie}, visao).get(eid, {})
+    return _consultar_relacoes(conn, (eid,)).get(eid, {})
 
 
-def _sentidos_por_ponto(conn, ids):
-    sentidos = defaultdict(set)
-    for pid, codigo in db.consultar_ids(conn, """
-        SELECT f.ponto_id, s.codigo FROM FAIXA_FISCALIZACAO f
-        JOIN SENTIDO s ON s.id=f.sentido_id
-        WHERE f.ponto_id IN ({ids}) AND s.codigo IN ('crescente','decrescente')
-    """, ids):
-        sentidos[pid].add(codigo)
-    return sentidos
+def incluir_correspondencias(q, pid, clausulas):
+    """Restrinja as evidências ao mesmo marco e à velocidade publicada."""
+    cond = (" AND " + " AND ".join(clausulas)) if clausulas else ""
+    q.definir("origem", """
+        SELECT p.id,p.municipio_id,p.via_id,p.km,s.codigo AS situacao
+        FROM PONTO_FISCALIZACAO p LEFT JOIN SITUACAO_OPERACIONAL s ON s.id=p.situacao_operacional_id
+        WHERE p.id=? AND p.municipio_id IS NOT NULL AND p.via_id IS NOT NULL AND p.km IS NOT NULL
+          AND EXISTS (SELECT 1 FROM VINCULO_REGISTRO_PONTO v
+                      JOIN REGISTRO_FONTE_OFICIAL o ON o.registro_id=v.registro_id
+                      WHERE v.ponto_id=p.id AND v.decisao_id IS NULL)
+    """, [pid])
+    q.incluir("origem", "SELECT id,situacao FROM origem", "id situacao")
+    q.definir("originais", """
+        SELECT DISTINCT e.id,e.numero_serie,e.tipo_radar_id,e.modelo_id
+        FROM origem o JOIN INSTALACAO i ON i.ponto_id=o.id JOIN EQUIPAMENTO e ON e.id=i.equipamento_id
+    """)
+    q.incluir("originais", "SELECT * FROM originais", "id numero_serie tipo_radar_id modelo_id")
+    q.definir("velocidades", """
+        SELECT DISTINCT l.velocidade_kmh FROM LIMITE_VELOCIDADE l
+        LEFT JOIN FAIXA_FISCALIZACAO f ON f.id=l.faixa_id JOIN origem o ON o.id=COALESCE(l.ponto_id,f.ponto_id)
+    """)
+    q.incluir("velocidades", "SELECT * FROM velocidades", "velocidade_kmh")
+    q.definir("marcos", """
+        SELECT p.id,s.codigo AS situacao FROM PONTO_FISCALIZACAO p
+        JOIN origem o ON p.municipio_id=o.municipio_id AND p.via_id=o.via_id AND p.km=o.km AND p.id<>o.id
+        LEFT JOIN SITUACAO_OPERACIONAL s ON s.id=p.situacao_operacional_id WHERE 1=1
+    """ + cond)
+    q.definir("locais", """
+        SELECT DISTINCT p.id AS ponto_id,e.id AS equipamento_id,e.numero_serie,e.modelo_id,
+               e.tipo_radar_id,r.id AS registro_id
+        FROM marcos p JOIN INSTALACAO i ON i.ponto_id=p.id
+        JOIN EQUIPAMENTO e ON e.id=i.equipamento_id
+        JOIN VINCULO_REGISTRO_EQUIPAMENTO ve ON ve.equipamento_id=e.id AND ve.decisao_id IS NULL
+        JOIN REGISTRO_FONTE r ON r.id=ve.registro_id JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+        JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id JOIN FONTE f ON f.id=rf.fonte_id
+        JOIN REGISTRO_FONTE_OFICIAL ofi ON ofi.registro_id=r.id
+        WHERE f.nome LIKE 'INMETRO%' AND (SELECT count(*) FROM velocidades)=1
+          AND EXISTS (SELECT 1 FROM VELOCIDADE_NOMINAL_INSTRUMENTO v
+                      JOIN velocidades l ON l.velocidade_kmh=v.velocidade_kmh WHERE v.registro_id=r.id)
+    """)
+    q.incluir("locais", "SELECT * FROM locais ORDER BY ponto_id,equipamento_id,registro_id",
+              "ponto_id equipamento_id numero_serie modelo_id tipo_radar_id registro_id")
+    q.definir("outras", """
+        SELECT DISTINCT p.id AS ponto_id,p.situacao,r.id,pf.payload_original,f.nome,pf.serie_cadastral
+        FROM marcos p JOIN VINCULO_REGISTRO_PONTO vp ON vp.ponto_id=p.id AND vp.decisao_id IS NULL
+        JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
+        JOIN PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
+        JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+        JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id JOIN FONTE f ON f.id=rf.fonte_id
+        JOIN REGISTRO_FONTE_OFICIAL ofi ON ofi.registro_id=r.id
+        WHERE pf.serie_cadastral IN (SELECT upper(trim(numero_serie)) FROM locais)
+    """)
+    q.incluir("outras", "SELECT * FROM outras ORDER BY id", "ponto_id situacao id payload_original nome serie_cadastral")
+    q.incluir("sentidos", """
+        SELECT f.ponto_id, s.codigo FROM FAIXA_FISCALIZACAO f JOIN SENTIDO s ON s.id=f.sentido_id
+        WHERE f.ponto_id IN (SELECT id FROM origem UNION SELECT id FROM marcos)
+          AND s.codigo IN ('crescente','decrescente')""", "ponto_id codigo")
+    q.incluir("modelos", """
+        SELECT m.id,m.nome_modelo,o.nome AS fabricante,m.tecnologia_id,m.registro_aprovacao_inmetro,
+               m.portaria_aprovacao_modelo FROM MODELO_EQUIPAMENTO m
+        LEFT JOIN ORGANIZACAO o ON o.id=m.fabricante_id
+        WHERE m.id IN (SELECT modelo_id FROM originais UNION SELECT modelo_id FROM locais)
+    """, "id nome_modelo fabricante tecnologia_id registro_aprovacao_inmetro portaria_aprovacao_modelo")
+    q.incluir("desconhecido", "SELECT id FROM TIPO_RADAR WHERE codigo='desconhecido'", "id")
 
 
-def _velocidades(conn, pid):
-    return {r[0] for r in conn.execute("SELECT l.velocidade_kmh FROM LIMITE_VELOCIDADE l "
-        "LEFT JOIN FAIXA_FISCALIZACAO f ON f.id=l.faixa_id WHERE l.ponto_id=? OR f.ponto_id=?", (pid,pid))}
-
-
-def correspondencias_por_local(conn, pid, visao):
-    """Sugestao cadastral explicita; nao afirma identidade fisica nem move FKs.
-
-    Exige marco e sentido exatos e usa a velocidade nominal como indício cadastral.
-    Mais de um instrumento compativel permanece ambiguo; nenhuma serie e copiada.
-    """
-    from . import governanca
-    from .equipamentos import modelos_por_id, modelos_publicados_compativeis, serie_valida
+def correspondencias_por_local(linhas, pid, visao):
+    from .equipamentos import modelos_publicados_compativeis, serie_valida
     from .identidade import objeto
     res = {'estado':'dados_insuficientes', 'criterio':'municipio_rodovia_km_sentido_velocidade',
            'candidatos':[], 'registros_relacionados':[], 'divergencias':[]}
-    origem = db.query_one(conn, 'SELECT * FROM PONTO_FISCALIZACAO WHERE id=?', (pid,))
-    if origem is None or any(origem[c] is None for c in ('municipio_id','via_id','km')):
+    if not linhas["origem"]:
         return res
-    oficial = db.scalar(conn, """SELECT 1 FROM VINCULO_REGISTRO_PONTO vp
-        JOIN REGISTRO_FONTE_DETALHE r ON r.id=vp.registro_id JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
-        JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id JOIN FONTE f ON f.id=rf.fonte_id
-        JOIN NATUREZA_FONTE n ON n.id=f.natureza_id AND n.codigo='oficial'
-        WHERE vp.ponto_id=? AND vp.decisao_id IS NULL LIMIT 1""", (pid,))
-    if not oficial:
-        return res
-    originais = db.query_all(conn, 'SELECT DISTINCT e.* FROM EQUIPAMENTO e JOIN INSTALACAO i ON i.equipamento_id=e.id WHERE i.ponto_id=?', (pid,))
+    originais = linhas["originais"]
     if not originais or any(serie_valida(e['numero_serie']) for e in originais):
         res['estado'] = 'identificacao_disponivel'
         return res
-    sentidos, velocidades = _sentidos_por_ponto(conn, [pid])[pid], _velocidades(conn,pid)
-    if len(sentidos)!=1 or len(velocidades)!=1:
+    sentidos_candidatos = defaultdict(set)
+    for r in linhas["sentidos"]:
+        sentidos_candidatos[r["ponto_id"]].add(r["codigo"])
+    sentidos = sentidos_candidatos[pid]
+    if len(sentidos)!=1 or len(linhas["velocidades"])!=1:
         return res
-    clausulas, params = governanca.clausulas_consulta(conn)
-    sql = """SELECT DISTINCT p.id AS ponto_id,e.id AS equipamento_id,e.numero_serie,e.modelo_id,e.tipo_radar_id,r.id AS registro_id
-        FROM PONTO_FISCALIZACAO p JOIN INSTALACAO i ON i.ponto_id=p.id
-        JOIN EQUIPAMENTO e ON e.id=i.equipamento_id
-        JOIN VINCULO_REGISTRO_EQUIPAMENTO ve ON ve.equipamento_id=e.id AND ve.decisao_id IS NULL
-        JOIN REGISTRO_FONTE_DETALHE r ON r.id=ve.registro_id JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
-        JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id JOIN FONTE f ON f.id=rf.fonte_id
-        JOIN NATUREZA_FONTE n ON n.id=f.natureza_id AND n.codigo='oficial'
-        WHERE p.municipio_id=? AND p.via_id=? AND p.km=? AND p.id<>? AND f.nome LIKE 'INMETRO%'
-          AND EXISTS (SELECT 1 FROM VELOCIDADE_NOMINAL_INSTRUMENTO v
-                      WHERE v.registro_id=r.id AND v.velocidade_kmh=?)
-        """ + (' AND '+' AND '.join(clausulas) if clausulas else '')
-    rows = db.query_all(conn,sql,[origem['municipio_id'],origem['via_id'],origem['km'],pid,next(iter(velocidades))]+params)
-    sentidos_candidatos = _sentidos_por_ponto(conn, (row["ponto_id"] for row in rows))
-    visao.precarregar("ponto", (row["ponto_id"] for row in rows))
-    visao.precarregar("equipamento", [r["equipamento_id"] for r in rows] + [r["id"] for r in originais])
-    if rows:
-        visao.precarregar_separacoes("ponto", [pid])
-        visao.precarregar_separacoes("equipamento", [r["id"] for r in originais])
-    modelos = modelos_por_id(conn, {r["modelo_id"] for r in [*rows, *originais]} - {None}) if rows else {}
+    modelos = {r["id"]: r for r in linhas["modelos"]}
+    desconhecido = next((r["id"] for r in linhas["desconhecido"]), None)
     candidatos = {}
-    desconhecido = db.domain_id(conn,'TIPO_RADAR','desconhecido',criar=False)
-    for row in rows:
+    for row in linhas["locais"]:
         eid, outro = visao.canonico('equipamento',row['equipamento_id']),row['ponto_id']
         if (not serie_valida(row['numero_serie']) or sentidos_candidatos[outro]!=sentidos
                 or visao.separados('ponto',pid,outro)
@@ -220,26 +280,13 @@ def correspondencias_por_local(conn, pid, visao):
     # Outra publicacao oficial com a mesma serie declarada no mesmo marco pode
     # contradizer o estado operacional; nao substituir a fonte do ponto.
     c = next(iter(candidatos.values()))
-    estado = db.scalar(conn,'SELECT codigo FROM SITUACAO_OPERACIONAL WHERE id=?',(origem['situacao_operacional_id'],))
-    sql = """SELECT DISTINCT p.id AS ponto_id,p.situacao_operacional_id,r.id,pf.payload_original,f.nome
-        FROM PONTO_FISCALIZACAO p JOIN VINCULO_REGISTRO_PONTO vp ON vp.ponto_id=p.id AND vp.decisao_id IS NULL
-        JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
-        JOIN PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
-        JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
-        JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id JOIN FONTE f ON f.id=rf.fonte_id
-        JOIN NATUREZA_FONTE n ON n.id=f.natureza_id AND n.codigo='oficial'
-        WHERE p.municipio_id=? AND p.via_id=? AND p.km=? AND p.id<>? AND pf.serie_cadastral=?
-        """ + (' AND '+' AND '.join(clausulas) if clausulas else '')
+    estado = linhas["origem"][0]["situacao"]
     serie = c['numero_serie'].strip().upper()
-    divergencias = db.query_all(conn, sql, [origem['municipio_id'], origem['via_id'], origem['km'], pid, serie] + params)
-    sentidos_divergencias = _sentidos_por_ponto(conn, (row['ponto_id'] for row in divergencias))
-    estados = dict(db.consultar_ids(conn, "SELECT id, codigo FROM SITUACAO_OPERACIONAL WHERE id IN ({ids})",
-                                    {row['situacao_operacional_id'] for row in divergencias} - {None}))
-    for row in divergencias:
-        if sentidos_divergencias[row['ponto_id']] != sentidos:
+    for row in linhas["outras"]:
+        if row["serie_cadastral"] != serie or sentidos_candidatos[row["ponto_id"]] != sentidos:
             continue
         res['registros_relacionados'].append(row['id'])
-        outro_estado = estados.get(row['situacao_operacional_id'])
+        outro_estado = row['situacao']
         if estado not in (None,'desconhecido') and outro_estado not in (None,'desconhecido',estado):
             bruto = objeto(row['payload_original'])
             res['divergencias'].append({'campo':'situacao_operacional','valor_principal':estado,

@@ -1,5 +1,33 @@
 # Histórico de alterações
 
+## Consulte uma vez e ofereça todos os formatos em cada rota
+
+- Reúna em uma instrução SQL os dados de cada consulta pública, os totais,
+  os vínculos e os metadados. Aplique filtros e paginação no banco.
+  Evite consultas por membro, por equipamento e por lote de 500 IDs.
+  Reutilize as leituras de identidade, metrologia, gestão, rede e coleta.
+- Filtre pela UF do município antes de carregar o detalhe dos pontos.
+  Consulte a UF da publicação de origem só para pontos sem município.
+  Junte os IDs da página aos pontos antes das relações opcionais.
+- Preserve a precisão das coordenadas. Use colunas numéricas no SQLite e
+  registros binários nativos no PostgreSQL. A aplicação gera todos os formatos.
+- Ofereça JSON, NDJSON, XML, TXT, EDIFACT (também EDI) e DIF inclusive em
+  rotas administrativas, recibos e erros. Use a projeção das 32 colunas na
+  busca cadastral para não perder localização. Corrija chaves XML inválidas
+  e a contagem anunciada no EDIFACT. Objetos sem tabela própria passam a
+  oferecer caminho, tipo e valor em TXT, DIF e EDIFACT.
+- Aplique a migração 0029. Recuse UUID nulo no SQLite e elimine a montagem
+  de JSON nos gatilhos de concorrência do PostgreSQL.
+- Atualize os testes da interface e do painel que recusavam XML pelo antigo
+  contrato. Exija XML válido e preserve a recusa de valores desconhecidos.
+  A conservação agora simula duas âncoras de quilometragem para exercitar
+  a interpolação SQL. O teste de identidade observa a criação única das CTEs
+  que substituíram o resolvedor Python no detalhe e no histórico.
+- Reduza a expansão das junções de identidade no plano de cobertura.
+  Separe no teste de cadastro a atualização automática do clique manual.
+  A conclusão automática removia o botão entre a verificação e o clique.
+  O teste com a fila pendente agora exige o clique e confere a resposta HTTP.
+
 ## Aviso sobre abusos na API pública
 
 - Explique no guia, na política de uso, na ajuda da API e na documentação

@@ -228,21 +228,17 @@ def resolver_uf_municipio(conn, uf_sigla, municipio_nome, municipio_ibge,
     codigo_ibge NULL: sem correspondencia oficial e sem coordenada fica NULL.
     """
     uf_sigla = (uf_sigla or "").strip().upper() or None
-    if uf_sigla:
-        row = dbmod.query_one(conn, "SELECT sigla FROM UF WHERE sigla=?",
-                              (uf_sigla,))
-        if row is None:
-            uf_sigla = None
+    municipio_ibge = str(municipio_ibge).strip() if municipio_ibge else None
     municipio_id = None
-    if municipio_ibge:
-        municipio_ibge = str(municipio_ibge).strip()
-        row = dbmod.query_one(
-            conn, "SELECT codigo_ibge, uf_sigla FROM MUNICIPIO WHERE codigo_ibge=?",
-            (municipio_ibge,))
-        if row is not None:
-            municipio_id = row["codigo_ibge"]
-            uf_sigla = uf_sigla or row["uf_sigla"]
-        elif uf_sigla and municipio_nome:
+    if uf_sigla or municipio_ibge:
+        row = dbmod.query_one(conn, """
+            SELECT u.sigla, m.codigo_ibge, m.uf_sigla FROM (SELECT 1) base
+            LEFT JOIN UF u ON u.sigla=?
+            LEFT JOIN MUNICIPIO m ON m.codigo_ibge=?
+        """, (uf_sigla, municipio_ibge))
+        uf_sigla = row["sigla"] or row["uf_sigla"]
+        municipio_id = row["codigo_ibge"]
+        if municipio_id is None and municipio_ibge and uf_sigla and municipio_nome:
             dbmod.insert(conn, "MUNICIPIO", {
                 "codigo_ibge": municipio_ibge,
                 "uf_sigla": uf_sigla,

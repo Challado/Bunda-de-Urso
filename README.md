@@ -252,7 +252,9 @@ O tipo de equipamento (fixo, portátil), a função (controlador, redutor), o se
 
 A API consulta radares por localização, permite buscar cadastros por UF, município
 ou rodovia e informa a origem de cada ponto. As consultas aceitam GET e POST.
-Os formatos incluem JSON, NDJSON, XML, TXT delimitado, DIF e EDIFACT.
+Todas as rotas oferecem JSON (padrão), NDJSON, XML, TXT delimitado, DIF e
+EDIFACT. Selecione a saída com `formato`. Os valores `edi` e `edifact` são
+equivalentes. O formato da resposta é independente do corpo de entrada.
 A busca pública por UF exige também rodovia ou município. Para volume, peça uma chave.
 [API e exportação](docs/API_E_EXPORTACAO.md) · [Ajuda da API](https://servidor3.lucas.inf.br/openclaw/radar/api.pse?rota=/api/v1/ajuda)
 

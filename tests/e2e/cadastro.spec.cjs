@@ -22,8 +22,9 @@ async function enviar(page){
   const protocolo=recebido.resultado.protocolo;
   await expect.poll(async()=> (await envio(page.request,protocolo)).estado).toBe('processado');
   const final=await envio(page.request,protocolo);
-  const consultar=page.locator('#btConsultarEnvio');
-  if(await consultar.count())await consultar.click();
+  // O acompanhamento automático pode trocar o botão pelo resultado entre
+  // count() e click(). Aqui exigimos que ele termine sem intervenção manual.
+  // O clique real é obrigatório no cenário de fila pendente abaixo.
   await expect(page.locator('#res')).toContainText(/Cadastro recebido|nenhuma duplicata/);
   return {doc:{sucesso:true,resultado:final.resultado},payload:r.request().postDataJSON(),recibo:recebido.resultado};
 }
@@ -168,6 +169,13 @@ test.describe('fila sem processamento imediato',()=>{
     expect((await envio(request,protocolo)).estado).toBe('recebido');
     await page.goto('cadastro.html?envio='+protocolo);
     await expect(page.locator('#res')).toContainText(protocolo);
+    await expect(page.locator('#res')).toContainText('Aguardando processamento');
+    const [consultaManual]=await Promise.all([
+      page.waitForResponse(r=>r.url().includes('/radares/envios/'+protocolo)&&r.request().method()==='GET'),
+      page.locator('#btConsultarEnvio').click(),
+    ]);
+    expect(consultaManual.status()).toBe(200);
+    expect((await consultaManual.json()).resultado.estado).toBe('recebido');
     await expect(page.locator('#res')).toContainText('Aguardando processamento');
     const salvo=await page.evaluate(()=>JSON.parse(localStorage.getItem('radar.envio')));
     expect(Object.keys(salvo).sort()).toEqual(['em','protocolo']);

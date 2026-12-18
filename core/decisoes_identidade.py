@@ -124,16 +124,14 @@ def normalizar_regras(conn):
 
 
 def bloqueadores(conn, candidato_id, tipos):
-    avaliado = db.scalar(conn, """
-        SELECT 1 FROM AVALIACAO_CANDIDATO WHERE candidato_id=? AND score IS NOT NULL LIMIT 1
-    """, (candidato_id,))
-    grupos = tipos if avaliado else ("geral",)
-    codigos = {r[0] for r in db.consultar_ids(conn, """
-        SELECT codigo FROM BLOQUEADOR_CANDIDATO WHERE escopo IN ({ids}) AND candidato_id=?
-    """, grupos, (candidato_id,))}
-    if not avaliado:
-        if tipos == ("ponto",):
-            codigos -= {"serie_conflitante", "modelo_conflitante", "fabricante_conflitante"}
-        elif tipos == ("equipamento",):
-            codigos -= {"sentido_oposto", "km_incompativel"}
-    return codigos
+    entrada, params = db.entrada_ids(conn, tipos)
+    return {r[0] for r in conn.execute(f"""
+        WITH criterio AS (SELECT EXISTS (
+            SELECT 1 FROM AVALIACAO_CANDIDATO WHERE candidato_id=? AND score IS NOT NULL
+        ) AS avaliado)
+        SELECT codigo FROM BLOQUEADOR_CANDIDATO CROSS JOIN criterio
+        WHERE candidato_id=? AND ((avaliado AND escopo IN ({entrada}))
+            OR (NOT avaliado AND escopo='geral'
+                AND (?<>'ponto' OR codigo NOT IN ('serie_conflitante','modelo_conflitante','fabricante_conflitante'))
+                AND (?<>'equipamento' OR codigo NOT IN ('sentido_oposto','km_incompativel'))))
+    """, (candidato_id,candidato_id,*params,*([tipos[0] if len(tipos)==1 else "ambos"]*2)))}

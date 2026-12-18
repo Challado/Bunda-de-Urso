@@ -38,12 +38,29 @@ class TestNormalizacaoRelacional(apoio.BaseDedup):
             y, ry = self.observar(self.b, **campos)
         return x, rx, y, ry
 
+    def test_instancia_preserva_uuid_e_evento_na_migracao(self):
+        self.con.execute("""INSERT INTO TRASEIRO_INSTANCIA(uuid,api_url,nome,criado_em)
+                            VALUES ('par','https://par.example','Par','2026-12-01')""")
+        self.con.execute("""INSERT INTO TRASEIRO_EVENTO
+            (uuid,origem,tipo,chave,revisao,acao,documento,recebido_via,recebido_em)
+            VALUES ('um','par','radar.v1','a',1,'publicar','{}','par','2026-12-01')""")
+        self.con.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0029'")
+        governanca.aplicar_migracoes(self.con)
+        self.assertEqual(db.scalar(self.con, """SELECT e.recebido_via FROM TRASEIRO_EVENTO e
+            JOIN TRASEIRO_INSTANCIA i ON i.uuid=e.recebido_via WHERE e.uuid='um'"""), "par")
+        self.assertFalse(self.con.execute("PRAGMA foreign_key_check").fetchall())
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.con.execute("""INSERT INTO TRASEIRO_INSTANCIA(api_url,nome,criado_em)
+                                VALUES ('https://sem-id.example','Outro','2026-12-02')""")
+
     def test_detalhe_reaproveita_a_resolucao_de_identidade_no_historico(self):
         x, _ = self.observar(self.a)
-        with patch("core.consultas.IdentidadeSQL", wraps=consultas.IdentidadeSQL) as construir:
+        with patch("core.consultas._identidades", wraps=consultas._identidades) as construir:
             with patch("core.identidade.VisaoCanonica", side_effect=AssertionError("histórico refez o grafo")):
                 detalhe = consultas.buscar_ponto_por_id(self.con, x["ponto_id"])
-        construir.assert_called_once_with(self.con)
+        construir.assert_called_once()
+        self.assertIs(construir.call_args.args[0].conn, self.con)
+        self.assertTrue(construir.call_args.args[1])
         self.assertEqual(detalhe["historico_atualizacoes"], [])
 
     def test_reusa_equipamento_entre_fontes_sem_fundir_pontos(self):

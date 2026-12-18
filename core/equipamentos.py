@@ -7,6 +7,7 @@ import json
 import math
 
 from . import db
+from .leitura_sql import Leitura, agrupar
 from .dedup import normalizar_serie, normalizar_texto, serie_generica
 
 
@@ -15,21 +16,6 @@ def serie_valida(valor):
     return (normalizada and not serie_generica(normalizada)
             and normalizada not in ('DESCONHECIDO', 'NAOINFORMADO')
             and len(normalizada) >= 5)
-
-
-def _oficial(conn, fonte_id):
-    return db.scalar(conn, "SELECT n.codigo FROM FONTE f JOIN NATUREZA_FONTE n "
-                     "ON n.id=f.natureza_id WHERE f.id=?", (fonte_id,)) == 'oficial'
-
-
-def _decidido(conn, eid, registro_id=None):
-    # Mesmo decisoes revertidas conservam IDs historicos: nao mover suas FKs.
-    return db.scalar(conn, "SELECT 1 FROM CANDIDATO_DUPLICIDADE c "
-                     "JOIN DECISAO_DUPLICIDADE d ON d.candidato_id=c.id "
-                     "WHERE c.registro_a_id IN (SELECT registro_id FROM VINCULO_REGISTRO_EQUIPAMENTO WHERE equipamento_id=?) "
-                     "OR c.registro_b_id IN (SELECT registro_id FROM VINCULO_REGISTRO_EQUIPAMENTO WHERE equipamento_id=?) "
-                     "OR c.registro_a_id=? OR c.registro_b_id=? LIMIT 1",
-                     (eid, eid, registro_id, registro_id)) is not None
 
 
 def modelos_por_id(conn, ids):
@@ -49,10 +35,6 @@ def _nome_e_fabricante(row):
     return (conhecido(row["nome_modelo"]), conhecido(row["fabricante"])) if row else (None, None)
 
 
-def _modelo(conn, mid):
-    return _nome_e_fabricante(modelos_por_id(conn, [mid]).get(mid)) if mid is not None else (None, None)
-
-
 def modelos_compativeis(conn, a, b):
     modelos = modelos_por_id(conn, {a, b} - {None})
     return modelos_publicados_compativeis(modelos.get(a), modelos.get(b))
@@ -70,101 +52,130 @@ def modelos_publicados_compativeis(ra, rb):
 
 
 def modelo_complementado(conn, atual, novo):
+    modelos = modelos_por_id(conn, {atual, novo} - {None})
+    return _complementado(modelos, atual, novo)
+
+
+def _complementado(modelos, atual, novo):
     if atual is None:
         return novo
-    if novo is None or not modelos_compativeis(conn, atual, novo):
+    ra, rb = modelos.get(atual), modelos.get(novo)
+    if not rb or not ra or not modelos_publicados_compativeis(ra, rb):
         return atual
-    def completude(mid):
-        row = db.query_one(conn, 'SELECT * FROM MODELO_EQUIPAMENTO WHERE id=?', (mid,))
-        return sum(v is not None for v in _modelo(conn, mid)) + sum(
-            row[c] is not None for c in ('tecnologia_id', 'registro_aprovacao_inmetro', 'portaria_aprovacao_modelo'))
-    ra = db.query_one(conn, 'SELECT * FROM MODELO_EQUIPAMENTO WHERE id=?', (atual,))
-    rb = db.query_one(conn, 'SELECT * FROM MODELO_EQUIPAMENTO WHERE id=?', (novo,))
-    preserva = all(ra[c] is None or ra[c] == rb[c] for c in
-                   ('tecnologia_id', 'registro_aprovacao_inmetro', 'portaria_aprovacao_modelo'))
-    return novo if preserva and completude(novo) > completude(atual) else atual
+    campos = ('tecnologia_id', 'registro_aprovacao_inmetro', 'portaria_aprovacao_modelo')
+
+    def completude(row):
+        return sum(v is not None for v in _nome_e_fabricante(row)) + sum(row[c] is not None for c in campos)
+
+    preserva = all(ra[c] is None or ra[c] == rb[c] for c in campos)
+    return novo if preserva and completude(rb) > completude(ra) else atual
 
 
-def _locais(conn, eid):
+def _instrumentos(q, registro_id=None, modelo_id=None, *, locais=True):
+    """Reúna origens, decisões e modelos somente das séries candidatas."""
+    from collections import defaultdict
     from .local_cadastral import extrair
-    locais = {(r[0], r[1], r[2]) for r in conn.execute("""SELECT p.municipio_id, v.codigo, p.km
-        FROM INSTALACAO i JOIN PONTO_FISCALIZACAO p ON p.id=i.ponto_id
-        JOIN VIA v ON v.id=p.via_id
-        WHERE i.equipamento_id=? AND p.municipio_id IS NOT NULL AND p.km IS NOT NULL""", (eid,))}
-    # Bases anteriores mantinham esse marco somente no bruto do Inmetro.
-    for row in conn.execute("""SELECT r.payload_original, p.municipio_id
-        FROM VINCULO_REGISTRO_EQUIPAMENTO ve
-        JOIN REGISTRO_FONTE_DETALHE r ON r.id=ve.registro_id
-        JOIN VINCULO_REGISTRO_PONTO vp ON vp.registro_id=r.id
-        JOIN PONTO_FISCALIZACAO p ON p.id=vp.ponto_id
-        WHERE ve.equipamento_id=? AND ve.decisao_id IS NULL AND vp.decisao_id IS NULL
-          AND p.municipio_id IS NOT NULL""", (eid,)):
+    q.incluir("equipamentos", """
+        SELECT e.*,t.codigo AS tipo,UPPER(TRIM(e.numero_serie)) AS serie,
+               EXISTS(SELECT 1 FROM CANDIDATO_DUPLICIDADE c JOIN DECISAO_DUPLICIDADE d ON d.candidato_id=c.id
+                      WHERE c.registro_a_id=? OR c.registro_b_id=? OR EXISTS (
+                          SELECT 1 FROM VINCULO_REGISTRO_EQUIPAMENTO v WHERE v.equipamento_id=e.id
+                          AND v.registro_id IN (c.registro_a_id,c.registro_b_id))) AS decidido
+        FROM candidatos e LEFT JOIN TIPO_RADAR t ON t.id=e.tipo_radar_id ORDER BY e.id
+    """, "id tipo_radar_id serie numero_serie modelo_id ano_fabricacao observacoes tipo decidido",
+        [registro_id, registro_id])
+    q.incluir("modelos", """
+        SELECT m.id,m.nome_modelo,o.nome AS fabricante,m.tecnologia_id,
+               m.registro_aprovacao_inmetro,m.portaria_aprovacao_modelo
+        FROM MODELO_EQUIPAMENTO m LEFT JOIN ORGANIZACAO o ON o.id=m.fabricante_id
+        WHERE m.id IN (SELECT modelo_id FROM candidatos) OR m.id=?
+    """, "id nome_modelo fabricante tecnologia_id registro_aprovacao_inmetro portaria_aprovacao_modelo", [modelo_id])
+    q.incluir("vinculos", """
+        SELECT v.equipamento_id,v.registro_id,v.decisao_id,r.identificador_na_fonte,rf.fonte_id,n.codigo AS natureza
+        FROM VINCULO_REGISTRO_EQUIPAMENTO v JOIN candidatos e ON e.id=v.equipamento_id
+        LEFT JOIN REGISTRO_FONTE r ON r.id=v.registro_id LEFT JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+        LEFT JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id LEFT JOIN FONTE f ON f.id=rf.fonte_id
+        LEFT JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
+    """, "equipamento_id registro_id decisao_id identificador_na_fonte fonte_id natureza")
+    if locais:
+        q.incluir("locais", """
+            SELECT i.equipamento_id,p.municipio_id,v.codigo,p.km FROM INSTALACAO i
+            JOIN candidatos e ON e.id=i.equipamento_id JOIN PONTO_FISCALIZACAO p ON p.id=i.ponto_id
+            JOIN VIA v ON v.id=p.via_id WHERE p.municipio_id IS NOT NULL AND p.km IS NOT NULL
+        """, "equipamento_id municipio_id codigo km")
+        # Só as bases antigas podem depender do marco no documento bruto.
+        q.incluir("legado", """
+            SELECT ve.equipamento_id,r.payload_original,p.municipio_id
+            FROM VINCULO_REGISTRO_EQUIPAMENTO ve JOIN candidatos e ON e.id=ve.equipamento_id
+            JOIN REGISTRO_FONTE_DETALHE r ON r.id=ve.registro_id
+            JOIN VINCULO_REGISTRO_PONTO vp ON vp.registro_id=r.id
+            JOIN PONTO_FISCALIZACAO p ON p.id=vp.ponto_id
+            WHERE ve.decisao_id IS NULL AND vp.decisao_id IS NULL AND p.municipio_id IS NOT NULL
+        """, "equipamento_id payload_original municipio_id")
+    linhas = q.executar()
+    modelos = {r["id"]: r for r in linhas["modelos"]}
+    vinculos = agrupar(linhas["vinculos"], "equipamento_id")
+    marcos = defaultdict(set)
+    for r in linhas["locais"]:
+        marcos[r["equipamento_id"]].add((r["municipio_id"],r["codigo"],r["km"]))
+    for r in linhas["legado"]:
         try:
-            bruto = json.loads(row[0])
+            bruto = json.loads(r["payload_original"])
         except (TypeError, ValueError):
             continue
         if isinstance(bruto, dict):
             marco = extrair(bruto.get('LocalVerificacao'))
             if marco:
-                locais.add((row[1], *marco))
-    return locais
+                marcos[r["equipamento_id"]].add((r["municipio_id"], *marco))
+    for r in linhas["equipamentos"]:
+        r["vinculos"] = vinculos[r["id"]]
+        r["locais"] = marcos[r["id"]]
+        r["oficial"] = {v["natureza"] for v in r["vinculos"] if v["decisao_id"] is None} == {"oficial"}
+    return linhas, modelos
 
 
-def compativeis(conn, a, b):
-    _, fa = _modelo(conn, a['modelo_id'])
-    _, fb = _modelo(conn, b['modelo_id'])
-    if not modelos_compativeis(conn, a['modelo_id'], b['modelo_id']):
+def _compativeis(modelos, a, b):
+    ma, mb = modelos.get(a["modelo_id"]), modelos.get(b["modelo_id"])
+    if not modelos_publicados_compativeis(ma, mb):
         return False
     for coluna in ('ano_fabricacao', 'observacoes'):
         if a[coluna] is not None and b[coluna] is not None and a[coluna] != b[coluna]:
             return False
-    if fa and fb and fa == fb:
-        return True
-    # Municipio + via + quilometro exatos, sem inferir local por proximidade.
-    return bool(_locais(conn, a['id']) & _locais(conn, b['id']))
-
-
-def _oficial_exclusivo(conn, eid):
-    naturezas = {r[0] for r in conn.execute("""SELECT n.codigo
-        FROM VINCULO_REGISTRO_EQUIPAMENTO v
-        LEFT JOIN REGISTRO_FONTE_DETALHE r ON r.id=v.registro_id
-        LEFT JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
-        LEFT JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
-        LEFT JOIN FONTE f ON f.id=rf.fonte_id
-        LEFT JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
-        WHERE v.equipamento_id=? AND v.decisao_id IS NULL""", (eid,))}
-    return naturezas == {'oficial'}
+    _, fa = _nome_e_fabricante(ma)
+    _, fb = _nome_e_fabricante(mb)
+    return bool((fa and fa == fb) or a["locais"] & b["locais"])
 
 
 def resolver(conn, fonte_id, registro_id, ponto_id, dados):
-    """Reaproveita apenas um candidato comprovado; ambiguos ficam separados."""
-    if not _oficial(conn, fonte_id) or not serie_valida(dados['numero_serie']):
+    """Reaproveita apenas um candidato comprovado. Ambíguos ficam separados."""
+    if not serie_valida(dados['numero_serie']):
         return None
-    tipo = db.scalar(conn, 'SELECT codigo FROM TIPO_RADAR WHERE id=?', (dados['tipo_radar_id'],))
-    if tipo in (None, 'desconhecido'):
-        return None
-    candidatos = db.query_all(conn, "SELECT * FROM EQUIPAMENTO WHERE "
-        "UPPER(TRIM(numero_serie))=UPPER(TRIM(?)) AND tipo_radar_id=? ORDER BY id",
-        (dados['numero_serie'], dados['tipo_radar_id']))
-    _, fabricante = _modelo(conn, dados['modelo_id'])
-    ponto = db.query_one(conn, 'SELECT * FROM PONTO_FISCALIZACAO WHERE id=?', (ponto_id,))
+    q = Leitura(conn)
+    q.definir("candidatos", """
+        SELECT e.* FROM EQUIPAMENTO e JOIN TIPO_RADAR t ON t.id=e.tipo_radar_id
+        WHERE UPPER(TRIM(e.numero_serie))=UPPER(TRIM(?)) AND e.tipo_radar_id=? AND t.codigo<>'desconhecido'
+          AND EXISTS (SELECT 1 FROM FONTE f JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
+                      WHERE f.id=? AND n.codigo='oficial')
+    """, [dados["numero_serie"], dados["tipo_radar_id"], fonte_id])
+    q.incluir("ponto", """SELECT p.municipio_id,v.codigo,p.km FROM PONTO_FISCALIZACAO p
+        JOIN VIA v ON v.id=p.via_id WHERE p.id=? AND p.municipio_id IS NOT NULL AND p.km IS NOT NULL""",
+        "municipio_id codigo km", [ponto_id])
+    linhas, modelos = _instrumentos(q, registro_id, dados["modelo_id"])
+    modelo = modelos.get(dados["modelo_id"])
+    _, fabricante = _nome_e_fabricante(modelo)
+    local = next(((p["municipio_id"],p["codigo"],p["km"]) for p in linhas["ponto"]), None)
     elegiveis = []
-    for c in candidatos:
-        if not _oficial_exclusivo(conn, c['id']) or _decidido(conn, c['id'], registro_id):
+    for c in linhas["equipamentos"]:
+        if not c["oficial"] or c["decidido"]:
             continue
-        _, outro_fabricante = _modelo(conn, c['modelo_id'])
-        if (not modelos_compativeis(conn, dados['modelo_id'], c['modelo_id'])
-                or (dados['ano_fabricacao'] is not None and c['ano_fabricacao'] is not None
-                    and dados['ano_fabricacao'] != c['ano_fabricacao'])):
-            # Colisao da serie: nao escolher arbitrariamente outro candidato.
+        outro = modelos.get(c["modelo_id"])
+        _, outro_fabricante = _nome_e_fabricante(outro)
+        if (not modelos_publicados_compativeis(modelo, outro)
+                or (dados["ano_fabricacao"] is not None and c["ano_fabricacao"] is not None
+                    and dados["ano_fabricacao"] != c["ano_fabricacao"])):
             return None
-        mesma_fabrica = fabricante and fabricante == outro_fabricante
-        via = db.scalar(conn, 'SELECT codigo FROM VIA WHERE id=?', (ponto['via_id'],)) if ponto else None
-        mesmo_local = (ponto and ponto['municipio_id'] is not None and via is not None
-                       and ponto['km'] is not None
-                       and (ponto['municipio_id'], via, ponto['km']) in _locais(conn, c['id']))
-        if mesma_fabrica or mesmo_local:
-            elegiveis.append(c['id'])
+        if (fabricante and fabricante == outro_fabricante) or local in c["locais"]:
+            elegiveis.append(c["id"])
     return elegiveis[0] if len(elegiveis) == 1 else None
 
 
@@ -177,28 +188,34 @@ def complementar_cadastro(conn, fonte_id, registro_id, ponto_id, identificador_i
     locais ou publicacoes de outro codigo/orgao. Series divergentes continuam
     sendo equipamentos distintos (possivel substituicao).
     """
-    if not anterior or identificador_id is None or not _oficial(conn, fonte_id):
+    if not anterior or identificador_id is None:
         return None
     if any(anterior[k] is None or local[k] is None for k in ("municipio_id", "via_id", "km")):
         return None
     if (anterior["municipio_id"] != local["municipio_id"] or anterior["via_id"] != local["via_id"]
             or not math.isclose(anterior["km"], local["km"], abs_tol=0.000001, rel_tol=0)):
         return None
-    codigo = db.scalar(conn, "SELECT valor FROM IDENTIFICADOR_EXTERNO WHERE id=?", (identificador_id,))
-    rows = db.query_all(conn, "SELECT e.* FROM EQUIPAMENTO e JOIN INSTALACAO i ON i.equipamento_id=e.id "
-                       "WHERE i.ponto_id=?", (ponto_id,))
+    q = Leitura(conn)
+    q.definir("candidatos", """SELECT e.* FROM EQUIPAMENTO e JOIN INSTALACAO i ON i.equipamento_id=e.id
+        WHERE i.ponto_id=? AND EXISTS (SELECT 1 FROM FONTE f JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
+                                      WHERE f.id=? AND n.codigo='oficial')""", [ponto_id, fonte_id])
+    q.incluir("criterios", """
+        SELECT (SELECT valor FROM IDENTIFICADOR_EXTERNO WHERE id=?) AS codigo,
+            EXISTS(SELECT 1 FROM INSTALACAO i JOIN candidatos e ON i.equipamento_id=e.id WHERE i.ponto_id<>?) AS outros,
+            EXISTS(SELECT 1 FROM VERIFICACAO_METROLOGICA v JOIN candidatos e ON v.equipamento_id=e.id) AS laudos
+    """, "codigo outros laudos", [identificador_id,ponto_id])
+    linhas, modelos = _instrumentos(q, registro_id, dados["modelo_id"], locais=False)
+    criterios = linhas["criterios"][0]
+    codigo, rows = criterios["codigo"], linhas["equipamentos"]
     if len(rows) != 1:
         return None
     row = rows[0]
     a, b = str(row["numero_serie"] or "").strip().upper(), str(dados["numero_serie"] or "").strip().upper()
     if (a and b and a != b) or row["tipo_radar_id"] != dados["tipo_radar_id"]:
         return None
-    if not modelos_compativeis(conn, row["modelo_id"], dados["modelo_id"]) or _decidido(conn, row["id"], registro_id):
+    if row["decidido"] or not modelos_publicados_compativeis(modelos.get(row["modelo_id"]), modelos.get(dados["modelo_id"])):
         return None
-    origens = db.query_all(conn, "SELECT r.identificador_na_fonte, rf.fonte_id, v.decisao_id "
-        "FROM VINCULO_REGISTRO_EQUIPAMENTO v JOIN REGISTRO_FONTE_DETALHE r ON r.id=v.registro_id "
-        "JOIN ARTEFATO_COLETA ar ON ar.id=r.artefato_id JOIN RECURSO_FONTE rf ON rf.id=ar.recurso_id "
-        "WHERE v.equipamento_id=?", (row["id"],))
+    origens = row["vinculos"]
     do_orgao = [o for o in origens if o["fonte_id"] == fonte_id]
     if not do_orgao or any(o["decisao_id"] is not None
                          or str(o["identificador_na_fonte"] or "").strip().upper() != codigo for o in do_orgao):
@@ -206,12 +223,10 @@ def complementar_cadastro(conn, fonte_id, registro_id, ponto_id, identificador_i
     # Republicacao mais pobre preserva a relacao instalada conhecida, inclusive
     # quando o Inmetro ja corroborou o instrumento em seu proprio ponto.
     if a and not b:
-        return row["id"] if _oficial_exclusivo(conn, row["id"]) else None
+        return row["id"] if row["oficial"] else None
     if any(o["fonte_id"] != fonte_id or o["decisao_id"] is not None for o in origens):
         return None
-    if db.scalar(conn, "SELECT 1 FROM INSTALACAO WHERE equipamento_id=? AND ponto_id<>? LIMIT 1", (row["id"], ponto_id)):
-        return None
-    if not a and db.scalar(conn, "SELECT 1 FROM VERIFICACAO_METROLOGICA WHERE equipamento_id=? LIMIT 1", (row["id"],)):
+    if criterios["outros"] or (not a and criterios["laudos"]):
         return None
     return row["id"]
 
@@ -222,39 +237,40 @@ def reconciliar(conn):
     Nao apaga publicacoes, pontos, instalacoes, documentos ou verificacoes.
     Decisoes humanas e grupos ambiguos ficam pendentes para revisao.
     """
-    grupos = db.query_all(conn, """SELECT UPPER(TRIM(numero_serie)) AS serie, tipo_radar_id
-        FROM EQUIPAMENTO GROUP BY UPPER(TRIM(numero_serie)), tipo_radar_id HAVING COUNT(*)>1""")
+    q = Leitura(conn)
+    q.definir("candidatos", """SELECT * FROM (
+        SELECT e.*,COUNT(*) OVER (PARTITION BY UPPER(TRIM(numero_serie)),tipo_radar_id) AS n
+        FROM EQUIPAMENTO e) repetidos WHERE n>1""")
+    linhas, modelos = _instrumentos(q)
+    grupos = {}
+    for r in linhas["equipamentos"]:
+        grupos.setdefault((r["serie"], r["tipo_radar_id"]), []).append(r)
     res = {'grupos': len(grupos), 'equipamentos_reconciliados': 0, 'grupos_pendentes': 0}
-    for g in grupos:
-        rows = db.query_all(conn, "SELECT * FROM EQUIPAMENTO WHERE UPPER(TRIM(numero_serie))=? "
-                            "AND tipo_radar_id=? ORDER BY id", (g['serie'], g['tipo_radar_id']))
-        if (not serie_valida(g['serie'])
-                or db.scalar(conn, 'SELECT codigo FROM TIPO_RADAR WHERE id=?', (g['tipo_radar_id'],)) == 'desconhecido'
-                or any(not _oficial_exclusivo(conn, r['id']) or _decidido(conn, r['id']) for r in rows)
-                or any(not compativeis(conn, a, b) for i, a in enumerate(rows) for b in rows[i+1:])):
+    for (serie, _), rows in grupos.items():
+        if (not serie_valida(serie) or rows[0]["tipo"] == "desconhecido"
+                or any(not r["oficial"] or r["decidido"] for r in rows)
+                or any(not _compativeis(modelos, a, b) for i, a in enumerate(rows) for b in rows[i+1:])):
             res['grupos_pendentes'] += 1
             continue
-        registros = [r[0] for row in rows for r in conn.execute(
-            'SELECT registro_id FROM VINCULO_REGISTRO_EQUIPAMENTO WHERE equipamento_id=?', (row['id'],))]
+        registros = [v["registro_id"] for row in rows for v in row["vinculos"]]
         if len(registros) != len(set(registros)):
             res['grupos_pendentes'] += 1
             continue
         canonico = rows[0]['id']
+        modelo = rows[0]['modelo_id']
         for r in rows[1:]:
             antigo = r['id']
             for tabela in ('INSTALACAO', 'IDENTIFICADOR_EQUIPAMENTO', 'VERIFICACAO_METROLOGICA',
                            'OBSERVACAO_TRAFEGO', 'OBSERVACAO_TRAFEGO_SEM_LOCAL', 'DECISAO_VALOR_CANONICO'):
                 conn.execute('UPDATE %s SET equipamento_id=? WHERE equipamento_id=?' % tabela, (canonico, antigo))
-            for tabela in ('DOCUMENTO_EQUIPAMENTO', 'OPERACAO_EQUIPAMENTO', 'VINCULO_REGISTRO_EQUIPAMENTO'):
-                colunas = db.colunas(conn, tabela)
-                for vinculo in db.query_all(conn, 'SELECT * FROM %s WHERE equipamento_id=?' % tabela, (antigo,)):
-                    dados = dict(vinculo)
-                    dados['equipamento_id'] = canonico
-                    cols = ','.join(colunas)
-                    conn.execute('INSERT OR IGNORE INTO %s (%s) VALUES (%s)' % (tabela, cols, ','.join('?' for _ in colunas)),
-                                 [dados[c] for c in colunas])
+            for tabela, campos in (("DOCUMENTO_EQUIPAMENTO","documento_id"),
+                                   ("OPERACAO_EQUIPAMENTO","operacao_id"),
+                                   ("VINCULO_REGISTRO_EQUIPAMENTO","registro_id,confianca,decisao_id")):
+                conn.execute(f"""INSERT INTO {tabela}(equipamento_id,{campos})
+                    SELECT ?,{campos} FROM {tabela} WHERE equipamento_id=? ON CONFLICT DO NOTHING""",
+                    (canonico, antigo))
                 conn.execute('DELETE FROM %s WHERE equipamento_id=?' % tabela, (antigo,))
-            modelo = modelo_complementado(conn, db.scalar(conn, 'SELECT modelo_id FROM EQUIPAMENTO WHERE id=?', (canonico,)), r['modelo_id'])
+            modelo = _complementado(modelos, modelo, r["modelo_id"])
             conn.execute('UPDATE EQUIPAMENTO SET modelo_id=?, '
                          'ano_fabricacao=COALESCE(ano_fabricacao,?), observacoes=COALESCE(observacoes,?) WHERE id=?',
                          (modelo, r['ano_fabricacao'], r['observacoes'], canonico))

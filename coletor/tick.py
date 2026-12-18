@@ -19,7 +19,7 @@ import importlib
 import json
 import os
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -59,33 +59,35 @@ def _historicos_da_agenda(conn, itens):
     classes = {chave: item["conector"] for chave, item in itens.items()}
     pares = {chave: (cls.FONTE["nome"], cls.RECURSO["nome"]) for chave, cls in classes.items()}
     frequencias = Counter(pares.values())
-    cadastrados = {(r["fonte"], r["recurso"]): r["id"] for r in conn.execute("""
-        SELECT f.nome AS fonte, rf.nome AS recurso, rf.id FROM RECURSO_FONTE rf
-        JOIN FONTE f ON f.id=rf.fonte_id
-    """)}
-    recursos = {}
-    for chave, par in pares.items():
-        # Cadastros novos, conectores com atualização própria e recursos
-        # partilhados ainda seguem o fluxo que consulta o estado na hora.
-        if (frequencias[par] == 1 and par in cadastrados
-                and classes[chave].garantir_referencias is ColetorBase.garantir_referencias):
-            recursos[chave] = cadastrados[par]
+    # Recursos partilhados ou atualizados pelo próprio conector podem mudar
+    # no meio da rodada. Os demais compartilham uma leitura da agenda.
+    entradas = [(chave, *par) for chave, par in pares.items()
+                if frequencias[par] == 1
+                and classes[chave].garantir_referencias is ColetorBase.garantir_referencias]
+    if not entradas:
+        return {}
+    valores = ",".join("(?,?,?)" for _ in entradas)
+    sql = f"""WITH agenda(chave, fonte, recurso) AS (VALUES {valores}),
+        recursos AS (
+            SELECT a.chave, rf.id FROM agenda a JOIN FONTE f ON f.nome=a.fonte
+            JOIN RECURSO_FONTE rf ON rf.fonte_id=f.id AND rf.nome=a.recurso
+        )
+        SELECT r.chave, r.id AS recurso_id, e.status, e.iniciada_em, e.id AS execucao
+        FROM recursos r LEFT JOIN """
     if dbmod.e_postgres(conn):
-        sql = """SELECT rf.id AS recurso_id, e.status, e.iniciada_em
-            FROM RECURSO_FONTE rf JOIN LATERAL (
-                SELECT status, iniciada_em, id FROM EXECUCAO_COLETA
-                WHERE recurso_id=rf.id ORDER BY id DESC LIMIT 10
-            ) e ON TRUE WHERE rf.id IN ({ids}) ORDER BY rf.id, e.id DESC"""
+        sql += """LATERAL (SELECT status, iniciada_em, id FROM EXECUCAO_COLETA
+                  WHERE recurso_id=r.id ORDER BY id DESC LIMIT 10) e ON TRUE"""
     else:
-        sql = """SELECT recurso_id, status, iniciada_em FROM (
-                SELECT recurso_id, status, iniciada_em,
-                       ROW_NUMBER() OVER (PARTITION BY recurso_id ORDER BY id DESC) AS ordem
-                FROM EXECUCAO_COLETA WHERE recurso_id IN ({ids})
-            ) historico WHERE ordem<=10 ORDER BY recurso_id, ordem"""
-    historicos = defaultdict(list)
-    for row in dbmod.consultar_ids(conn, sql, recursos.values()):
-        historicos[row["recurso_id"]].append(row)
-    return {chave: (rid, historicos[rid]) for chave, rid in recursos.items()}
+        sql += """(SELECT recurso_id, status, iniciada_em, id,
+                  ROW_NUMBER() OVER (PARTITION BY recurso_id ORDER BY id DESC) AS ordem
+                  FROM EXECUCAO_COLETA WHERE recurso_id IN (SELECT id FROM recursos)
+                  ) e ON e.recurso_id=r.id AND e.ordem<=10"""
+    resultado = {}
+    for row in conn.execute(sql + " ORDER BY r.id, e.id DESC", [v for entrada in entradas for v in entrada]):
+        _, historico = resultado.setdefault(row["chave"], (row["recurso_id"], []))
+        if row["execucao"] is not None:
+            historico.append(row)
+    return resultado
 
 
 def espera_s(intervalo_s, hist):

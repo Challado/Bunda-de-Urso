@@ -203,9 +203,8 @@ faixa e ponto.
 
 `IDENTIDADE_PONTO` e `IDENTIDADE_EQUIPAMENTO` calculam componentes conexos das
 decisões vigentes aplicadas. A preferência é o menor ID com vínculo original
-de fonte oficial, seguido do menor ID do componente. A API executa a mesma
-recursão com sementes nos pontos solicitados ou que podem afetar o filtro e
-a paginação. Os aliases legados ganham uma resolução pública em
+de fonte oficial, seguido do menor ID do componente. A API reutiliza essas views no mesmo comando que aplica os filtros,
+calcula os totais e seleciona as relações da página. Os aliases legados ganham uma resolução pública em
 `IDENTIDADE_EQUIPAMENTO_PUBLICA`. `SEPARACAO_PONTO` e
 `SEPARACAO_EQUIPAMENTO` leem os pares registrados nas decisões vigentes.
 
@@ -220,3 +219,43 @@ contribuíram dados para o canônico. O coletor atualiza a view na mesma conexã
 depois de confirmar o snapshot. A leitura usa a view comum quando o snapshot
 da materialização está desatualizado ou há alterações ou transições de vigência
 registradas desde sua atualização. No SQLite a leitura usa SQL ao vivo.
+
+## Revisão das chaves e do contrato de leitura na migração 0029
+
+A comparação dos catálogos instalados encontrou as mesmas 108 chaves
+primárias, incluindo a ordem das colunas, nos dois motores. A migração
+0029 faz a PK textual `TRASEIRO_INSTANCIA.uuid` rejeitar nulos também no
+SQLite. `api_url` continua chave candidata. Uma base inconsistente exige
+correção do UUID de origem. A migração interrompe a transação e preserva os
+dados se encontrar um UUID nulo. No PostgreSQL, a trava concorrente usa o
+hash do registro nativo `(origem, tipo, chave)`. A verificação de unicidade
+continua comparando os valores originais.
+
+- **1FN**. Documentos, verificações e faixas retornam uma linha por fato.
+  As listas da API são projeções do programa. A mudança não acrescenta
+  coleções persistidas ao modelo canônico.
+- **2FN**. Das 25 PKs compostas, 17 contêm todos os atributos da relação.
+  Nas demais, a ordem do vértice só identifica uma posição dentro do trecho.
+  O fim da recorrência depende da recorrência, dia e início. Nas quatro
+  relações de vínculo, a confiança e a decisão qualificam o par de registro
+  e entidade. A chave de coleta depende da fonte para identificar um ponto.
+  A avaliação depende do candidato e do escopo para determinar nível e nota.
+- **3FN**. O recurso de um snapshot vem do artefato. A UF municipal vem do
+  cadastro do município. A UF declarada sem município é evidência da fonte.
+  O ponto de uma faixa vem da própria faixa. A identidade efetiva e o estado
+  de avaliação decorrem das relações e decisões registradas. O novo SQL não
+  grava resultados derivados nessas tabelas.
+
+O catálogo verifica estrutura e chaves declaradas. Uma dependência de negócio
+não declarada exige análise semântica. A revisão não certifica automaticamente
+todas as dependências possíveis. Documentos de origem preservados para
+auditoria e a leitura de marcos legados do Inmetro continuam separados dos
+formatos de resposta.
+
+As relações independentes de uma consulta compartilham CTEs e retornam
+blocos identificados por seção via `UNION ALL`. Assim, duas faixas e três
+documentos não viram seis combinações. O PostgreSQL transporta colunas em
+registros binários nativos. O SQLite conserva os números em colunas e completa
+as seções mais curtas com nulos. Em ambos, somente o programa serializa a
+resposta. O painel estadual usa o último ID exibido como chave de continuidade.
+Nas consultas com cursor de posição, o SQL aplica `LIMIT` e `OFFSET`.

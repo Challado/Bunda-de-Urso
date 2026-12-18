@@ -77,15 +77,20 @@ def api_local():
     return url_publica(caminhos.valor('web','origem')[0].rstrip('/')+('/'+prefixo if prefixo else '')+'/api.pse?rota=%2Fapi%2Fv1%2Fintercambio%2Ftrocar',api=True)
 
 def identidade(conn):
-    gov.garantir_esquema(conn)
-    row=conn.execute('SELECT uuid FROM TRASEIRO_LOCAL WHERE singleton=1').fetchone()
+    if not dbmod.publicacao(conn):
+        gov.garantir_esquema(conn)
+    row=conn.execute('SELECT uuid,aviso_hash,aviso_em FROM TRASEIRO_LOCAL WHERE singleton=1').fetchone()
     if row is None:
         conn.execute('INSERT OR IGNORE INTO TRASEIRO_LOCAL(singleton,uuid,criado_em) VALUES(1,?,?)',(str(uuid.uuid4()),agora()))
         conn.execute('INSERT OR IGNORE INTO TRASEIRO_PONTO_PENDENTE(ponto_id) SELECT id FROM PONTO_FISCALIZACAO')
         conn.commit()
-        row=conn.execute('SELECT uuid FROM TRASEIRO_LOCAL WHERE singleton=1').fetchone()
+        row=conn.execute('SELECT uuid,aviso_hash,aviso_em FROM TRASEIRO_LOCAL WHERE singleton=1').fetchone()
+    return _identidade_local(conn, row)
+
+
+def _identidade_local(conn, row):
     return {'uuid':row['uuid'],'nome':caminhos.valor('traseiro','nome')[0],'api_url':api_local(),'protocolo':dict(PROTOCOLO),'aplicacao':'Radar Brasil / TRASEIRO DE URSO',
-            'capacidades':{'tipos_evento':list(TIPOS)},'configuracao':informacoes(conn)}
+            'capacidades':{'tipos_evento':list(TIPOS)},'configuracao':informacoes(conn, row)}
 
 def validar_informacoes(doc):
     try:
@@ -93,14 +98,15 @@ def validar_informacoes(doc):
     except intercambio.ErroIntercambio as exc:
         erro(422,'informacoes_invalidas',str(exc))
 
-def informacoes(conn):
+def informacoes(conn, row=None):
     cfg={k:numero(k) for k in ('intervalo_segundos','lote','max_bytes')}
     cfg['max_bytes']=min(cfg['max_bytes'],caminhos.inteiro('api','max_body'))
     parada={k:numero(k) for k in ('parada_programada','parar_em_segundos','retornar_em_segundos')}
     if parada['parada_programada'] not in (0,1) or min(parada['parar_em_segundos'],parada['retornar_em_segundos'])<0 or (not parada['parada_programada'] and (parada['parar_em_segundos'] or parada['retornar_em_segundos'])) or (parada['parada_programada'] and parada['retornar_em_segundos'] and parada['retornar_em_segundos']<=parada['parar_em_segundos']):
         erro(503,'configuracao_invalida','Programacao de parada invalida no radar.conf; ao cancelar, zere os prazos.')
     assinatura=hashlib.sha256(json_doc(parada).encode()).hexdigest()
-    row=conn.execute('SELECT aviso_hash,aviso_em FROM TRASEIRO_LOCAL WHERE singleton=1').fetchone()
+    if row is None:
+        row=conn.execute('SELECT aviso_hash,aviso_em FROM TRASEIRO_LOCAL WHERE singleton=1').fetchone()
     if row['aviso_hash']!=assinatura:
         instante=datetime.datetime.now(datetime.timezone.utc).isoformat()
         conn.execute('UPDATE TRASEIRO_LOCAL SET aviso_hash=?,aviso_em=? WHERE singleton=1',(assinatura,instante)); conn.commit()
@@ -332,8 +338,22 @@ def receber(conn,eventos,via):
     return {'recebidos':len(docs),'novos':novos,'repetidos':len(docs)-novos}
 
 @gravacao
-def publicar(conn,tipo,chave,documento,acao='publicar',catalogar=True):
+def publicar(conn,tipo,chave,documento,acao='publicar',catalogar=True, *, _origem=None):
     tipo={'radar':TIPO_RADAR,'fonte':TIPO_FONTE}.get(tipo,tipo)
+    if _origem is not None and not catalogar:
+        doc=validar_evento({'uuid':str(uuid.uuid4()),'origem':_origem,'tipo':tipo,'chave':chave,
+                           'revisao':1,'acao':acao,'documento':documento})
+        texto=json_doc(documento)
+        # O evento só existe se mudar a publicação. A revisão é decidida na escrita.
+        conn.execute("""
+            INSERT INTO TRASEIRO_EVENTO(uuid,origem,tipo,chave,revisao,acao,documento,recebido_em)
+            SELECT ?,?,?,?,COALESCE(e.revisao,0)+1,?,?,? FROM (SELECT 1) base
+            LEFT JOIN (SELECT revisao,acao,documento FROM TRASEIRO_EVENTO
+                       WHERE origem=? AND tipo=? AND chave=? ORDER BY revisao DESC LIMIT 1) e ON 1=1
+            WHERE e.revisao IS NULL OR e.acao<>? OR e.documento<>?
+        """,(doc["uuid"],_origem,tipo,chave,acao,texto,agora(),_origem,tipo,chave,acao,texto))
+        conn.commit()
+        return
     local=identidade(conn)['uuid']
     anterior=conn.execute('SELECT * FROM TRASEIRO_EVENTO WHERE origem=? AND tipo=? AND chave=? ORDER BY revisao DESC LIMIT 1',(local,tipo,chave)).fetchone()
     if anterior and anterior['acao']==acao and json.loads(anterior['documento'])==documento:
@@ -352,8 +372,9 @@ def pagina(conn,depois=0,limite=None,max_bytes=None,tipos=None):
     if type(depois) is not int or depois<0 or (limite is not None and (type(limite) is not int or limite<0)):
         erro(422,'cursor_invalido','Cursor e limite devem ser inteiros não negativos.')
     teto = numero('lote') if limite is None else min(numero('lote'), limite)
-    candidatos=conn.execute('SELECT * FROM TRASEIRO_EVENTO WHERE seq>? ORDER BY seq LIMIT ?',
-                            (depois, dbmod.limite_sql(conn, teto)))
+    candidatos=conn.execute("""SELECT e.*, (SELECT MAX(seq) FROM TRASEIRO_EVENTO) AS ultimo
+        FROM TRASEIRO_EVENTO e WHERE e.seq>? ORDER BY e.seq""" + (" LIMIT ?" if teto else ""),
+        (depois,teto) if teto else (depois,))
     rows=[]; tamanho=0
     for row in candidatos:
         n=len(json_doc(_envelope(row)).encode())+1
@@ -362,35 +383,55 @@ def pagina(conn,depois=0,limite=None,max_bytes=None,tipos=None):
                 erro(413,'limite_remoto_pequeno','Um evento nao cabe no limite de bytes negociado.')
             break
         rows.append(row); tamanho+=n
-    return {'eventos':[_envelope(r) for r in rows if tipos is None or r['tipo'] in tipos],'cursor':rows[-1]['seq'] if rows else depois,'mais':bool(rows and dbmod.scalar(conn,'SELECT 1 FROM TRASEIRO_EVENTO WHERE seq>? LIMIT 1',(rows[-1]['seq'],)))}
+    return {'eventos':[_envelope(r) for r in rows if tipos is None or r['tipo'] in tipos],'cursor':rows[-1]['seq'] if rows else depois,'mais':bool(rows and rows[-1]['seq'] < rows[-1]['ultimo'])}
 
 def exportar_pontos(conn):
     from . import consultas
-    identidade(conn)
-    ids=[tuple(r) for r in conn.execute('SELECT ponto_id,revisao FROM TRASEIRO_PONTO_PENDENTE ORDER BY ponto_id LIMIT ?',(numero('lote'),))]
+    from .leitura_sql import Leitura
+    q = Leitura(conn)
+    consultas._identidades(q, True)
+    q.definir("fila", """SELECT f.ponto_id,f.revisao,p.removido_em,p.verificacao_status,
+        EXISTS(SELECT 1 FROM TRASEIRO_CADASTRO c WHERE c.ponto_id=f.ponto_id) AS externo
+        FROM TRASEIRO_PONTO_PENDENTE f LEFT JOIN PONTO_FISCALIZACAO p ON p.id=f.ponto_id
+        ORDER BY f.ponto_id LIMIT ?""", [numero("lote")])
+    q.incluir("local", "SELECT uuid FROM TRASEIRO_LOCAL WHERE singleton=1", "uuid")
+    q.incluir("fila", "SELECT * FROM fila ORDER BY ponto_id",
+              "ponto_id revisao removido_em verificacao_status externo")
+    filtros = ["p.id IN (SELECT ponto_id FROM fila WHERE NOT externo)", *consultas._visibilidade(True)]
+    consultas._resolver_pontos(q, filtros, [], True, auditar=True)
+    q.definir("pagina", "SELECT DISTINCT id,NULL AS distancia FROM resolvidos WHERE id IS NOT NULL")
+    q.incluir("resolvidos", "SELECT original,id FROM resolvidos", "original id")
+    consultas._incluir_pontos(q, True, False)
+    linhas = q.executar()
+    if not linhas["local"]:
+        identidade(conn)
+        return exportar_pontos(conn)
+    local = linhas["local"][0]["uuid"]
+    visao = consultas._Identidades(linhas)
+    pontos = {r["id"]:r for r in consultas._formatar_pontos(
+        linhas, visao, consultas._formatar_instrumentos(linhas, visao))}
+    mapa = {r["original"]:pontos.get("P-" + str(r["id"])) for r in linhas["resolvidos"]}
     enviados=0
-    for pid,revisao in ids:
-        if not dbmod.scalar(conn,'SELECT 1 FROM TRASEIRO_CADASTRO WHERE ponto_id=?',(pid,)):
-            row=conn.execute('SELECT removido_em,verificacao_status FROM PONTO_FISCALIZACAO WHERE id=?',(pid,)).fetchone()
-            if row is not None:
-                if row['removido_em'] or row['verificacao_status']=='desabilitado':
-                    publicar(conn,'radar','P-'+str(pid),{},'retirar',catalogar=False)
-                else:
-                    p=consultas.buscar_ponto_por_id(conn,pid)
-                    if p:
-                        loc=p.get('localizacao') or {}
-                        doc={k:loc[k] for k in ('latitude','longitude','uf','municipio','km','tipo_pista') if loc.get(k) is not None}
-                        doc['municipio_ibge']=loc.get('codigo_ibge'); doc['via']=(loc.get('via') or {}).get('codigo')
-                        if p.get('faixas'):
-                            doc['sentido']=p['faixas'][0].get('sentido')
-                        for k in ('leves','pesados'):
-                            doc['velocidade_'+k]=p.get('velocidade_'+k+'_kmh')
-                        for l in p.get('limites_velocidade') or []:
-                            if l.get('categoria_veiculo')=='geral':
-                                doc['velocidade_geral']=l.get('velocidade_kmh')
-                        doc={k:v for k,v in doc.items() if v is not None}
-                        if gov.validar_minimo(doc) is None:
-                            publicar(conn,'radar','P-'+str(pid),doc,catalogar=False); enviados+=1
+    for row in linhas["fila"]:
+        pid, revisao = row["ponto_id"], row["revisao"]
+        p = mapa.get(pid)
+        if not row["externo"] and (row["removido_em"] or row["verificacao_status"]=="desabilitado"):
+            publicar(conn,'radar','P-'+str(pid),{},'retirar',catalogar=False, _origem=local)
+        elif p:
+            loc=p.get('localizacao') or {}
+            doc={k:loc[k] for k in ('latitude','longitude','uf','municipio','km','tipo_pista') if loc.get(k) is not None}
+            doc['municipio_ibge']=loc.get('codigo_ibge'); doc['via']=(loc.get('via') or {}).get('codigo')
+            if p.get('faixas'):
+                doc['sentido']=p['faixas'][0].get('sentido')
+            for k in ('leves','pesados'):
+                doc['velocidade_'+k]=p.get('velocidade_'+k+'_kmh')
+            for l in p.get('limites_velocidade') or []:
+                if l.get('categoria_veiculo')=='geral':
+                    doc['velocidade_geral']=l.get('velocidade_kmh')
+            doc={k:v for k,v in doc.items() if v is not None}
+            if gov.validar_minimo(doc) is None:
+                publicar(conn,'radar','P-'+str(pid),doc,catalogar=False, _origem=local)
+                enviados+=1
         # Coleta e rede rodam separadas: uma mudanca durante o envio fica na fila.
         conn.execute('DELETE FROM TRASEIRO_PONTO_PENDENTE WHERE ponto_id=? AND revisao=?',(pid,revisao))
     conn.commit()
@@ -478,12 +519,20 @@ def ativar_fonte(conn,fonte_id,ativo,ctx,evento_id):
     conn.commit()
 
 def status(conn):
-    local=identidade(conn)
+    from .leitura_sql import Leitura
+    q = Leitura(conn)
+    q.incluir("local", "SELECT uuid,aviso_hash,aviso_em FROM TRASEIRO_LOCAL WHERE singleton=1",
+              "uuid aviso_hash aviso_em")
+    q.incluir("pares","SELECT * FROM TRASEIRO_INSTANCIA ORDER BY nome",
+              "uuid api_url nome aplicacao estado criado_em ultimo_contato ultima_tentativa falhas "
+              "cursor_entrada cursor_saida ultimo_erro intervalo_segundos lote max_bytes parada_anunciada "
+              "anuncio_id pausa_inicio pausa_fim ultima_consulta_recebida")
+    q.incluir("totais", """SELECT (SELECT COUNT(*) FROM TRASEIRO_CADASTRO WHERE estado='pendente') AS pendentes,
+        (SELECT COUNT(*) FROM TRASEIRO_EVENTO) AS eventos, (SELECT COUNT(*) FROM TRASEIRO_FONTE) AS fontes,
+        (SELECT COUNT(*) FROM TRASEIRO_PONTO_PENDENTE) AS outbox""", "pendentes eventos fontes outbox")
+    linhas = q.executar()
+    local = _identidade_local(conn, linhas["local"][0]) if linhas["local"] else identidade(conn)
     return {'identidade':local,'habilitado':habilitado(),'acesso':caminhos.valor('traseiro','acesso')[0],
         'inatividade_tipo':caminhos.valor('traseiro','inatividade_tipo')[0],
         'inatividade_numero':numero('inatividade_numero'),
-        'instancias':[dict(r) for r in conn.execute('SELECT * FROM TRASEIRO_INSTANCIA ORDER BY nome')],
-        'pendentes':dbmod.scalar(conn,"SELECT COUNT(*) FROM TRASEIRO_CADASTRO WHERE estado='pendente'"),
-        'eventos':dbmod.scalar(conn,'SELECT COUNT(*) FROM TRASEIRO_EVENTO'),
-        'fontes':dbmod.scalar(conn,'SELECT COUNT(*) FROM TRASEIRO_FONTE'),
-        'outbox':dbmod.scalar(conn,'SELECT COUNT(*) FROM TRASEIRO_PONTO_PENDENTE')}
+        'instancias':linhas["pares"], **linhas["totais"][0]}

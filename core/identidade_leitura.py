@@ -17,19 +17,12 @@ class IdentidadeSQL:
     def _consultar(self, sql, ids):
         if not ids:
             return
-        if db.e_postgres(self.conn):
-            entrada = "SELECT unnest(CAST(? AS BIGINT[])) AS id"
-            yield from self.conn.execute(sql.format(entrada=entrada), (sorted(ids),))
-        else:
-            entrada = "SELECT column1 AS id FROM (VALUES {ids})"
-            for inicio in range(0, len(ids), 500):
-                lote = sorted(ids)[inicio:inicio+500]
-                args = ",".join("(?)" for _ in lote)
-                yield from self.conn.execute(sql.format(entrada=entrada.format(ids=args)), lote)
+        entrada, valores = db.entrada_ids(self.conn, ids)
+        yield from self.conn.execute(sql.format(entrada=entrada), valores)
 
     def precarregar(self, tipo, ids):
         mapa, grupos = self._mapas[tipo], self._grupos[tipo]
-        pendentes = {i for i in ids if i is not None} - mapa.keys()
+        pendentes = {i for i in ids if i is not None and i not in mapa}
         if not pendentes:
             return
         legados = self._legados(tipo)
@@ -73,7 +66,7 @@ class IdentidadeSQL:
         ids = set(ids)
         self.precarregar(tipo, ids)
         cache = self._separacoes[tipo]
-        pendentes = {self.canonico(tipo, eid) for eid in ids} - cache.keys()
+        pendentes = {cid for cid in (self.canonico(tipo, eid) for eid in ids) if cid not in cache}
         if not pendentes:
             return
         origens = {membro: cid for cid in pendentes for membro in self._grupos[tipo].get(cid, [cid])}

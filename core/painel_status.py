@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .leitura_sql import Leitura
 from . import atualizacoes, caminhos, cobertura_sql, db, fontes_auxiliares, governanca
 from .domains import UFS
 
@@ -28,7 +29,8 @@ _CONTADORES = dict.fromkeys(("total", *ESFERAS, "municipios_com_pontos",
 
 
 def _sql_base(conn, hoje, uf=None):
-    clausulas, params = governanca.clausulas_consulta(conn)
+    from .consultas import _visibilidade
+    clausulas, params = _visibilidade(db.publicacao(conn)), []
     sql = cobertura_sql.BASE.format(aliases=cobertura_sql.ALIASES, fontes=cobertura_sql.FONTES,
         visibilidade="WHERE " + " AND ".join(clausulas) if clausulas else "",
         filtro_uf="WHERE t.uf=?" if uf else "")
@@ -36,71 +38,87 @@ def _sql_base(conn, hoje, uf=None):
     return sql, [*params, *([uf] if uf else []), inmetro, hoje, hoje, inmetro]
 
 
-def _resumo(conn, hoje, publicada=False):
-    if publicada:
-        sql, params = "WITH pontos AS (SELECT * FROM COBERTURA_PONTO_PUBLICADA WHERE id=canonico_id)", ()
-    elif db.e_postgres(conn) or db.scalar(conn, """
-            SELECT 1 FROM sqlite_master WHERE type='view' AND name='COBERTURA_PONTO_ATUAL'
-    """):
-        sql, params = "WITH pontos AS (SELECT * FROM COBERTURA_PONTO_ATUAL)", ()
-    else:
-        sql, params = _sql_base(conn, hoje)
-    por_uf = {r["uf"]: {k: r[k] for k in _CONTADORES}
-              for r in conn.execute(sql + cobertura_sql.CONTAGEM, params)}
+def _resumo(rows):
+    por_uf = {r["uf"]: {k: r[k] for k in _CONTADORES} for r in rows}
     estados = [{"numero": i, "uf": sigla, "nome": NOMES[sigla],
                 **por_uf.get(sigla, _CONTADORES)} for i, (sigla, _) in enumerate(UFS, 1)]
     return {"estados": estados, "sem_uf": por_uf.get(None, _CONTADORES),
             "totais": {k: sum(r[k] for r in por_uf.values()) for k in _CONTADORES}}
 
 
-def _detalhe(conn, uf, limite, depois, hoje, publicada=False):
-    if publicada:
-        # A view registra pontos canônicos. O recorte recupera somente seus membros.
-        fontes = cobertura_sql.FONTES
-        sql = cobertura_sql.PUBLICADA_ESTADO.format(fontes=fontes)
-        # A cobertura histórica incluía vínculos de qualquer membro do grupo,
-        # mesmo se a marcação original não estiver visível no mapa.
-        inmetro = cobertura_sql.INMETRO
-        params = [uf, inmetro, hoje, hoje, inmetro]
+def _incluir_cobertura(q, nome, atual, params, publicada=None, parametros_publicados=()):
+    campos = ("uf " + " ".join(_CONTADORES)) if nome == "resumo" else cobertura_sql.CAMPOS_DETALHE
+    if q.postgres:
+        # A guarda de cada ramo é constante na instrução. O executor só
+        # percorre a cobertura ao vivo quando a publicação perdeu validade.
+        sql = f"""SELECT * FROM ({publicada}) pronta WHERE (SELECT ok FROM vigencia)
+                  UNION ALL SELECT * FROM ({atual}) viva WHERE NOT (SELECT ok FROM vigencia)"""
+        if nome == "detalhe":
+            sql = f'SELECT * FROM ({sql}) ordenada ORDER BY tipo,id,nome_ordem COLLATE "C"'
+        q.incluir(nome, sql, campos, [*parametros_publicados, *params])
     else:
-        sql, params = _sql_base(conn, hoje, uf)
-    postgres = db.e_postgres(conn)
-    obj = "json_build_object" if postgres else "json_object"
-    params.extend((depois, db.limite_sql(conn, limite + 1 if limite else 0)))
-    consulta = cobertura_sql.DETALHE.format(obj=obj, campos_fonte=cobertura_sql.CAMPOS_FONTE,
-        fonte=f"{obj}({cobertura_sql.CAMPOS_FONTE})", collation='"C"' if postgres else "BINARY")
+        q.incluir(nome, atual, campos, params)
+
+
+def _detalhe(rows):
     pontos, municipios, orgaos, fontes = {}, [], [], []
-    for row in conn.execute(sql + consulta, params):
-        tipo = row["tipo"]
-        dados = row["dados"]
-        if isinstance(dados, str):
-            dados = json.loads(dados)
+    proximo = None
+    campos = (*cobertura_sql.CAMPOS_PONTO.split(), "esfera", "classificacao")
+    for row in rows:
+        tipo, pid, nome = row["tipo"], row["id"], row["nome_ordem"]
         if tipo == "0":
-            pontos[row["id"]] = dict(dados, organizacoes=[], fontes=[])
+            pontos[pid] = {"id": f"P-{pid}", **{k: row[k] for k in campos},
+                           "organizacoes": [], "fontes": []}
         elif tipo == "1":
-            pontos[row["id"]]["organizacoes"].append(dados["nome"])
-        elif tipo == "2":
-            pontos[row["id"]]["fontes"].append(dados)
+            pontos[pid]["organizacoes"].append(nome)
+        elif tipo in ("2", "5"):
+            fonte = {"id": row["fonte_id"], "nome": nome, "esfera": row["esfera"],
+                     "url_institucional": row["url_institucional"], "natureza": row["natureza"],
+                     "organizacao": row["organizacao"]}
+            if tipo == "2":
+                pontos[pid]["fontes"].append(fonte)
+            else:
+                fontes.append(dict(fonte, pontos=row["quantidade"]))
+        elif tipo == "6":
+            proximo = pid
         else:
-            {"3": municipios, "4": orgaos, "5": fontes}[tipo].append(dados)
-    pagina = list(pontos.values())[:limite or None]
+            {"3": municipios, "4": orgaos}[tipo].append({"nome": nome, "pontos": row["quantidade"]})
     return dict(municipios=municipios, organizacoes=orgaos, fontes=atualizacoes.limpar(fontes),
-                pontos=atualizacoes.limpar(pagina),
-                proximo_depois=int(pagina[-1]["id"][2:]) if limite and len(pontos) > limite else None)
+                pontos=atualizacoes.limpar(list(pontos.values())), proximo_depois=proximo)
 
 
 def cobertura(conn, uf=None, limite=100, depois=0):
     if uf is not None and uf not in NOMES:
         raise ValueError("UF desconhecida")
     hoje = dt.datetime.now(dt.timezone.utc).isoformat()
-    publicada = db.e_postgres(conn) and db.scalar(conn, cobertura_sql.PUBLICACAO_VIGENTE)
-    resumo = _resumo(conn, hoje, publicada)
+    q = Leitura(conn)
+    if q.postgres:
+        q.definir("vigencia", cobertura_sql.PUBLICACAO_VIGENTE.strip() + " AS ok")
+    if q.postgres or getattr(conn, "cobertura", False):
+        atual, params = "WITH pontos AS (SELECT * FROM COBERTURA_PONTO_ATUAL)", []
+    else:
+        atual, params = _sql_base(conn, hoje)
+    publicada = "WITH pontos AS (SELECT * FROM COBERTURA_PONTO_PUBLICADA WHERE id=canonico_id)"
+    _incluir_cobertura(q, "resumo", atual + cobertura_sql.CONTAGEM, params,
+                       publicada + cobertura_sql.CONTAGEM)
+    if uf:
+        atual, params = _sql_base(conn, hoje, uf)
+        publicada = cobertura_sql.PUBLICADA_ESTADO.format(fontes=cobertura_sql.FONTES)
+        inmetro = cobertura_sql.INMETRO
+        consulta = cobertura_sql.DETALHE.format(
+            sem_ponto=", ".join("NULL" for _ in cobertura_sql.CAMPOS_PONTO.split()),
+            limite=" LIMIT ?" if limite else "", collation='"C"' if q.postgres else "BINARY")
+        pagina = [depois, limite] if limite else [depois]
+        _incluir_cobertura(q, "detalhe", atual + consulta, [*params, *pagina],
+                          publicada + consulta, [uf, inmetro, hoje, hoje, inmetro, *pagina])
+    linhas = q.executar()
+    resumo = _resumo(linhas["resumo"])
     resultado = {"gerado_em": atualizacoes.agora(), "criterio": REGRA,
                  "totais": resumo["totais"], "sem_uf": resumo["sem_uf"]}
     if uf is None:
         return dict(resultado, estados=resumo["estados"])
     estado = next(e for e in resumo["estados"] if e["uf"] == uf)
-    return dict(resultado, estado=estado, **_detalhe(conn, uf, limite, depois, hoje, publicada))
+    return dict(resultado, estado=estado, **_detalhe(linhas["detalhe"]))
 
 
 @lru_cache(maxsize=1)
@@ -124,18 +142,10 @@ def _catalogo_localidades():
     return locais
 
 
-def _localidades_fontes(conn):
+def _localidades_fontes(rows):
     """LEFT JOIN conserva abrangencias parciais; UF municipal vem do municipio."""
     locais = defaultdict(list)
-    hoje = dt.datetime.now(dt.timezone.utc).date().isoformat()
-    for row in conn.execute('''
-        SELECT c.fonte_id, c.tipo_abrangencia, c.confirmada, c.municipio_id,
-               COALESCE(m.uf_sigla,c.uf_sigla) AS uf, m.nome AS municipio
-        FROM COBERTURA_FONTE c LEFT JOIN MUNICIPIO m ON m.codigo_ibge=c.municipio_id
-        WHERE (c.vigencia_inicio IS NULL OR c.vigencia_inicio<=?)
-          AND (c.vigencia_fim IS NULL OR c.vigencia_fim>=?)
-        ORDER BY c.id
-    ''', (hoje, hoje)):
+    for row in rows:
         local = dict(uf=row['uf'], nome_uf=NOMES.get(row['uf']),
             municipio_ibge=row['municipio_id'], municipio=row['municipio'],
             tipo_abrangencia=row['tipo_abrangencia'], confirmada=bool(row['confirmada']),
@@ -156,7 +166,17 @@ def coletores(conn, agenda=None, *, diagnostico=True):
             agenda = {}
     itens = {(v["conector"].FONTE["nome"], v["conector"].RECURSO["nome"]): (k, v)
              for k, v in agenda.items() if v.get("conector")}
-    recursos = [dict(r) for r in conn.execute("""
+    nacionais = {(item["conector"].FONTE["nome"], item["conector"].RECURSO["nome"]): item["conector"]
+                 for item in AGENDA_PADRAO.values() if getattr(item["conector"], "AUXILIAR_NACIONAL", False)}
+    q = Leitura(conn)
+    filtro, params = "", []
+    if not diagnostico:
+        pares = ["(f.nome=? AND rf.nome=?)" for _ in nacionais]
+        filtro = " WHERE " + " OR ".join(["nf.codigo='oficial'", *pares])
+        params = [valor for par in nacionais for valor in par]
+        itens = {k: v for k, v in itens.items()
+                 if k in nacionais or v[1]["conector"].FONTE.get("natureza") == "oficial"}
+    q.definir("recursos", """
         SELECT rf.id, rf.nome AS recurso, rf.url_recurso, rf.ativo,
                rf.status_integracao, rf.periodicidade_segundos,
                f.id AS fonte_id, f.nome AS fonte, f.esfera, f.situacao, f.url_institucional,
@@ -171,26 +191,35 @@ def coletores(conn, agenda=None, *, diagnostico=True):
         LEFT JOIN FONTE f ON f.id=rf.fonte_id
         LEFT JOIN NATUREZA_FONTE nf ON nf.id=f.natureza_id
         LEFT JOIN ULTIMA_EXECUCAO_RECURSO ult ON ult.recurso_id=rf.id
-        ORDER BY rf.id
-    """)]
-    nacionais = {(item["conector"].FONTE["nome"], item["conector"].RECURSO["nome"]): item["conector"]
-                 for item in AGENDA_PADRAO.values() if getattr(item["conector"], "AUXILIAR_NACIONAL", False)}
-    if not diagnostico:
-        recursos = [r for r in recursos if r["natureza"] == "oficial"
-                    or (r["fonte"], r["recurso"]) in nacionais]
-        itens = {k: v for k, v in itens.items()
-                 if k in nacionais or v[1]["conector"].FONTE.get("natureza") == "oficial"}
-    execucoes = {e["id"]: e for e in db.consultar_ids(
-        conn, "SELECT * FROM EXECUCAO_COLETA WHERE id IN ({ids})",
-        {r[k] for r in recursos for k in ("ultima_id", "sucesso_id", "sucesso_documental_id")
-         if r[k] is not None})}
-    erros = defaultdict(list)
+    """ + filtro, params)
+    q.incluir("recursos", "SELECT * FROM recursos ORDER BY id",
+              "id recurso url_recurso ativo status_integracao periodicidade_segundos fonte_id fonte esfera "
+              "situacao url_institucional natureza ultima_id sucesso_id sucesso_documental_id")
+    q.incluir("execucoes", """SELECT * FROM EXECUCAO_COLETA WHERE id IN (
+        SELECT ultima_id FROM recursos UNION SELECT sucesso_id FROM recursos
+        UNION SELECT sucesso_documental_id FROM recursos)""",
+        "id recurso_id iniciada_em terminada_em status http_status tentativas linhas_recebidas "
+        "linhas_validas linhas_rejeitadas registros_criados registros_alterados erro_codigo erro_detalhe")
+    q.incluir("fontes", "SELECT id,nome FROM FONTE", "id nome")
+    hoje = dt.datetime.now(dt.timezone.utc).date().isoformat()
+    q.incluir("locais", '''
+        SELECT c.fonte_id, c.tipo_abrangencia, c.confirmada, c.municipio_id,
+               COALESCE(m.uf_sigla,c.uf_sigla) AS uf, m.nome AS municipio
+        FROM COBERTURA_FONTE c LEFT JOIN MUNICIPIO m ON m.codigo_ibge=c.municipio_id
+        WHERE (c.vigencia_inicio IS NULL OR c.vigencia_inicio<=?)
+          AND (c.vigencia_fim IS NULL OR c.vigencia_fim>=?)
+        ORDER BY c.id
+    ''', 'fonte_id tipo_abrangencia confirmada municipio_id uf municipio', [hoje, hoje])
     if diagnostico:
-        for e in db.consultar_ids(conn, """
-                SELECT execucao_id, codigo_erro, descricao, severidade, registrado_em
-                FROM ERRO_VALIDACAO WHERE execucao_id IN ({ids}) ORDER BY id
-            """, {r["ultima_id"] for r in recursos if r["ultima_id"] is not None}):
-            erros[e["execucao_id"]].append({k: e[k] for k in ("codigo_erro", "descricao", "severidade", "registrado_em")})
+        q.incluir("erros", """SELECT execucao_id, codigo_erro, descricao, severidade, registrado_em
+            FROM ERRO_VALIDACAO WHERE execucao_id IN (SELECT ultima_id FROM recursos) ORDER BY id""",
+            "execucao_id codigo_erro descricao severidade registrado_em")
+    linhas = q.executar()
+    recursos = linhas["recursos"]
+    execucoes = {e["id"]: e for e in linhas["execucoes"]}
+    erros = defaultdict(list)
+    for erro in linhas["erros"]:
+        erros[erro.pop("execucao_id")].append(erro)
     diario, erro_relatorio = {}, None
     try:
         diario = json.loads(Path(caminhos.status_atualizacoes()).read_text(encoding="utf-8")).get("fontes", {})
@@ -202,7 +231,7 @@ def coletores(conn, agenda=None, *, diagnostico=True):
         diario, erro_relatorio = {}, atualizacoes.limpar(str(exc))
     vistos = set()
     leitores = []
-    fontes_cadastradas = {f['nome']: f['id'] for f in conn.execute('SELECT id,nome FROM FONTE')}
+    fontes_cadastradas = {f['nome']: f['id'] for f in linhas['fontes']}
     for r in recursos:
         chave, item = itens.get((r["fonte"], r["recurso"]), (None, {}))
         if chave:
@@ -239,7 +268,7 @@ def coletores(conn, agenda=None, *, diagnostico=True):
         cls = item.get('conector')
         if cls and chave in catalogo and catalogo[chave] not in por_nome[cls.FONTE['nome']]:
             por_nome[cls.FONTE['nome']].append(catalogo[chave])
-    cadastrados = _localidades_fontes(conn)
+    cadastrados = _localidades_fontes(linhas["locais"])
     for leitor in leitores:
         leitor['localidades'] = cadastrados.get(leitor['fonte_id']) or por_nome.get(leitor['fonte'], [])
     leitores.sort(key=lambda r: (r["fonte"] or "", r["recurso"] or ""))

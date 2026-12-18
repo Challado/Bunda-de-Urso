@@ -6,17 +6,44 @@ correspondencias do cadastro; decisoes anteriores nunca sao reabertas.
 from . import config, db, geo, governanca as gov
 
 
-def _velocidades(conn, pid):
-    return {r["codigo"]: r["velocidade_kmh"] for r in conn.execute(
-        "SELECT c.codigo, l.velocidade_kmh FROM LIMITE_VELOCIDADE l "
-        "LEFT JOIN CATEGORIA_VEICULO c ON c.id=l.categoria_veiculo_id "
-        "WHERE l.ponto_id=?", (pid,))}
+def incluir_evidencias(q, ids):
+    q.definir("comparar", ids)
+    q.incluir("comparacao", gov._RESUMO_PONTO_SQL + " WHERE p.id IN (SELECT id FROM comparar)",
+              "id procedencia verificacao_status removido_em motivo_remocao km tipo_pista observacoes "
+              "latitude longitude municipio uf via")
+    q.incluir("valores", """SELECT l.ponto_id,c.codigo,l.velocidade_kmh FROM LIMITE_VELOCIDADE l
+        LEFT JOIN CATEGORIA_VEICULO c ON c.id=l.categoria_veiculo_id
+        WHERE l.ponto_id IN (SELECT id FROM comparar) ORDER BY l.id""", "ponto_id codigo velocidade_kmh")
+    q.incluir("oficiais", """SELECT DISTINCT vp.ponto_id,f.nome,rf.url_recurso AS url
+        FROM VINCULO_REGISTRO_PONTO vp JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
+        JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+        JOIN FONTE f ON f.id=rf.fonte_id JOIN NATUREZA_FONTE n ON n.id=f.natureza_id
+        WHERE vp.ponto_id IN (SELECT id FROM comparar) AND vp.decisao_id IS NULL AND n.codigo='oficial'
+        ORDER BY f.nome""", "ponto_id nome url")
+
+
+def organizar(linhas):
+    from collections import defaultdict
+    pontos = {r["id"]: gov._formatar_resumo_ponto(r) for r in linhas["comparacao"]}
+    velocidades, fontes = defaultdict(dict), defaultdict(list)
+    for r in linhas["valores"]:
+        velocidades[r["ponto_id"]][r["codigo"]] = r["velocidade_kmh"]
+    for r in linhas["oficiais"]:
+        fontes[r["ponto_id"]].append({"nome": r["nome"], "url": r["url"]})
+    return pontos, velocidades, fontes
 
 
 def evidencia(conn, colaborativo_id, oficial_id):
-    """Comparacao legivel; dados ausentes nao se tornam igualdade."""
-    atual = gov._resumo_ponto(conn, colaborativo_id)
-    oficial = gov._resumo_ponto(conn, oficial_id)
+    from .leitura_sql import Leitura
+    q = Leitura(conn)
+    q.definir("entrada", *db.entrada_ids(conn, [colaborativo_id, oficial_id]))
+    incluir_evidencias(q, "SELECT id FROM entrada")
+    return comparar(organizar(q.executar()), colaborativo_id, oficial_id)
+
+
+def comparar(dados, colaborativo_id, oficial_id):
+    pontos, velocidades, publicacoes = dados
+    atual, oficial = pontos.get(colaborativo_id), pontos.get(oficial_id)
     if atual is None or oficial is None:
         return None
     coordenadas = (atual["latitude"], atual["longitude"], oficial["latitude"], oficial["longitude"])
@@ -29,20 +56,12 @@ def evidencia(conn, colaborativo_id, oficial_id):
         a, b = atual[campo], oficial[campo]
         if a is not None and b is not None and a != b:
             divergencias.append("%s: contribuição %s; fonte oficial %s" % (rotulo, a, b))
-    va, vb = _velocidades(conn, colaborativo_id), _velocidades(conn, oficial_id)
+    va, vb = velocidades[colaborativo_id], velocidades[oficial_id]
     for categoria in va.keys() & vb.keys():
         if va[categoria] != vb[categoria]:
             divergencias.append("Velocidade (%s): contribuição %s; fonte oficial %s km/h" %
                                 (categoria, va[categoria], vb[categoria]))
-    fontes = [dict(r) for r in conn.execute(
-        "SELECT DISTINCT f.nome, rf.url_recurso AS url FROM VINCULO_REGISTRO_PONTO vp "
-        "JOIN REGISTRO_FONTE r ON r.id=vp.registro_id "
-        "JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id "
-        "JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id "
-        "JOIN FONTE f ON f.id=rf.fonte_id "
-        "JOIN NATUREZA_FONTE n ON n.id=f.natureza_id "
-        "WHERE vp.ponto_id=? AND vp.decisao_id IS NULL AND n.codigo='oficial' "
-        "ORDER BY f.nome", (oficial_id,))]
+    fontes = publicacoes[oficial_id]
     return {"id": oficial["id"], "distancia_metros": distancia,
             "municipio": oficial["municipio"], "uf": oficial["uf"],
             "via": oficial["via"], "km": oficial["km"],
@@ -77,17 +96,29 @@ def cruzar(conn, ponto_id, ctx, ip=None, *, auditar=True):
         nova = gov._inserir_correspondencia(conn, ponto_id, oid,
                                             candidato["distancia_metros"], "corroborado")
         resultado["novas_correspondencias"] += int(nova is not None)
-        vinculo = conn.execute(
-            "SELECT id, status, resolvido_em FROM CORRESPONDENCIA_PONTO "
-            "WHERE ponto_colaborativo_id=? AND ponto_oficial_id=?", (ponto_id, oid)).fetchone()
-        # A distancia publicada no painel deve refletir as coordenadas atuais.
-        if not vinculo["resolvido_em"]:
-            conn.execute("UPDATE CORRESPONDENCIA_PONTO SET distancia_metros=? WHERE id=?",
-                         (candidato["distancia_metros"], vinculo["id"]))
-        item = evidencia(conn, ponto_id, oid)
-        item.update(correspondencia_id=vinculo["id"], status=vinculo["status"],
-                    resolvido_em=vinculo["resolvido_em"])
-        resultado["candidatos"].append(item)
+    if candidatos:
+        from .leitura_sql import Leitura
+        q = Leitura(conn)
+        q.definir("entrada", *db.entrada_ids(conn, [ponto_id] + [c["ponto_id"] for c in candidatos]))
+        incluir_evidencias(q, "SELECT id FROM entrada")
+        q.incluir("vinculos", """SELECT id,status,resolvido_em,ponto_oficial_id FROM CORRESPONDENCIA_PONTO
+            WHERE ponto_colaborativo_id=? AND ponto_oficial_id IN (SELECT id FROM entrada)""",
+            "id status resolvido_em ponto_oficial_id", [ponto_id])
+        linhas = q.executar()
+        dados = organizar(linhas)
+        vinculos = {r["ponto_oficial_id"]: r for r in linhas["vinculos"]}
+        for candidato in candidatos:
+            oid = candidato["ponto_id"]
+            if oid == ponto_id:
+                continue
+            vinculo = vinculos[oid]
+            if not vinculo["resolvido_em"]:
+                conn.execute("UPDATE CORRESPONDENCIA_PONTO SET distancia_metros=? WHERE id=? AND resolvido_em IS NULL",
+                             (candidato["distancia_metros"], vinculo["id"]))
+            item = comparar(dados, ponto_id, oid)
+            item.update(correspondencia_id=vinculo["id"], status=vinculo["status"],
+                        resolvido_em=vinculo["resolvido_em"])
+            resultado["candidatos"].append(item)
     if resultado["candidatos"]:
         resultado["status"] = "revisar"
     if auditar:

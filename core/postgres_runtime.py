@@ -29,6 +29,8 @@ class Linha(tuple):
 
 
 def _valor(valor):
+    if isinstance(valor, tuple):
+        return tuple(map(_valor, valor))
     if isinstance(valor, (date, datetime, time)):
         return valor.isoformat()
     if isinstance(valor, Decimal):
@@ -50,7 +52,7 @@ def _parametros(comando):
 
 def conectar(conector, leitura=False, opcoes=None, timeout_ms=None):
     """Abra a base configurada. Falhas não selecionam outro banco."""
-    from psycopg import ClientCursor, IntegrityError
+    from psycopg import ClientCursor, Cursor as CursorServidor, IntegrityError
     from .db import ErroIntegridade
 
     class Cursor(ClientCursor):
@@ -66,6 +68,11 @@ def conectar(conector, leitura=False, opcoes=None, timeout_ms=None):
                 if params:
                     query = _parametros(query)
             try:
+                if self.format:
+                    # ClientCursor só lê texto. Preserve o mesmo vínculo seguro
+                    # de parâmetros e peça ao driver as colunas binárias.
+                    comando = self.mogrify(query, params) if params else query
+                    return CursorServidor(self.connection).execute(comando, binary=True, **kwargs)
                 return super().execute(query, params or None, **kwargs)
             except IntegrityError as exc:
                 # Os chamadores desfazem a unidade de trabalho ou o savepoint.

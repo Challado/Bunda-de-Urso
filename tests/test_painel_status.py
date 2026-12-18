@@ -476,7 +476,13 @@ class TestApiStatus(unittest.TestCase):
         self.assertEqual(self.req('/api/v1/status/estados/XX')[0],422)
         for query in ['limite=-1','limite=1001','depois=-1','depois=abc']:
             self.assertEqual(self.req('/api/v1/status/estados/PR',query)[0],422)
-        self.assertEqual(self.req('/api/v1/status/estados/PR','formato=xml')[0],400)
+        self.assertEqual(self.req('/api/v1/status/estados/PR','formato=invalido')[0],400)
+        with patch('core.config.DB_PATH', self.path):
+            code, headers, xml = nucleo.handle_request(dict(PATH_INFO='/api/v1/status/estados/PR',
+                                                           QUERY_STRING='formato=xml'))
+        self.assertEqual(code, 200)
+        self.assertIn('application/xml', headers['Content-Type'])
+        self.assertIn('<uf>PR</uf>', xml)
 
     def test_estado_zerado_e_uf_em_minusculas(self):
         d=self.req('/api/v1/status/estados/ac')[2]['resultado']

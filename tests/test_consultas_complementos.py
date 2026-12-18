@@ -108,7 +108,7 @@ class TestComplementos(apoio.BaseDedup):
         self.assertEqual(total["total_pontos"], 506)
         self.assertEqual(total["total_equipamentos"], 2)
         self.assertEqual(total["proximo_cursor"], "501")
-        self.assertLess(len(instrucoes), 40)
+        self.assertEqual(len(instrucoes), 1)
 
     def test_endereco_relacionado_aparece_sem_precisar_de_documentos(self):
         eid = db.insert(self.con, "ENDERECO", {"logradouro": "Avenida de teste", "numero": "42",

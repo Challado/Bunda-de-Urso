@@ -1,24 +1,26 @@
 # -*- coding: utf-8 -*-
 """Serializador XML (spec 12.3): UTF-8, nomes estaveis, xsi:nil para nulos."""
+import re
 import xml.etree.ElementTree as ET
 
 XSI = "http://www.w3.org/2001/XMLSchema-instance"
 ET.register_namespace("xsi", XSI)
 
-_SCALARS = (str, int, float, bool)
+_NOME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+_INVALIDO = re.compile(r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def _elemento(parent, chave):
+    nome = str(chave)
+    if _NOME.fullmatch(nome):
+        return ET.SubElement(parent, nome)
+    return ET.SubElement(parent, "campo", chave=_INVALIDO.sub("�", nome))
 
 
 def _fill(parent, valor):
     if isinstance(valor, dict):
         for k, v in valor.items():
-            if isinstance(v, list):
-                container = ET.SubElement(parent, k)
-                for item in v:
-                    child = ET.SubElement(container, "item")
-                    _fill(child, item)
-            else:
-                child = ET.SubElement(parent, k)
-                _fill(child, v)
+            _fill(_elemento(parent, k), v)
     elif isinstance(valor, list):
         for item in valor:
             child = ET.SubElement(parent, "item")
@@ -27,7 +29,7 @@ def _fill(parent, valor):
         parent.set("{%s}nil" % XSI, "true")
     else:
         parent.text = "true" if valor is True else (
-            "false" if valor is False else str(valor))
+            "false" if valor is False else _INVALIDO.sub("�", str(valor)))
 
 
 def dumps(records, meta):
@@ -45,7 +47,7 @@ def dumps(records, meta):
     for k, v in meta.get("resultado", {}).items():
         if k == "pontos":
             continue
-        child = ET.SubElement(resultado, k)
+        child = _elemento(resultado, k)
         _fill(child, v)
     pontos = ET.SubElement(resultado, "pontos")
     for p in records:

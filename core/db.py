@@ -106,6 +106,25 @@ def connect(path=None, *, uri=False, leitura=False, timeout_ms=None):
     return connect_sqlite(path, uri=uri)
 
 
+class _SQLite(sqlite3.Connection):
+    """Capacidades da base aberta, atualizadas também ao migrar nesta conexão."""
+
+    def reconhecer_esquema(self):
+        self.publicacao, self.cobertura, self.aliases = map(bool, self.execute("""
+            SELECT EXISTS (SELECT 1 FROM pragma_table_info('PONTO_FISCALIZACAO')
+                           WHERE name='procedencia'),
+                   EXISTS (SELECT 1 FROM sqlite_master WHERE name='COBERTURA_PONTO_ATUAL'),
+                   EXISTS (SELECT 1 FROM sqlite_master WHERE name='EQUIPAMENTO_ALIAS')
+        """).fetchone())
+
+
+def publicacao(conn):
+    if isinstance(conn, _SQLite):
+        return conn.publicacao
+    return e_postgres(conn) or any(
+        c[1] == "procedencia" for c in conn.execute("PRAGMA table_info(PONTO_FISCALIZACAO)"))
+
+
 def connect_sqlite(path=None, *, uri=False):
     """Abre conexao SQLite com foreign_keys=ON e Row factory."""
     path = path or config.DB_PATH
@@ -122,7 +141,7 @@ def connect_sqlite(path=None, *, uri=False):
     readonly = uri and parse_qs(urlsplit(path).query).get("mode") == ["ro"]
     if path != ":memory:" and not uri:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    con = sqlite3.connect(path, uri=uri)
+    con = sqlite3.connect(path, uri=uri, factory=_SQLite)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     # Leitor (web) e escritor (coletor) ao mesmo tempo: WAL deixa a leitura
@@ -133,6 +152,7 @@ def connect_sqlite(path=None, *, uri=False):
         except sqlite3.Error:                              # pragma: no cover
             pass
     con.execute("PRAGMA busy_timeout = 5000")
+    con.reconhecer_esquema()
     return con
 
 
@@ -216,8 +236,18 @@ def colunas(conn, tabela):
     return [r[0] for r in conn.execute("SELECT name FROM pragma_table_info(?)", (tabela,))]
 
 
-def esquema_carregado(conn):
-    return all(tabela_existe(conn, t) for t in ("UF", "PONTO_FISCALIZACAO", "RECURSO_LICENCA"))
+def esquema_carregado(conn, *, migracoes=None):
+    if not e_postgres(conn):
+        return scalar(conn, """SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+            AND upper(name) IN ('UF','PONTO_FISCALIZACAO','RECURSO_LICENCA')""") == 3
+    sql = """SELECT count(*)=3 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname=current_schema() AND c.relkind IN ('r','p')
+        AND c.relname IN ('uf','ponto_fiscalizacao','recurso_licenca')"""
+    if migracoes is None:
+        return scalar(conn, sql)
+    return scalar(conn, f"""SELECT ({sql}) AND
+        ARRAY(SELECT versao FROM MIGRACAO_GOVERNANCA ORDER BY versao)=CAST(? AS TEXT[])""",
+        [sorted(migracoes)])
 
 
 def init_db(conn, schema_path=None):
@@ -282,12 +312,20 @@ def query_all(conn, sql, params=()):
     return conn.execute(sql, params).fetchall()
 
 
+def entrada_ids(conn, ids):
+    """Relação de entrada parametrizada, sem dividir a leitura em páginas."""
+    valores = sorted(set(ids))
+    if e_postgres(conn):
+        tipo = "TEXT" if valores and isinstance(valores[0], str) else "BIGINT"
+        return f"SELECT unnest(CAST(? AS {tipo}[])) AS id", (valores,)
+    return "SELECT value AS id FROM json_each(?)", (json.dumps(valores),)
+
+
 def consultar_ids(conn, sql, ids, params=()):
-    """Executa um SELECT em lotes, inclusive em SQLite com limite de 999 parâmetros."""
-    ids = sorted(set(ids))
-    for inicio in range(0, len(ids), 500):
-        lote = ids[inicio:inicio + 500]
-        yield from conn.execute(sql.format(ids=','.join('?' for _ in lote)), (*lote, *params))
+    if not ids:
+        return
+    entrada, valores = entrada_ids(conn, ids)
+    yield from conn.execute(sql.format(ids=entrada), (*valores, *params))
 
 
 def query_one(conn, sql, params=()):

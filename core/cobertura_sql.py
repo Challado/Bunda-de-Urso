@@ -40,6 +40,9 @@ def uf_sem_municipio(*, postgres, recorte=""):
 
 ALIASES = "SELECT entidade_id, canonico_id FROM IDENTIDADE_PONTO WHERE entidade_id<>canonico_id"
 
+# Restrinja os membros pela raiz no momento de cada JOIN. Repetir a origem
+# recursiva em raizes, membros, alvos e cobertos multiplica o trabalho do
+# planejador SQLite mesmo quando o estado não tem nenhum ponto.
 BASE = """
 WITH aliases(ponto_id, canonico_id) AS MATERIALIZED ({aliases}),
 visiveis AS MATERIALIZED (
@@ -61,9 +64,9 @@ raizes AS MATERIALIZED (
     WHERE NOT EXISTS (SELECT 1 FROM aliases a WHERE a.ponto_id=v.id)
 ),
 membros AS MATERIALIZED (
-    SELECT id AS ponto_id, id AS canonico_id FROM raizes
+    SELECT id AS ponto_id, id AS canonico_id FROM visiveis
     UNION ALL
-    SELECT a.ponto_id, a.canonico_id FROM aliases a JOIN raizes z ON z.id=a.canonico_id
+    SELECT a.ponto_id, a.canonico_id FROM aliases a
 ),
 ufs_publicadas AS (
     SELECT mb.canonico_id,
@@ -94,11 +97,8 @@ alvos AS MATERIALIZED (
     SELECT t.*
     FROM territorio t {filtro_uf}
 ),
-membros_alvo AS MATERIALIZED (
-    SELECT mb.* FROM membros mb JOIN alvos t ON t.id=mb.canonico_id
-),
 somente_portateis AS (
-    SELECT mb.canonico_id FROM membros_alvo mb
+    SELECT mb.canonico_id FROM membros mb JOIN alvos t ON t.id=mb.canonico_id
     JOIN visiveis v ON v.id=mb.ponto_id
     JOIN INSTALACAO i ON i.ponto_id=mb.ponto_id
     JOIN EQUIPAMENTO e ON e.id=i.equipamento_id
@@ -110,6 +110,9 @@ cobertos AS MATERIALIZED (
     SELECT alvos.* FROM alvos
     LEFT JOIN somente_portateis sp ON sp.canonico_id=alvos.id
     WHERE sp.canonico_id IS NULL
+),
+membros_alvo AS MATERIALIZED (
+    SELECT mb.* FROM membros mb JOIN cobertos t ON t.id=mb.canonico_id
 ),
 {fontes},
 jurisdicao AS (
@@ -133,7 +136,7 @@ pontos AS MATERIALIZED (
 FONTES = """
 fontes AS MATERIALIZED (
     SELECT DISTINCT mb.canonico_id AS ponto_id, rf.fonte_id
-    FROM membros_alvo mb JOIN cobertos t ON t.id=mb.canonico_id
+    FROM membros_alvo mb
     JOIN VINCULO_REGISTRO_PONTO vp ON vp.ponto_id=mb.ponto_id AND vp.decisao_id IS NULL
     JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
     JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
@@ -141,7 +144,7 @@ fontes AS MATERIALIZED (
 ),
 fiscais AS MATERIALIZED (
     SELECT DISTINCT mb.canonico_id AS ponto_id, o.nome, f.esfera
-    FROM membros_alvo mb JOIN cobertos t ON t.id=mb.canonico_id
+    FROM membros_alvo mb
     JOIN PONTO_ORGANIZACAO po ON po.ponto_id=mb.ponto_id
     JOIN ORGANIZACAO o ON o.id=po.organizacao_id
     JOIN PAPEL_ORGANIZACAO papel ON papel.id=po.papel_id
@@ -187,7 +190,7 @@ FROM pontos GROUP BY uf
 
 DETALHE = """
 , pagina AS MATERIALIZED (
-    SELECT * FROM pontos WHERE id>? ORDER BY id LIMIT ?
+    SELECT * FROM pontos WHERE id>? ORDER BY id{limite}
 ),
 fonte_detalhe AS (
     SELECT f.id, f.nome, f.esfera, f.url_institucional, n.codigo AS natureza, o.nome AS organizacao
@@ -201,36 +204,45 @@ quantidade_fonte AS (
 orgaos AS (
     SELECT DISTINCT ponto_id, nome FROM esferas WHERE nome IS NOT NULL AND nome<>''
 )
-SELECT tipo, id, nome_ordem, dados FROM (
+SELECT * FROM (
     SELECT '0' AS tipo, pagina.id, CAST(NULL AS TEXT) AS nome_ordem,
-           {obj}('id','P-' || CAST(pagina.id AS TEXT),'uf',pagina.uf,'municipio',pagina.municipio,
-                 'municipio_ibge',pagina.municipio_id,'via',COALESCE(NULLIF(v.codigo,''),v.nome),'km',p.km,
-                 'latitude',pagina.latitude,'longitude',pagina.longitude,'qualidade_posicao',pagina.qualidade_posicao,
-                 'situacao',s.codigo,'esfera',pagina.esfera,'classificacao',pagina.classificacao) AS dados
+           pagina.uf, pagina.municipio, pagina.municipio_id AS municipio_ibge,
+           COALESCE(NULLIF(v.codigo,''),v.nome) AS via, p.km, pagina.latitude, pagina.longitude,
+           pagina.qualidade_posicao, s.codigo AS situacao, pagina.esfera, pagina.classificacao,
+           CAST(NULL AS BIGINT) AS fonte_id, CAST(NULL AS TEXT) AS url_institucional,
+           CAST(NULL AS TEXT) AS natureza, CAST(NULL AS TEXT) AS organizacao,
+           CAST(NULL AS BIGINT) AS quantidade
     FROM pagina JOIN PONTO_FISCALIZACAO p ON p.id=pagina.id
     LEFT JOIN VIA v ON v.id=p.via_id
     LEFT JOIN SITUACAO_OPERACIONAL s ON s.id=p.situacao_operacional_id
     UNION ALL
-    SELECT '1', p.id, o.nome, {obj}('nome',o.nome)
+    SELECT '1', p.id, o.nome, {sem_ponto}, NULL, NULL, NULL, NULL, NULL, NULL, NULL
     FROM pagina p JOIN orgaos o ON o.ponto_id=p.id
     UNION ALL
-    SELECT '2', p.id, f.nome, {fonte}
+    SELECT '2', p.id, f.nome, {sem_ponto}, f.esfera, NULL,
+           f.id, f.url_institucional, f.natureza, f.organizacao, NULL
     FROM pagina p JOIN fontes fs ON fs.ponto_id=p.id
     JOIN fonte_detalhe f ON f.id=fs.fonte_id
     UNION ALL
     SELECT '3', 0, COALESCE(NULLIF(municipio,''),'Município não informado'),
-           {obj}('nome',COALESCE(NULLIF(municipio,''),'Município não informado'),'pontos',COUNT(*))
+           {sem_ponto}, NULL, NULL, NULL, NULL, NULL, NULL, COUNT(*)
     FROM pontos GROUP BY COALESCE(NULLIF(municipio,''),'Município não informado')
     UNION ALL
-    SELECT '4', 0, nome, {obj}('nome',nome,'pontos',COUNT(*)) FROM orgaos GROUP BY nome
+    SELECT '4', 0, nome, {sem_ponto}, NULL, NULL, NULL, NULL, NULL, NULL, COUNT(*)
+    FROM orgaos GROUP BY nome
     UNION ALL
-    SELECT '5', 0, f.nome, {obj}({campos_fonte},'pontos',q.pontos)
+    SELECT '5', 0, f.nome, {sem_ponto}, f.esfera, NULL,
+           f.id, f.url_institucional, f.natureza, f.organizacao, q.pontos
     FROM quantidade_fonte q JOIN fonte_detalhe f ON f.id=q.fonte_id
+    UNION ALL
+    SELECT '6', MAX(id), NULL, {sem_ponto}, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    FROM pagina HAVING MAX(id)<(SELECT MAX(id) FROM pontos)
 ) linhas
 ORDER BY tipo, id, nome_ordem COLLATE {collation}
 """
-CAMPOS_FONTE = "'id',f.id,'nome',f.nome,'esfera',f.esfera,'url_institucional',f.url_institucional," \
-               "'natureza',f.natureza,'organizacao',f.organizacao"
+CAMPOS_PONTO = "uf municipio municipio_ibge via km latitude longitude qualidade_posicao situacao"
+CAMPOS_DETALHE = ("tipo id nome_ordem " + CAMPOS_PONTO +
+                  " esfera classificacao fonte_id url_institucional natureza organizacao quantidade")
 
 
 VISIBILIDADE_BASE = ("p.removido_em IS NULL",
@@ -267,7 +279,6 @@ membros_alvo AS MATERIALIZED (
     SELECT m.id AS ponto_id, m.canonico_id
     FROM COBERTURA_PONTO_PUBLICADA m JOIN pontos p ON p.id=m.canonico_id
 ),
-cobertos AS (SELECT id FROM pontos),
 {fontes}
 """
 

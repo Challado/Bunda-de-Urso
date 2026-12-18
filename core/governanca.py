@@ -189,6 +189,8 @@ def aplicar_migracoes(conn):
             if recria_tabela:
                 conn.execute("PRAGMA legacy_alter_table=OFF")
                 conn.execute("PRAGMA foreign_keys=ON")
+    if isinstance(conn, dbmod._SQLite):
+        conn.reconhecer_esquema()
     return conn
 
 
@@ -232,10 +234,10 @@ def garantir_esquema(conn):
 
 
 def tem_governanca(conn):
-    for t in ("USUARIO", "API_TOKEN", "RADAR_ALTERACAO", "BLOQUEIO_GEOGRAFICO"):
-        if not dbmod.tabela_existe(conn, t):
-            return False
-    return True
+    origem = ("pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r' AND upper(relname)"
+              if dbmod.e_postgres(conn) else "sqlite_master WHERE type='table' AND upper(name)")
+    return dbmod.scalar(conn, f"""SELECT COUNT(*) FROM {origem}
+        IN ('USUARIO','API_TOKEN','RADAR_ALTERACAO','BLOQUEIO_GEOGRAFICO')""") == 4
 
 
 def colunas_ponto_governanca(conn):
@@ -319,7 +321,8 @@ def _token_por_valor(conn, valor):
 
 
 def listar_tokens(conn):
-    garantir_esquema(conn)
+    if not dbmod.publicacao(conn):
+        garantir_esquema(conn)
     out = []
     for r in conn.execute(
             "SELECT id, nome, dono, escopo, prefixo, criado_em, expira_em, "
@@ -372,7 +375,8 @@ def criar_usuario(conn, login, senha, nome=None, email=None, papel="admin",
 
 
 def obter_usuario_por_login(conn, login):
-    garantir_esquema(conn)
+    if not dbmod.publicacao(conn):
+        garantir_esquema(conn)
     return conn.execute("SELECT * FROM USUARIO WHERE login=?",
                         ((login or "").strip(),)).fetchone()
 
@@ -383,7 +387,8 @@ def obter_usuario(conn, usuario_id):
 
 
 def listar_usuarios(conn):
-    garantir_esquema(conn)
+    if not dbmod.publicacao(conn):
+        garantir_esquema(conn)
     out = []
     for r in conn.execute(
             "SELECT id, login, nome, email, papel, ativo, criado_em, "
@@ -394,7 +399,6 @@ def listar_usuarios(conn):
 
 def autenticar_senha(conn, login, senha):
     """Devolve a linha do usuario autenticado, ou None (falha generica)."""
-    garantir_esquema(conn)
     row = obter_usuario_por_login(conn, login)
     if row is None or not row["ativo"]:
         _hash_dummy(senha or "")           # tempo constante (anti-enumeracao)
@@ -429,7 +433,6 @@ def definir_papel_ativo(conn, usuario_id, papel=None, ativo=None):
 
 def resetar_senha(conn, login, nova_senha=None, deve_trocar=True):
     """Define nova senha (temporaria por padrao). Devolve (usuario, senha)."""
-    garantir_esquema(conn)
     row = obter_usuario_por_login(conn, login)
     if row is None:
         raise GovernancaError(404, "usuario_nao_encontrado",
@@ -477,7 +480,6 @@ def _ultimo_admin(conn, usuario_id):
 
 def desativar_usuario(conn, login):
     """Desativa (ativo=0) um usuario. Recusa desativar o ultimo admin ativo."""
-    garantir_esquema(conn)
     row = obter_usuario_por_login(conn, login)
     if row is None:
         raise GovernancaError(404, "usuario_nao_encontrado",
@@ -491,7 +493,6 @@ def desativar_usuario(conn, login):
 
 def reativar_usuario(conn, login):
     """Reativa (ativo=1) um usuario."""
-    garantir_esquema(conn)
     row = obter_usuario_por_login(conn, login)
     if row is None:
         raise GovernancaError(404, "usuario_nao_encontrado",
@@ -507,7 +508,6 @@ def excluir_usuario(conn, login):
     BLOQUEIO_GEOGRAFICO viram NULL (resta o rotulo textual); as sessoes sao
     apagadas. Guarda anti-lockout: recusa excluir o ultimo admin ativo.
     """
-    garantir_esquema(conn)
     row = obter_usuario_por_login(conn, login)
     if row is None:
         raise GovernancaError(404, "usuario_nao_encontrado",
@@ -652,18 +652,25 @@ def registrar_alteracao(conn, ponto_id, ctx, tipo, motivo=None, campos=None,
 
 
 def historico(conn, ponto_id, publico=False, *, preparar=True, visao=None):
-    if preparar:
+    if preparar and not dbmod.publicacao(conn):
         garantir_esquema(conn)
-    if not dbmod.tabela_existe(conn, 'RADAR_ALTERACAO'):
+    if not dbmod.publicacao(conn):
         return []
+    linhas = conn.execute("""
+        WITH mapa AS MATERIALIZED (SELECT * FROM IDENTIDADE_PONTO),
+        membros AS (
+            SELECT COALESCE(m.entidade_id,e.id) AS id FROM (SELECT CAST(? AS BIGINT) AS id) e
+            LEFT JOIN mapa a ON a.entidade_id=e.id LEFT JOIN mapa m ON m.canonico_id=a.canonico_id
+        )
+        SELECT id,ponto_id,quem_usuario_id,quem_token_id,quem_rotulo,quando,tipo,motivo,campos_json,ip
+        FROM RADAR_ALTERACAO WHERE ponto_id IN (SELECT id FROM membros) ORDER BY quando,id
+    """, (ponto_id,))
+    return formatar_historico(linhas, publico)
+
+
+def formatar_historico(linhas, publico):
     out = []
-    from .identidade_leitura import IdentidadeSQL
-    membros = (visao or IdentidadeSQL(conn)).membros('ponto', ponto_id)
-    linhas = dbmod.consultar_ids(conn,
-            "SELECT id, ponto_id, quem_usuario_id, quem_token_id, quem_rotulo, "
-            "quando, tipo, motivo, campos_json, ip FROM RADAR_ALTERACAO "
-            "WHERE ponto_id IN ({ids})", membros)
-    for r in sorted(linhas, key=lambda r: (r['quando'], r['id'])):
+    for r in linhas:
         item = {"id": r["id"], "quando": r["quando"], "tipo": r["tipo"],
                 "quem": r["quem_rotulo"] or "(sistema)", "motivo": r["motivo"]}
         try:
@@ -682,13 +689,15 @@ def historico(conn, ponto_id, publico=False, *, preparar=True, visao=None):
 # Bloqueios geograficos (anti-sabotagem)
 # ---------------------------------------------------------------------------
 def bloqueios_ativos(conn):
-    garantir_esquema(conn)
+    if not dbmod.publicacao(conn):
+        garantir_esquema(conn)
     return [dict(r) for r in conn.execute(
         "SELECT * FROM BLOQUEIO_GEOGRAFICO WHERE ativo=1 ORDER BY id")]
 
 
 def listar_bloqueios(conn, incluir_inativos=False):
-    garantir_esquema(conn)
+    if not dbmod.publicacao(conn):
+        garantir_esquema(conn)
     sql = ("SELECT * FROM BLOQUEIO_GEOGRAFICO"
            if incluir_inativos else
            "SELECT * FROM BLOQUEIO_GEOGRAFICO WHERE ativo=1")
@@ -768,18 +777,19 @@ def _coordenada_ponto(conn, ponto_id):
 ##-- BUNDITA DE URSO #{8} -- Rotulo padrao de procedencia nao comprova origem oficial; verificar a cadeia documental. ##
 def _oficiais_proximos(conn, lat, lon, raio):
     """Candidatos oficiais, ordenados por distancia; proximidade nao e identidade."""
-    bb = geo.bounding_box(lat, lon, raio)
-    longitude = ("(pos.longitude >= ? OR pos.longitude <= ?)"
-                 if bb["cruza_antimeridiano"] else "pos.longitude BETWEEN ? AND ?")
+    from .consultas import _distancia, _clausula_bbox_posicao
+    bbox, params = _clausula_bbox_posicao(geo.bounding_box(lat, lon, raio))
     rows = conn.execute(
-        "SELECT p.id AS ponto_id, pos.latitude AS latitude, "
+        "WITH distancias AS MATERIALIZED ("
+        "SELECT " + _distancia("pos.latitude", "pos.longitude") + " AS distancia, "
+        "p.id AS ponto_id, pos.latitude AS latitude, "
         "pos.longitude AS longitude, p.municipio_id, p.via_id, p.km, p.tipo_pista, "
         "m.nome AS municipio, m.uf_sigla AS uf, v.codigo AS via "
         "FROM PONTO_FISCALIZACAO p "
         "JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id "
         "LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id "
         "LEFT JOIN VIA v ON v.id=p.via_id "
-        "WHERE pos.latitude BETWEEN ? AND ? AND " + longitude + " "
+        "WHERE " + bbox + " "
         "AND (p.procedencia IS NULL OR p.procedencia <> 'colaborativo') "
         "AND p.removido_em IS NULL "
         "AND (p.verificacao_status IS NULL OR p.verificacao_status <> 'desabilitado') "
@@ -791,14 +801,13 @@ def _oficiais_proximos(conn, lat, lon, raio):
         "JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id "
         "JOIN FONTE f ON f.id=rf.fonte_id "
         "JOIN NATUREZA_FONTE nf ON nf.id=f.natureza_id "
-        "WHERE vp.decisao_id IS NULL AND nf.codigo='oficial')",
-        (bb["lat_min"], bb["lat_max"], bb["lon_min"], bb["lon_max"])).fetchall()
-    candidatos = []
-    for r in rows:
-        d = geo.haversine_m(lat, lon, r["latitude"], r["longitude"])
-        if d <= raio:
-            candidatos.append({**dict(r), "distancia_metros": round(d, 3)})
-    return sorted(candidatos, key=lambda r: (r["distancia_metros"], r["ponto_id"]))
+        "WHERE vp.decisao_id IS NULL AND nf.codigo='oficial'))"
+        " SELECT * FROM distancias WHERE distancia<=? ORDER BY distancia,ponto_id",
+        [lat,lat,lon,*params,raio])
+    candidatos = [dict(r) for r in rows]
+    for candidato in candidatos:
+        candidato["distancia_metros"] = round(candidato.pop("distancia"), 3)
+    return candidatos
 
 
 def _oficial_perto(conn, lat, lon, raio):
@@ -856,7 +865,8 @@ def _inserir_correspondencia(conn, colaborativo_id, oficial_id, distancia,
 
 
 def correspondencias_do_ponto(conn, ponto_id):
-    garantir_esquema(conn)
+    if not dbmod.publicacao(conn):
+        garantir_esquema(conn)
     out = []
     for r in conn.execute(
             "SELECT * FROM CORRESPONDENCIA_PONTO WHERE ponto_colaborativo_id=? "
@@ -1154,16 +1164,24 @@ def listar_pendentes(conn, limite=100, cursor=None, status=None):
     """Fila de envios do Bundita. status filtra a verificação."""
     from . import consultas
 
-    garantir_esquema(conn)
+    if not dbmod.publicacao(conn):
+        garantir_esquema(conn)
     where = ["p.procedencia='colaborativo'", "p.removido_em IS NULL", _ORIGEM_BUNDITA_SQL]
     params = []
     if status:
         where.append("p.verificacao_status=?")
         params.append(status)
-    rows, total, proximo = consultas._pagina_sql(
-        conn, _RESUMO_PONTO_SQL + " WHERE " + " AND ".join(where),
-        params, "id", "id", limite, cursor)
-    pontos = [_formatar_resumo_ponto(row) for row in rows]
+    from .leitura_sql import Leitura
+    offset = consultas._offset_cursor(cursor)
+    q = Leitura(conn)
+    q.pagina(_RESUMO_PONTO_SQL + " WHERE " + " AND ".join(where), params, "id", limite, offset)
+    q.incluir("registros", "SELECT * FROM pagina ORDER BY id",
+              "id procedencia verificacao_status removido_em motivo_remocao km tipo_pista observacoes "
+              "latitude longitude municipio uf via")
+    linhas = q.executar()
+    total = linhas["pagina_contagem"][0]["n"]
+    proximo = str(offset + limite) if limite and offset + limite < total else None
+    pontos = [_formatar_resumo_ponto(row) for row in linhas["registros"]]
     return pontos, {"total": total, "retornados": len(pontos),
                     "proximo_cursor": proximo}
 
@@ -1174,29 +1192,29 @@ def obter_radar(conn, ponto_id):
     if reg is None:
         raise GovernancaError(404, "ponto_nao_encontrado",
                               "ponto P-%d nao encontrado" % ponto_id)
-    reg["governanca"] = {
-        "procedencia": _scalar_ponto(conn, ponto_id, "procedencia"),
-        "verificacao_status": _scalar_ponto(conn, ponto_id,
-                                            "verificacao_status"),
-        "removido_em": _scalar_ponto(conn, ponto_id, "removido_em"),
-        "removido_por": _scalar_ponto(conn, ponto_id, "removido_por"),
-        "motivo_remocao": _scalar_ponto(conn, ponto_id, "motivo_remocao"),
-    }
-    reg["correspondencias"] = correspondencias_do_ponto(conn, ponto_id)
-    from .cruzamentos import evidencia
-    for correspondencia in reg["correspondencias"]:
-        correspondencia["oficial"] = evidencia(
-            conn, correspondencia["ponto_colaborativo_id"],
-            correspondencia["ponto_oficial_id"])
     return reg
 
 
-def _scalar_ponto(conn, ponto_id, coluna):
-    try:
-        return dbmod.scalar(conn, "SELECT %s FROM PONTO_FISCALIZACAO WHERE id=?"
-                           % coluna, (ponto_id,))
-    except sqlite3.OperationalError:
-        return None
+def incluir_gestao(q, ponto_id):
+    from . import cruzamentos
+    q.incluir("governanca", """SELECT procedencia,verificacao_status,removido_em,removido_por,motivo_remocao
+        FROM PONTO_FISCALIZACAO WHERE id=?""",
+        "procedencia verificacao_status removido_em removido_por motivo_remocao", [ponto_id])
+    q.definir("correspondencias", """SELECT * FROM CORRESPONDENCIA_PONTO
+        WHERE ponto_colaborativo_id=? OR ponto_oficial_id=?""", [ponto_id, ponto_id])
+    q.incluir("correspondencias", "SELECT * FROM correspondencias ORDER BY id",
+              "id ponto_colaborativo_id ponto_oficial_id distancia_metros status criado_em resolvido_por resolvido_em motivo")
+    cruzamentos.incluir_evidencias(q, """SELECT ponto_colaborativo_id AS id FROM correspondencias
+        UNION SELECT ponto_oficial_id FROM correspondencias""")
+
+
+def montar_gestao(reg, linhas):
+    from . import cruzamentos
+    reg["governanca"] = linhas["governanca"][0]
+    reg["correspondencias"] = linhas["correspondencias"]
+    dados = cruzamentos.organizar(linhas)
+    for c in reg["correspondencias"]:
+        c["oficial"] = cruzamentos.comparar(dados, c["ponto_colaborativo_id"], c["ponto_oficial_id"])
 
 
 # ---------------------------------------------------------------------------
@@ -1435,11 +1453,5 @@ def clausulas_consulta(conn):
     Devolve (clausulas, params) seguros: se a camada de governanca ainda nao
     existe na base (esquema antigo), devolve ([], []).
     """
-    cols = colunas_ponto_governanca(conn)
-    if not {"procedencia", "verificacao_status", "removido_em"} <= cols:
-        return [], []
-    from .cobertura_sql import VISIBILIDADE_BASE, VISIBILIDADE_CORRESPONDENCIA
-    clausulas = list(VISIBILIDADE_BASE)
-    if dbmod.tabela_existe(conn, "CORRESPONDENCIA_PONTO"):
-        clausulas.append(VISIBILIDADE_CORRESPONDENCIA)
-    return clausulas, []
+    from .consultas import _visibilidade
+    return _visibilidade(dbmod.publicacao(conn)), []

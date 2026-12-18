@@ -191,6 +191,13 @@ class TestFiscalizacaoApi(unittest.TestCase):
         with patch.object(sys, "path", [str(scripts), *sys.path]):
             spec.loader.exec_module(cls.checker)
 
+    def test_serializacao_pertence_a_aplicacao(self):
+        for funcao in ("json_build_array", "jsonb_agg", "json_object", "json_group_array", "row_to_json",
+                       "xmlagg", "XMLELEMENT", "query_to_xml"):
+            with self.subTest(funcao=funcao):
+                self.assertTrue(self.checker.verificar_arquivo("core/consulta.py", f'sql = "SELECT {funcao} (x)"'))
+        self.assertEqual(self.checker.verificar_arquivo("core/consulta.py", 'sql = "SELECT * FROM json_each(?)"'), [])
+
     def test_detecta_aliases_e_atalhos_em_ferramentas_e_console(self):
         for rel, codigo in [
             ("tools/atalho.py", "import sqlite3 as banco\nbanco.connect('radar.db')"),

@@ -108,11 +108,11 @@ o contrato desses parâmetros da API.
 | `/api/v1/trafego` | Observações de tráfego; velocidade observada não é limite da via. |
 | `/api/v1/status` | Estado da base, versão e cobertura. |
 | `/api/v1/ajuda` | Parâmetros, campos, formatos e erros, gerados do código. |
-| `/api/v1/status/estados` e `/api/v1/status/estados/{uf}` | Contagens e detalhes por estado, em JSON. |
+| `/api/v1/status/estados` e `/api/v1/status/estados/{uf}` | Contagens e detalhes por estado. |
 | `/api/v1/status/leituras` | Status público das fontes oficiais, com datas, contagens e links de publicação. |
 | `/api/v1/status/coletores` | Diagnóstico de leitores com credencial de moderador. |
 | `/api/v1/atualizacoes/status` | Relatório consolidado com credencial de moderador. |
-| `/health/live` e `/health/ready` | Sinais de vida e prontidão, em JSON. |
+| `/health/live` e `/health/ready` | Sinais de vida e prontidão. |
 
 O equipamento em JSON inclui `situacao_metrologica_atual`, calculada pelas
 verificações publicadas, e mantém as situações operacionais nas instalações.
@@ -168,7 +168,22 @@ curl --fail --get 'https://radar.example.org/api.pse' \
 
 ## Formatos de exportação
 
-A seleção é feita por `formato=...`, e não pelo nome da extensão do arquivo.
+Todas as rotas da API aceitam os seis formatos, inclusive saúde, interface,
+histórico, status, cadastro, ingestão, gestão e intercâmbio. Há sete valores
+porque `edi` e `edifact` produzem o mesmo formato. Sem `formato`, a saída é
+JSON. Por exemplo, `api.pse?rota=/api/v1/interface&formato=xml` devolve os
+limites públicos em XML.
+
+O parâmetro escolhe apenas a **resposta**. Continuam valendo a autenticação,
+os limites, a paginação e o tipo de conteúdo exigido para a **entrada**.
+Use a URL para escolher a saída quando o corpo for uma lista ou um documento
+do protocolo de rede. Em consultas POST, o parâmetro no objeto ou formulário
+tem precedência sobre a URL. O serviço valida a escolha antes de executar
+qualquer escrita. O intercâmbio automático entre instâncias continua pedindo
+JSON por padrão.
+
+Cada leitura devolve ao programa colunas e valores. Os serializadores da
+aplicação montam o arquivo ou a mensagem sem consultas complementares.
 
 | `formato` | Content-Type | Estrutura de `/radares` |
 | --- | --- | --- |
@@ -182,6 +197,21 @@ A seleção é feita por `formato=...`, e não pelo nome da extensão do arquivo
 A exportação mantém dados estruturados de equipamento, faixas, velocidades,
 fontes e documentos. Um ponto pode conter mais de um equipamento: não trate a
 contagem de linhas de pontos como número de instrumentos físicos.
+
+### Objetos sem tabela própria
+
+Na interface, saúde, gestão, status, histórico, fontes, intercâmbio, recibos e
+erros, JSON preserva o objeto e NDJSON o representa em uma linha. Em XML,
+a raiz é `radar_brasil`. Uma chave inadequada como nome de elemento XML,
+por exemplo uma URL, aparece em `<campo chave="...">`.
+
+Para esses objetos, TXT, DIF e EDIFACT compartilham três colunas.
+`caminho` usa JSON Pointer, com índices a partir de zero, `~0` para til
+e `~1` para barra. `tipo` distingue texto, inteiro, real, booleano, nulo,
+lista vazia e objeto vazio. `valor` traz o dado. Por exemplo, o TXT de
+`/health/live` é `/status|texto|live`. A ajuda mantém o texto legível e usa
+linhas de texto no DIF e segmentos FTX no EDIFACT. As rotas com tabela
+própria conservam suas colunas indicadas na ajuda.
 
 ### JSON
 
@@ -428,8 +458,10 @@ Erros de parâmetros usam HTTP 400 ou 422. As rotas de diagnóstico retornam
 401 sem credencial. O bloqueio de leitura pode retornar 403 ou 429, e a cota
 de páginas grandes retorna 429 com `Retry-After`. Ponto inexistente retorna
 404 e base indisponível retorna 503. Confira o código HTTP e o
-`Content-Type` antes de ler o arquivo. Em caso de erro, a API retorna JSON
-com `sucesso=false` e um objeto `erro`.
+`Content-Type` antes de ler o arquivo. A API representa o erro no formato solicitado, mantendo
+o status HTTP. Um formato desconhecido gera HTTP 400 em JSON. Falhas antes
+da inicialização da API, por exemplo configuração ausente, podem ocorrer
+antes de o serviço conhecer o formato.
 
 ## Cadastro, gestão e intercâmbio
 

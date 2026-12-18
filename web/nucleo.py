@@ -24,7 +24,7 @@ from core import painel_status
 from core import geo
 from core import governanca
 from core import orcamento, politica_acesso
-from core.serializers import serialize, is_valido, FORMATOS
+from core.serializers import serialize, is_valido, FORMATOS, content_type
 from core.serializers import campos, txt_ser, json_ser, xml_ser, edifact_ser, dif_ser
 
 _cls_txt = txt_ser
@@ -147,6 +147,7 @@ _METODOS_POR_MODELO = [
     for rota, metodos in _METODOS_POR_ROTA.items() if "{" in rota
 ]
 _AJUDA_TRANSPORTE = (
+    "Todas as rotas aceitam formato=json, ndjson, xml, txt, dif ou edifact (edi). "
     "GET usa a URL. POST aceita parâmetros de consulta na URL ou no corpo "
     "(JSON ou application/x-www-form-urlencoded), com precedência do corpo. "
     "Em URLs CGI, informe rota na URL ou, em um POST sem rota na URL, no corpo. "
@@ -159,7 +160,7 @@ ENDPOINTS_DESC = {
     "/api/v1/intercambio/identidade": "Identidade e limites da rede; exige X-Interchange-Info e token da rede.",
     "/api/v1/intercambio/trocar": "Registro automatico e troca bidirecional de um lote; negocia intervalo e pausas; dados recebidos aguardam validacao local.",
     "/api/v1/interface": "Configuração do mapa, limites de consulta, política de uso e paginação.",
-    "/api/v1/atualizacoes/status": "Relatorio consolidado das atualizacoes, em JSON e sem acesso ao banco.",
+    "/api/v1/atualizacoes/status": "Relatório consolidado de atualizações para a equipe autenticada.",
     "/api/v1/status/estados": "Contagem de pontos unicos nas 27 UFs por esfera de fiscalizacao; inclui nao classificados.",
     "/api/v1/status/estados/{uf}": "Detalhes da cobertura por UF, municipios, orgaos, fontes e pontos paginados.",
     "/api/v1/status/leituras": "Status público das leituras oficiais e auxiliares, com datas e links de publicação.",
@@ -347,20 +348,16 @@ def ajuda_estrutura():
         "transporte_get_post": _AJUDA_TRANSPORTE,
         "metodos_transporte": {rota: sorted(set(metodos) | set(METODOS_CONSULTA))
                                for rota, metodos in _METODOS_POR_ROTA.items()},
-        "parametros_por_endpoint": ENDPOINTS_PARAMS,
+        "parametros_por_endpoint": {
+            rota: list(dict.fromkeys([*ENDPOINTS_PARAMS.get(rota, ()), "formato", "delimitador"]))
+            for rota in _METODOS_POR_ROTA
+        },
         "parametros": [
             {"nome": n, "tipo": t, "obrigatorio": o, "aceitos": a,
              "descricao": d} for (n, t, o, a, d) in PARAMS],
         "formatos": list(FORMATOS),
-        "formato_content_type": {
-            "json": "application/json; charset=utf-8",
-            "ndjson": "application/x-ndjson; charset=utf-8",
-            "xml": "application/xml; charset=utf-8",
-            "txt": "text/plain; charset=utf-8",
-            "edi": "application/EDIFACT; charset=utf-8",
-            "edifact": "application/EDIFACT; charset=utf-8",
-            "dif": "text/plain; charset=utf-8",
-        },
+        "formato_content_type": {f: content_type(f) for f in FORMATOS},
+        "colunas_objeto": list(COLS_OBJETO),
         "txt_colunas_ordem": list(campos.TXT_COLUMNS),
         "txt_colunas": [
             {"posicao": i + 1, "nome": c, "descricao":
@@ -462,13 +459,25 @@ def ajuda_texto():
 # ---------------------------------------------------------------------------
 # Serializacao genérica para endpoints nao-tabulares (ajuda/status/fontes)
 # ---------------------------------------------------------------------------
-def serializa_objeto(formato, obj, texto=None, delimitador="|"):
-    """Serializa um objeto/envelope nao-tabular (ajuda/status/fontes/etc.).
+COLS_OBJETO = ("caminho", "tipo", "valor")
 
-    json/ndjson/xml refletem o objeto; txt recebe `texto` (ou JSON indentado);
-    edifact/dif envelopam `texto` (ou o JSON) com envelope valido e
-    documentado (uma linha -> um segmento FTX / uma linha da tabela).
-    """
+
+def _campos_objeto(valor, caminho=""):
+    """Caminhos JSON Pointer, inclusive para chaves com barras ou espaços."""
+    if isinstance(valor, (dict, list)):
+        itens = valor.items() if isinstance(valor, dict) else enumerate(valor)
+        if not valor:
+            yield (caminho, "objeto" if isinstance(valor, dict) else "lista", None)
+        for chave, item in itens:
+            parte = str(chave).replace("~", "~0").replace("/", "~1")
+            yield from _campos_objeto(item, caminho + "/" + parte)
+    else:
+        tipo = {bool: "booleano", int: "inteiro", float: "real", type(None): "nulo"}
+        yield (caminho, tipo.get(type(valor), "texto"), valor)
+
+
+def serializa_objeto(formato, obj, texto=None, delimitador="|"):
+    """Objetos sem projeção tabular própria e texto livre da ajuda."""
     if formato == "json":
         return json.dumps(obj, ensure_ascii=False, separators=(",", ":"),
                           default=str), "application/json; charset=utf-8"
@@ -482,19 +491,14 @@ def serializa_objeto(formato, obj, texto=None, delimitador="|"):
         return (ET.tostring(root, encoding="utf-8",
                             xml_declaration=True).decode("utf-8"),
                 "application/xml; charset=utf-8")
+    if texto is None:
+        return _tabela(formato, _campos_objeto(obj), COLS_OBJETO, delimitador, obj)
     if formato == "txt":
-        if texto is None:
-            texto = json.dumps(obj, ensure_ascii=False, indent=2)
-        return texto, "text/plain; charset=utf-8"
+        return texto, content_type(formato)
     if formato in ("edi", "edifact"):
-        base = texto if texto is not None else json.dumps(
-            obj, ensure_ascii=False, indent=2)
-        return (edifact_ser.envolver_texto(base, obj),
-                "application/EDIFACT; charset=utf-8")
+        return edifact_ser.envolver_texto(texto, obj), content_type(formato)
     if formato == "dif":
-        base = texto if texto is not None else json.dumps(
-            obj, ensure_ascii=False, indent=2)
-        return dif_ser.envolver_texto(base, obj), "text/plain; charset=utf-8"
+        return dif_ser.envolver_texto(texto, obj), content_type(formato)
     raise ValueError("formato invalido")
 
 
@@ -718,7 +722,7 @@ def _ingestao_radares(environ, stdin_bytes):
         return _erro(400, "json_invalido",
                      "corpo JSON invalido: %s" % str(exc)[:200])
     if isinstance(dados, dict):
-        itens = [dados]
+        itens = [_sem_opcoes_de_saida(dados)]
     elif isinstance(dados, list):
         itens = dados
     else:
@@ -788,6 +792,13 @@ def _gov_erro(exc):
     return status, headers, body
 
 
+def _sem_opcoes_de_saida(dados):
+    if isinstance(dados, dict):
+        dados.pop("formato", None)
+        dados.pop("delimitador", None)
+    return dados
+
+
 def _corpo_json(stdin_bytes):
     if not stdin_bytes:
         return {}
@@ -796,7 +807,7 @@ def _corpo_json(stdin_bytes):
             413, "corpo_muito_grande",
             "corpo excede %d bytes" % config.API_MAX_BODY)
     try:
-        return json.loads(stdin_bytes.decode("utf-8"))
+        return _sem_opcoes_de_saida(json.loads(stdin_bytes.decode("utf-8")))
     except (ValueError, UnicodeDecodeError) as exc:
         raise governanca.GovernancaError(
             400, "json_invalido", "corpo JSON invalido: %s" % str(exc)[:200])
@@ -1242,11 +1253,35 @@ def _relatorio_atualizacoes():
     return _resp(atualizacoes.limpar(estado))
 
 
+def _representar(resposta, formato, delimitador="|"):
+    status, headers, corpo = resposta
+    # Pontos e tabelas com layout próprio já passaram pelo serializador.
+    # O restante, inclusive recusas, mantém os cabeçalhos e o status originais.
+    if formato != "json" and isinstance(corpo, (dict, list)):
+        corpo, tipo = serializa_objeto(formato, corpo, delimitador=delimitador)
+        headers = {**headers, "Content-Type": tipo}
+        headers.pop("Content-Length", None)
+    return status, headers, corpo
+
+
 def handle_request(environ, stdin_bytes=b""):
+    params = _parse_params(environ, stdin_bytes)
+    formato = str(params.get("formato") or "json").lower()
+    if not is_valido(formato):
+        return _erro(400, "formato_invalido", "formato nao suportado: %s" % params.get("formato"))
+    try:
+        delimitador = _cls_txt.validar_delimitador(params.get("delimitador") or "|")
+    except ValueError as exc:
+        return _representar(_erro(400, "delimitador_invalido", str(exc), campo="delimitador"), formato)
+    resposta = _atender(environ, stdin_bytes, params, formato, delimitador)
+    return _representar(resposta, formato, delimitador)
+
+
+def _atender(environ, stdin_bytes, params, formato, delimitador):
     metodo_http = environ.get("REQUEST_METHOD", "GET").upper()
     caminho = _rota(environ)
     if caminho == "/" and metodo_http == "POST":
-        rota_corpo = _parse_params(environ, stdin_bytes).get("rota")
+        rota_corpo = params.get("rota")
         if isinstance(rota_corpo, str) and rota_corpo.startswith("/api/v1/"):
             caminho = rota_corpo
     caminho = re.sub(r"/{2,}", "/", caminho)
@@ -1318,23 +1353,8 @@ def handle_request(environ, stdin_bytes=b""):
     # escrita autenticada ANTES do parsing de consulta (corpo pode ser array)
     if _eh_ingestao(caminho, metodo, environ, stdin_bytes):
         return _ingestao_radares(environ, stdin_bytes)
-    params = _parse_params(environ, stdin_bytes)
-
     if caminho in ("/health/live", "/api/v1/health/live"):
         return 200, {"Content-Type": "application/json; charset=utf-8"}, {"status": "live"}
-
-    # formato / delimitador
-    formato = str(params.get("formato") or "json").lower()
-    if formato == "edi":
-        formato = "edifact"
-    if not is_valido(formato):
-        return _erro(400, "formato_invalido",
-                     "formato nao suportado: %s" % params.get("formato"))
-    delimitador = params.get("delimitador") or "|"
-    try:
-        delimitador = _cls_txt.validar_delimitador(delimitador)
-    except ValueError as exc:
-        return _erro(400, "delimitador_invalido", str(exc), campo="delimitador")
 
     try:
         try:
@@ -1363,8 +1383,6 @@ def _consultar(caminho, rota, metodo, environ, stdin_bytes, params, formato, del
     if caminho.rstrip('/') == '/api/v1/interface':
         if metodo != 'GET':
             return _erro(405, 'metodo_nao_permitido', 'Use GET para consultar a interface.')
-        if formato != 'json':
-            return _erro(400, 'formato_invalido', 'A configuracao publica da interface usa JSON.')
         from core import caminhos
         limites = {'mapa_min_percentual': (10, 90), 'mapa_min_altura_px': (120, 600)}
         resultado = {chave: max(minimo, min(maximo, caminhos.inteiro('interface', chave)))
@@ -1391,9 +1409,8 @@ def _consultar(caminho, rota, metodo, environ, stdin_bytes, params, formato, del
         conn = None
         try:
             conn = _conn(leitura=True)
-            pronto = conn is not None and dbmod.esquema_carregado(conn)
-            if pronto and dbmod.e_postgres(conn):
-                governanca.aplicar_migracoes(conn)
+            versoes = [v for v, _ in governanca.migracoes_disponiveis()]
+            pronto = conn is not None and dbmod.esquema_carregado(conn, migracoes=versoes)
         except Exception:
             pronto = False
         finally:
@@ -1427,8 +1444,6 @@ def _consultar(caminho, rota, metodo, environ, stdin_bytes, params, formato, del
             if rota == "/api/v1/atualizacoes/status":
                 if metodo != "GET":
                     return _erro(405, "metodo_nao_permitido", "Use GET para consultar o relatório.")
-                if formato != "json":
-                    return _erro(400, "formato_invalido", "O relatório de atualizações usa JSON.")
                 return _relatorio_atualizacoes()
         from web.traseiro import atender as atender_traseiro
         mesh = atender_traseiro(conn, caminho.rstrip('/'), metodo, environ, stdin_bytes)
@@ -1441,8 +1456,6 @@ def _consultar(caminho, rota, metodo, environ, stdin_bytes, params, formato, del
         if rota in ("/api/v1/status/estados", "/api/v1/status/leituras", "/api/v1/status/coletores") or caminho.startswith("/api/v1/status/estados/"):
             if metodo != "GET":
                 return _erro(405, "metodo_nao_permitido", "Use GET para consultar o status.")
-            if formato != "json":
-                return _erro(400, "formato_invalido", "O painel de status usa JSON.")
             if rota in ("/api/v1/status/leituras", "/api/v1/status/coletores"):
                 resultado = painel_status.coletores(conn, diagnostico=rota == "/api/v1/status/coletores")
             else:
@@ -1465,7 +1478,7 @@ def _consultar(caminho, rota, metodo, environ, stdin_bytes, params, formato, del
         if caminho in ("/api/v1/status", "/api/v1/status/"):
             st = consultas.status_base(conn)
             try:
-                corpo, ctype = serializa_objeto(formato, st)
+                corpo, ctype = serializa_objeto(formato, st, delimitador=delimitador)
             except ValueError as exc:
                 return _erro(400, "formato_invalido", str(exc))
             return 200, {"Content-Type": ctype}, corpo
@@ -1477,7 +1490,7 @@ def _consultar(caminho, rota, metodo, environ, stdin_bytes, params, formato, del
                 controle.resposta({"fontes": fontes})
             obj = {"sucesso": True, "versao_api": config.API_VERSION,
                    "fontes": fontes}
-            corpo, ctype = serializa_objeto(formato, obj)
+            corpo, ctype = serializa_objeto(formato, obj, delimitador=delimitador)
             return 200, {"Content-Type": ctype}, corpo
 
         if caminho.startswith("/api/v1/fontes/"):
@@ -1587,9 +1600,9 @@ def _radares(conn, params, formato, delimitador):
         except ValueError as exc:
             return _erro(422, "parametro_invalido", str(exc), campo="fiscalizacao_pontual")
 
+    st = {}
     records, res = consultas.buscar_pontos(
-        conn, lat, lon, raio, filtros, limite, params.get("cursor"))
-    st = consultas.metadados_base(conn)
+        conn, lat, lon, raio, filtros, limite, params.get("cursor"), base=st, incluir_trechos=incluir_trechos)
 
     operacoes = []
     for registro in records:
@@ -1601,12 +1614,6 @@ def _radares(conn, params, formato, delimitador):
     res["status"] = "parcial" if res["total_pontos"] else "sem_cobertura"
     res["encontrado"] = bool(res["total_pontos"])
 
-    if incluir_trechos:
-        trechos, tres = consultas.buscar_trechos(
-            conn, lat, lon, raio, filtros, limite, None)
-        res["trechos"] = trechos
-        res["total_trechos"] = tres["total_trechos"]
-
     meta = _envelope(st, {"lat": lat, "lon": lon, "raio_metros": raio,
                           "filtros": filtros}, res)
     ctype, corpo = serialize(formato, records, meta, delimitador=delimitador)
@@ -1616,13 +1623,13 @@ def _radares(conn, params, formato, delimitador):
 
 
 def _ponto(conn, ident, formato, delimitador):
-    registro = consultas.buscar_ponto_por_id(conn, ident)
+    st = {}
+    registro = consultas.buscar_ponto_por_id(conn, ident, base=st)
     if registro is None:
         return _erro(404, "ponto_nao_encontrado",
                      "ponto %s nao encontrado" % ident)
     from core.assistencia import resumo_local
     registro["explicacao"] = resumo_local(registro)
-    st = consultas.metadados_base(conn)
     meta = _envelope(st, {"id": ident}, {"total_pontos": 1,
         "total_equipamentos": len(registro.get("equipamentos") or []),
         "retornados": 1, "proximo_cursor": None, "status": "completo",
@@ -1704,18 +1711,27 @@ def _texto_tabela(rows, delim):
     return ("\n".join(linhas) + "\n") if linhas else ""
 
 
-def _resposta_tabela(formato, envelope, rows, colunas, delimitador, meta):
+def _tabela(formato, linhas, colunas, delimitador, meta):
+    if formato == "txt":
+        corpo = _texto_tabela(linhas, delimitador)
+    elif formato in ("edi", "edifact"):
+        corpo = edifact_ser.dumps_celulas(linhas, meta, colunas)
+    elif formato == "dif":
+        corpo = dif_ser.dumps_celulas(list(linhas), colunas, meta)
+    else:
+        raise ValueError("formato invalido")
+    return corpo, content_type(formato)
+
+
+def _resposta_tabela(formato, envelope, registros, colunas, delimitador, meta):
     if formato in ("json", "ndjson", "xml"):
         corpo, ctype = serializa_objeto(formato, envelope)
-    elif formato == "txt":
-        corpo = _texto_tabela(rows, delimitador)
-        ctype = "text/plain; charset=utf-8"
-    elif formato in ("edi", "edifact"):
-        corpo = edifact_ser.dumps_celulas(rows, meta)
-        ctype = "application/EDIFACT; charset=utf-8"
-    else:  # dif
-        corpo = dif_ser.dumps_celulas(rows, colunas, meta)
-        ctype = "text/plain; charset=utf-8"
+    else:
+        if colunas == campos.TXT_COLUMNS:
+            linhas = map(campos.build_cells, registros)
+        else:
+            linhas = (_linha_por_colunas(r, colunas) for r in registros)
+        corpo, ctype = _tabela(formato, linhas, colunas, delimitador, meta)
     headers = {"Content-Type": ctype}
     headers.update(_headers_radar(meta, 200))
     return 200, headers, corpo
@@ -1788,9 +1804,9 @@ def _busca(conn, params, formato, delimitador):
     limite = _param_limite(params)
     if limite is None:
         return _erro_limite()
+    st = {}
     records, res = consultas.buscar_cadastral(
-        conn, filtros, limite, params.get("cursor"))
-    st = consultas.metadados_base(conn)
+        conn, filtros, limite, params.get("cursor"), base=st)
     resultado = {
         "encontrado": bool(res["total_pontos"]),
         "total_pontos": res["total_pontos"],
@@ -1804,9 +1820,8 @@ def _busca(conn, params, formato, delimitador):
     }
     meta = _envelope(st, {"filtros": filtros, "busca": "cadastral"},
                      resultado)
-    rows = [_linha_por_colunas(r, campos.TXT_COLUMNS) for r in records]
-    return _resposta_tabela(formato, _envelope_dict(meta), rows,
-                            list(campos.TXT_COLUMNS), delimitador, meta)
+    return _resposta_tabela(formato, _envelope_dict(meta), records,
+                            campos.TXT_COLUMNS, delimitador, meta)
 
 
 # ---------------------------------------------------------------------------
@@ -1823,9 +1838,9 @@ def _trafego(conn, params, formato, delimitador):
         except (TypeError, ValueError):
             return _erro(422, "parametro_invalido", "ponto_id invalido",
                          campo="ponto_id")
+    st = {}
     records, res = consultas.buscar_trafego(
-        conn, limite, ponto_id, params.get("cursor"))
-    st = consultas.metadados_base(conn)
+        conn, limite, ponto_id, params.get("cursor"), base=st)
     resultado = {
         "encontrado": bool(res["total_observacoes"]),
         "total_observacoes": res["total_observacoes"],
@@ -1839,9 +1854,8 @@ def _trafego(conn, params, formato, delimitador):
                   "nunca limite regulamentado da via"),
     }
     meta = _envelope(st, {"ponto_id": ponto_id}, resultado)
-    rows = [_linha_por_colunas(o, COLS_TRAFEGO) for o in records]
-    return _resposta_tabela(formato, _envelope_dict(meta), rows,
-                            list(COLS_TRAFEGO), delimitador, meta)
+    return _resposta_tabela(formato, _envelope_dict(meta), records,
+                            COLS_TRAFEGO, delimitador, meta)
 
 
 # ---------------------------------------------------------------------------
@@ -1858,9 +1872,9 @@ def _trechos(conn, params, formato, delimitador):
     lat, lon, raio, erro = _coord(params)
     if erro is not None:
         return erro
+    st = {}
     records, res = consultas.buscar_trechos(
-        conn, lat, lon, raio, filtros, limite, params.get("cursor"))
-    st = consultas.metadados_base(conn)
+        conn, lat, lon, raio, filtros, limite, params.get("cursor"), base=st)
     resultado = {
         "encontrado": bool(res["total_trechos"]),
         "total_trechos": res["total_trechos"],
@@ -1872,9 +1886,8 @@ def _trechos(conn, params, formato, delimitador):
     }
     meta = _envelope(st, {"lat": lat, "lon": lon, "raio_metros": raio,
                           "filtros": filtros}, resultado)
-    rows = [_linha_por_colunas(t, COLS_TRECHOS) for t in records]
-    return _resposta_tabela(formato, _envelope_dict(meta), rows,
-                            list(COLS_TRECHOS), delimitador, meta)
+    return _resposta_tabela(formato, _envelope_dict(meta), records,
+                            COLS_TRECHOS, delimitador, meta)
 
 
 # ---------------------------------------------------------------------------
@@ -1893,9 +1906,9 @@ def _operacoes(conn, params, formato, delimitador):
     lat, lon, raio, erro = _coord(params)
     if erro is not None:
         return erro
+    st = {}
     records, res = consultas.buscar_operacoes(
-        conn, lat, lon, raio, filtros, limite, params.get("cursor"))
-    st = consultas.metadados_base(conn)
+        conn, lat, lon, raio, filtros, limite, params.get("cursor"), base=st)
     resultado = {
         "encontrado": bool(res["total_operacoes"]),
         "total_operacoes": res["total_operacoes"],
@@ -1907,20 +1920,19 @@ def _operacoes(conn, params, formato, delimitador):
     }
     meta = _envelope(st, {"lat": lat, "lon": lon, "raio_metros": raio,
                           "filtros": filtros}, resultado)
-    rows = [_linha_por_colunas(o, COLS_OPERACOES) for o in records]
-    return _resposta_tabela(formato, _envelope_dict(meta), rows,
-                            list(COLS_OPERACOES), delimitador, meta)
+    return _resposta_tabela(formato, _envelope_dict(meta), records,
+                            COLS_OPERACOES, delimitador, meta)
 
 
 # ---------------------------------------------------------------------------
 # /api/v1/equipamentos/{id} — EQUIPAMENTO FISICO
 # ---------------------------------------------------------------------------
 def _equipamento(conn, ident, formato, delimitador):
-    reg = consultas.buscar_equipamento_por_id(conn, ident)
+    st = {}
+    reg = consultas.buscar_equipamento_por_id(conn, ident, base=st)
     if reg is None:
         return _erro(404, "equipamento_nao_encontrado",
                      "equipamento %s nao encontrado" % ident)
-    st = consultas.metadados_base(conn)
     resultado = {
         "encontrado": True, "total_equipamentos": 1, "retornados": 1,
         "proximo_cursor": None, "total_pontos": 0, "total_operacoes": 0,
@@ -1928,9 +1940,8 @@ def _equipamento(conn, ident, formato, delimitador):
         "status": "completo",
     }
     meta = _envelope(st, {"id": reg["id"]}, resultado)
-    rows = [_linha_por_colunas(reg, COLS_EQUIPAMENTO)]
-    return _resposta_tabela(formato, _envelope_dict(meta), rows,
-                            list(COLS_EQUIPAMENTO), delimitador, meta)
+    return _resposta_tabela(formato, _envelope_dict(meta), [reg],
+                            COLS_EQUIPAMENTO, delimitador, meta)
 
 
 # ---------------------------------------------------------------------------
@@ -1951,10 +1962,10 @@ def _atualizacoes(conn, params, formato, delimitador):
     limite = _param_limite(params)
     if limite is None:
         return _erro_limite()
+    snaps = []
+    st = {}
     records, res = consultas.listar_atualizacoes(
-        conn, filtros, limite, params.get("cursor"))
-    snaps = consultas.listar_snapshots(conn, limite=0 if limite == 0 else 50)
-    st = consultas.metadados_base(conn)
+        conn, filtros, limite, params.get("cursor"), base=st, snapshots=snaps)
     resultado = {
         "encontrado": bool(res["total_atualizacoes"]),
         "total_atualizacoes": res["total_atualizacoes"],
@@ -1966,21 +1977,20 @@ def _atualizacoes(conn, params, formato, delimitador):
         "status": "completo" if res["total_atualizacoes"] else "sem_cobertura",
     }
     meta = _envelope(st, {"filtros": filtros}, resultado)
-    rows = [_linha_por_colunas(r, COLS_ATUALIZACOES) for r in records]
-    return _resposta_tabela(formato, _envelope_dict(meta), rows,
-                            list(COLS_ATUALIZACOES), delimitador, meta)
+    return _resposta_tabela(formato, _envelope_dict(meta), records,
+                            COLS_ATUALIZACOES, delimitador, meta)
 
 
 def _fonte_id(conn, ident, formato, delimitador):
-    fonte = consultas.buscar_fonte_por_id(conn, ident)
+    st = {}
+    fonte = consultas.buscar_fonte_por_id(conn, ident, base=st)
     if fonte is None:
         return _erro(404, "fonte_nao_encontrada",
                      "fonte %s nao encontrada" % ident)
-    st = consultas.metadados_base(conn)
     meta = _envelope(st, {"id": fonte["id"]}, {"encontrado": True,
                                                  "fonte": fonte})
     try:
-        corpo, ctype = serializa_objeto(formato, _envelope_dict(meta))
+        corpo, ctype = serializa_objeto(formato, _envelope_dict(meta), delimitador=delimitador)
     except ValueError as exc:
         return _erro(400, "formato_invalido", str(exc))
     return 200, {"Content-Type": ctype}, corpo
@@ -2019,6 +2029,7 @@ def _esgotar_prazo(_sinal, _frame):
 
 def main(environ=None):
     environ = environ if environ is not None else os.environ
+    stdin_bytes = b""
     anterior = signal.signal(signal.SIGALRM, _esgotar_prazo)
     try:
         signal.setitimer(signal.ITIMER_REAL, politica_acesso.timeout())
@@ -2031,7 +2042,8 @@ def main(environ=None):
         else:
             stdin_bytes = sys.stdin.buffer.read(n) if n > 0 else b""
             status, headers, corpo = handle_request(environ, stdin_bytes)
-        corpo = _codificar(corpo)
+        if n <= config.API_MAX_BODY:
+            corpo = _codificar(corpo)
     except _PrazoConsulta:
         status, headers, corpo = _erro(504, "prazo_excedido", "A consulta excedeu o prazo do servidor. Reduza o recorte e tente novamente.")
     except Exception as exc:                       # noqa: BLE001
@@ -2044,6 +2056,13 @@ def main(environ=None):
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, anterior)
+    if isinstance(corpo, dict):
+        # Falhas antes do despacho ou interrupções por prazo também negociam
+        # a representação. Um corpo acima do limite não chega a ser lido.
+        parametros = _parse_params(environ, stdin_bytes)
+        formato = str(parametros.get("formato") or "json").lower()
+        if is_valido(formato):
+            status, headers, corpo = _representar((status, headers, corpo), formato)
     _emitir(status, headers, corpo)
 
 
