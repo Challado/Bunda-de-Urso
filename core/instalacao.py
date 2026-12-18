@@ -690,14 +690,12 @@ def _esquema_compativel_com_backup(backup, banco):
     if not anterior.is_file() or not banco.is_file():
         return True
     with closing(db.connect_readonly(anterior)) as velho, closing(db.connect_readonly(banco)) as atual:
-        for row in velho.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
-            # Nomes vem do catalogo do proprio SQLite, escapados como identificadores.
-            tabela = '"' + row[0].replace('"', '""') + '"'
-            antigas = {r[1] for r in velho.execute('PRAGMA table_info(' + tabela + ')')}
-            novas = {r[1] for r in atual.execute('PRAGMA table_info(' + tabela + ')')}
-            if not antigas <= novas:
-                return False
-    return True
+        def colunas(conn):
+            return set(map(tuple, conn.execute("""
+                SELECT t.name,c.name FROM sqlite_master t JOIN pragma_table_info(t.name) c ON 1=1
+                WHERE t.type='table' AND t.name NOT LIKE 'sqlite_%'
+            """)))
+        return colunas(velho) <= colunas(atual)
 
 
 def _recuperar(backup, dirs, laboratorio, usuario_web="www-data"):

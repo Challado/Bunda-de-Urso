@@ -53,21 +53,30 @@ def carregar_correcoes(caminho=None):
     return correcoes
 
 
-def _indice(conn, sql):
-    return {str(r[0]) for r in conn.execute(sql)}
-
-
-def aplicar_correcoes(conn, correcoes, dry_run=False):
+def aplicar_correcoes(conn, correcoes, dry_run=False, *, contagem=None):
     """Aplica as correcoes; devolve estatisticas.  Idempotente.
 
     Chaves do retorno: total, alterados, ja_corretos, ponto_inexistente,
     codigo_desconhecido, duplicados.
     """
-    pontos = _indice(conn, "SELECT id FROM PONTO_FISCALIZACAO")
-    municipios = _indice(conn, "SELECT codigo_ibge FROM MUNICIPIO")
-    atual = {str(r[0]): (str(r[1]) if r[1] is not None else None)
-             for r in conn.execute(
-                 "SELECT id, municipio_id FROM PONTO_FISCALIZACAO")}
+    from . import db
+    from .leitura_sql import Leitura
+    q = Leitura(conn)
+    q.definir("ids", *db.entrada_ids(conn, [int(c["ponto_id"]) for c in correcoes if
+                                           str(c["ponto_id"]).isdecimal() and len(str(c["ponto_id"])) <= 19
+                                           and int(c["ponto_id"]) <= 2**63 - 1]))
+    q.definir("codigos", *db.entrada_ids(conn, [str(c["codigo_ibge"]) for c in correcoes] or [""]))
+    q.incluir("pontos", "SELECT id,municipio_id FROM PONTO_FISCALIZACAO WHERE id IN (SELECT id FROM ids)",
+              "id municipio_id")
+    q.incluir("municipios", "SELECT codigo_ibge FROM MUNICIPIO WHERE codigo_ibge IN (SELECT id FROM codigos)",
+              "codigo_ibge")
+    if contagem is not None:
+        q.incluir("total", "SELECT COUNT(municipio_id) AS n FROM PONTO_FISCALIZACAO", "n")
+    linhas = q.executar()
+    if contagem is not None:
+        contagem["antes"] = linhas["total"][0]["n"]
+    municipios = {str(r["codigo_ibge"]) for r in linhas["municipios"]}
+    atual = {str(r["id"]): r["municipio_id"] for r in linhas["pontos"]}
     est = {"total": len(correcoes), "alterados": 0, "ja_corretos": 0,
            "ponto_inexistente": 0, "codigo_desconhecido": 0, "duplicados": 0}
     vistos = set()
@@ -79,7 +88,7 @@ def aplicar_correcoes(conn, correcoes, dry_run=False):
             est["duplicados"] += 1
             continue
         vistos.add(chave)
-        if pid not in pontos:
+        if pid not in atual:
             est["ponto_inexistente"] += 1
             continue
         if cod not in municipios:

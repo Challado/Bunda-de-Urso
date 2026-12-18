@@ -708,14 +708,38 @@ def listar_bloqueios(conn, incluir_inativos=False):
     return [dict(r) for r in conn.execute(sql + " ORDER BY id")]
 
 
+def _bloqueios_do_lote(conn, coordenadas):
+    from .consultas import _distancia
+    if not coordenadas:
+        return {}
+    if not dbmod.publicacao(conn):
+        garantir_esquema(conn)
+    entrada = ("SELECT * FROM json_to_recordset(CAST(? AS json)) AS t(indice int,lat float8,lon float8)"
+               if dbmod.e_postgres(conn) else """
+        SELECT json_extract(value,'$.indice') AS indice, json_extract(value,'$.lat') AS lat,
+               json_extract(value,'$.lon') AS lon FROM json_each(?)
+    """)
+    distancia = _distancia("b.latitude", "b.longitude", "p.lat", "p.lon")
+    rows = conn.execute(f"""
+        WITH enviados AS ({entrada}), zonas AS (
+            SELECT b.*,CASE WHEN b.tipo='zona_sombra' THEN COALESCE(NULLIF(b.raio_metros,0),?)
+                            ELSE b.raio_metros END AS raio FROM BLOQUEIO_GEOGRAFICO b WHERE b.ativo=1
+        ), bloqueados AS (
+            SELECT p.indice,MIN(b.id) AS id FROM enviados p JOIN zonas b
+              ON ABS(b.latitude-p.lat) <= degrees(b.raio / {float(geo.EARTH_RADIUS_M)})
+            WHERE {distancia}<=b.raio GROUP BY p.indice
+        )
+        SELECT b.*,p.indice FROM bloqueados p JOIN BLOQUEIO_GEOGRAFICO b ON b.id=p.id ORDER BY p.indice
+    """, [json.dumps(coordenadas), config.RAIO_ZONA_SOMBRA_M])
+    bloqueios = {}
+    for row in rows:
+        b = dict(row)
+        bloqueios[b.pop("indice")] = b
+    return bloqueios
+
+
 def bloqueio_que_contem(conn, lat, lon):
-    for b in bloqueios_ativos(conn):
-        raio = b["raio_metros"]
-        if b["tipo"] == "zona_sombra" and not raio:
-            raio = config.RAIO_ZONA_SOMBRA_M
-        if geo.haversine_m(lat, lon, b["latitude"], b["longitude"]) <= raio:
-            return b
-    return None
+    return _bloqueios_do_lote(conn, [{"indice": 0, "lat": lat, "lon": lon}]).get(0)
 
 
 def criar_bloqueio(conn, tipo, latitude, longitude, raio_metros, motivo,
@@ -768,14 +792,37 @@ def desativar_bloqueio(conn, bloqueio_id, ctx, motivo=None):
 # ---------------------------------------------------------------------------
 # Correspondencia colaborativo <-> oficial
 # ---------------------------------------------------------------------------
-def _coordenada_ponto(conn, ponto_id):
-    row = conn.execute(
-        "SELECT pos.latitude AS latitude, pos.longitude AS longitude "
-        "FROM PONTO_FISCALIZACAO p LEFT JOIN POSICAO_GEOGRAFICA pos "
-        "ON pos.id=p.posicao_id WHERE p.id=?", (ponto_id,)).fetchone()
-    if row is None or row["latitude"] is None:
-        return None, None
-    return row["latitude"], row["longitude"]
+def _ler_submissao(conn, resumo):
+    """Uma foto do reenvio, erros e candidatos, inclusive pontos sem GPS."""
+    from .cruzamentos import incluir_pares
+    from .leitura_sql import Leitura
+    q = Leitura(conn)
+    q.definir("envios", """
+        SELECT r.numero_ordem AS indice, r.id AS registro_id, vp.ponto_id
+        FROM REGISTRO_FONTE r JOIN VINCULO_REGISTRO_PONTO vp
+            ON vp.registro_id=r.id AND vp.decisao_id IS NULL WHERE r.artefato_id=?
+    """, [resumo["artefato_id"]])
+    q.incluir("envios", "SELECT * FROM envios ORDER BY indice,ponto_id", "indice registro_id ponto_id")
+    q.incluir("erros", """
+        SELECT r.numero_ordem AS indice,e.descricao FROM ERRO_VALIDACAO e
+        JOIN REGISTRO_FONTE r ON r.id=e.registro_id WHERE e.execucao_id=? AND e.severidade='erro'
+        ORDER BY r.numero_ordem,e.id
+    """, "indice descricao", [resumo["execucao_id"]])
+    q.definir("centros", """
+        SELECT p.id,p.municipio_id,p.via_id,p.km,p.tipo_pista,pos.latitude,pos.longitude
+        FROM PONTO_FISCALIZACAO p LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
+        WHERE p.id IN (SELECT ponto_id FROM envios)
+    """)
+    q.incluir("centros", "SELECT * FROM centros", "id municipio_id via_id km tipo_pista latitude longitude")
+    incluir_pares(q, config.RAIO_CORRESPONDENCIA_M)
+    q.incluir("pares", """
+        SELECT c.origem,c.distancia,p.id AS ponto_id,p.municipio_id,p.via_id,p.km,p.tipo_pista,
+               v.codigo AS via,m.nome AS municipio,m.uf_sigla AS uf
+        FROM pares c JOIN PONTO_FISCALIZACAO p ON p.id=c.oficial
+        LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id LEFT JOIN VIA v ON v.id=p.via_id
+        WHERE p.id<>c.origem ORDER BY c.origem,c.distancia,p.id
+    """, "origem distancia ponto_id municipio_id via_id km tipo_pista via municipio uf")
+    return q.executar()
 
 
 ##-- BUNDITA DE URSO #{8} -- Rotulo padrao de procedencia nao comprova origem oficial; verificar a cadeia documental. ##
@@ -820,7 +867,7 @@ def _oficial_perto(conn, lat, lon, raio):
             if candidatos else (None, None))
 
 
-def _complementar_por_proximidade(conn, ponto_id, candidatos):
+def _complementar_por_proximidade(conn, ponto_id, candidatos, atual):
     """Preenche somente lacunas do NOVO colaborativo com origem auditavel.
 
     Nao copia coordenada, velocidade, identidade, situacao ou verificacao.
@@ -829,8 +876,6 @@ def _complementar_por_proximidade(conn, ponto_id, candidatos):
     if len(candidatos) != 1:
         return {}
     origem = candidatos[0]
-    atual = conn.execute("SELECT municipio_id, via_id, km, tipo_pista FROM "
-                         "PONTO_FISCALIZACAO WHERE id=?", (ponto_id,)).fetchone()
     if any(atual[campo] is not None and origem[campo] is not None
            and atual[campo] != origem[campo] for campo in ("municipio_id", "via_id")):
         return {}
@@ -996,19 +1041,15 @@ def submeter(conn, dados, procedencia=None, *, checar_limite=True, hash_artefato
             erros.append({"indice": i, "campo": campo, "mensagem": msg})
 
     # BLOQUEIO_GEOGRAFICO ativo: recusa o lote inteiro, com motivo.
-    bloqueados = []
+    coordenadas = []
     for i, item in validos:
         lat, lon = _coord_item(item)
-        if lat is None or lon is None:
-            continue
-        b = bloqueio_que_contem(conn, lat, lon)
-        if b is not None:
-            bloqueados.append({
-                "indice": i, "campo": "coordenada",
-                "mensagem": "submissao recusada: area bloqueada (%s)"
-                            % b["tipo"],
-                "bloqueio_id": b["id"], "tipo": b["tipo"],
-                "motivo": b["motivo"]})
+        if lat is not None and lon is not None:
+            coordenadas.append({"indice": i, "lat": lat, "lon": lon})
+    bloqueados = [{"indice": i, "campo": "coordenada",
+                   "mensagem": "submissao recusada: area bloqueada (%s)" % b["tipo"],
+                   "bloqueio_id": b["id"], "tipo": b["tipo"], "motivo": b["motivo"]}
+                  for i, b in _bloqueios_do_lote(conn, coordenadas).items()]
     if bloqueados:
         _registrar_submissao(conn, procedencia, len(itens), 0,
                              len(bloqueados) + len(erros))
@@ -1046,17 +1087,16 @@ def submeter(conn, dados, procedencia=None, *, checar_limite=True, hash_artefato
     # O pipeline ignora corretamente um artefato ja ingerido. Reconstroi os
     # IDs para confirmar o reenvio sem apresentar erro ou criar duplicatas.
     detalhes_por_indice = {det["indice"]: det for det in detalhes}
-    for det in conn.execute(
-            "SELECT r.numero_ordem AS indice, r.id AS registro_id, vp.ponto_id "
-            "FROM REGISTRO_FONTE r JOIN VINCULO_REGISTRO_PONTO vp "
-            "ON vp.registro_id=r.id AND vp.decisao_id IS NULL "
-            "WHERE r.artefato_id=?", (resumo["artefato_id"],)):
-        detalhes_por_indice.setdefault(det["indice"], dict(det))
+    from .leitura_sql import agrupar
+    dados_envio = _ler_submissao(conn, resumo)
+    centros = {r["id"]: r for r in dados_envio["centros"]}
+    pares = agrupar(dados_envio["pares"], "origem")
+    for candidato in dados_envio["pares"]:
+        candidato["distancia_metros"] = round(candidato.pop("distancia"), 3)
+    for det in dados_envio["envios"]:
+        detalhes_por_indice.setdefault(det["indice"], det)
     sugeridos_ids, cadastros = [], []
-    for erro in conn.execute(
-            "SELECT r.numero_ordem AS indice, e.descricao FROM ERRO_VALIDACAO e "
-            "JOIN REGISTRO_FONTE r ON r.id=e.registro_id WHERE e.execucao_id=? AND e.severidade='erro'",
-            (resumo["execucao_id"],)):
+    for erro in dados_envio["erros"]:
         erros.append({"indice": validos[erro["indice"]][0],
                       "mensagem": erro["descricao"]})
     for indice, det in sorted(detalhes_por_indice.items()):
@@ -1081,10 +1121,9 @@ def submeter(conn, dados, procedencia=None, *, checar_limite=True, hash_artefato
                        "status": "sem_coordenadas"}
         cadastros.append({"indice": validos[indice][0], "id": "P-%d" % pid,
                           "proximidade": proximidade})
-        lat, lon = _coordenada_ponto(conn, pid)
-        if lat is None:
+        if pid not in centros or centros[pid]["latitude"] is None:
             continue
-        candidatos = _oficiais_proximos(conn, lat, lon, config.RAIO_CORRESPONDENCIA_M)
+        candidatos = pares[pid]
         proximidade["status"] = ("sem_candidatos" if not candidatos else
                                   "candidato" if len(candidatos) == 1 else "ambiguo")
         proximidade["candidatos"] = [{"id": "P-%d" % p["ponto_id"],
@@ -1092,7 +1131,7 @@ def submeter(conn, dados, procedencia=None, *, checar_limite=True, hash_artefato
                                       "via": p["via"], "municipio": p["municipio"],
                                       "uf": p["uf"]} for p in candidatos]
         if novo:
-            proximidade["campos_complementados"] = _complementar_por_proximidade(conn, pid, candidatos)
+            proximidade["campos_complementados"] = _complementar_por_proximidade(conn, pid, candidatos, centros[pid])
         if candidatos:
             for candidato in candidatos:
                 _inserir_correspondencia(conn, pid, candidato["ponto_id"],
@@ -1298,7 +1337,14 @@ def editar_radar(conn, ponto_id, campos, ctx, ip=None):
                          "longitude=? WHERE id=?", (lat, lon, pid_pos))
         depois["latitude"], depois["longitude"] = lat, lon
 
-    # velocidades -> LIMITE_VELOCIDADE (escopo geral, no proprio ponto)
+    # Preserve a primeira vigência de cada categoria em uma única leitura.
+    velocidades = {}
+    if any(k.startswith("velocidade_") for k in campos):
+        velocidades = {r["codigo"]: r for r in conn.execute("""
+            SELECT c.codigo,c.id AS categoria,MIN(v.id) AS limite FROM CATEGORIA_VEICULO c
+            LEFT JOIN LIMITE_VELOCIDADE v ON v.categoria_veiculo_id=c.id AND v.ponto_id=?
+            WHERE c.codigo IN ('geral','leves','pesados') GROUP BY c.codigo,c.id
+        """, (ponto_id,))}
     for chave, categoria in (("velocidade_geral", "geral"),
                              ("velocidade_leves", "leves"),
                              ("velocidade_pesados", "pesados")):
@@ -1308,13 +1354,10 @@ def editar_radar(conn, ponto_id, campos, ctx, ip=None):
         if val is not None and not nz.velocidade_regulamentada(val):
             raise GovernancaError(422, "velocidade_invalida",
                                   "Informe um múltiplo de 10 entre 20 e 120 km/h.", campo=chave)
-        cat_id = dbmod.domain_id(conn, "CATEGORIA_VEICULO", categoria)
-        row = conn.execute(
-            "SELECT id FROM LIMITE_VELOCIDADE WHERE ponto_id=? AND "
-            "categoria_veiculo_id=?", (ponto_id, cat_id)).fetchone()
-        if row is not None:
-            conn.execute("UPDATE LIMITE_VELOCIDADE SET velocidade_kmh=? "
-                         "WHERE id=?", (val, row["id"]))
+        cat_id = velocidades[categoria]["categoria"]
+        limite_id = velocidades[categoria]["limite"]
+        if limite_id is not None:
+            conn.execute("UPDATE LIMITE_VELOCIDADE SET velocidade_kmh=? WHERE id=?", (val, limite_id))
         elif val is not None:
             dbmod.insert(conn, "LIMITE_VELOCIDADE", {
                 "ponto_id": ponto_id, "categoria_veiculo_id": cat_id,
@@ -1392,8 +1435,14 @@ def resolver_correspondencia(conn, correspondencia_id, status, ctx, motivo=None)
         raise GovernancaError(422, "status_invalido",
                               "status deve ser oficial_vence ou "
                               "colaborativo_vence")
-    row = conn.execute("SELECT * FROM CORRESPONDENCIA_PONTO WHERE id=?",
-                       (correspondencia_id,)).fetchone()
+    from .cruzamentos import incluir_evidencias, organizar, comparar
+    from .leitura_sql import Leitura
+    q = Leitura(conn)
+    q.definir("vinculo", "SELECT * FROM CORRESPONDENCIA_PONTO WHERE id=?", [correspondencia_id])
+    q.incluir("vinculo", "SELECT * FROM vinculo", "ponto_colaborativo_id ponto_oficial_id resolvido_em status")
+    incluir_evidencias(q, "SELECT ponto_colaborativo_id AS id FROM vinculo UNION SELECT ponto_oficial_id FROM vinculo")
+    linhas = q.executar()
+    row = next(iter(linhas["vinculo"]), None)
     if row is None:
         raise GovernancaError(404, "correspondencia_nao_encontrada",
                               "correspondencia %s nao encontrada"
@@ -1403,9 +1452,9 @@ def resolver_correspondencia(conn, correspondencia_id, status, ctx, motivo=None)
             return
         raise GovernancaError(409, "correspondencia_resolvida",
                               "Esta correspondência já foi decidida; a decisão foi preservada.")
-    from .cruzamentos import evidencia
-    atual = _resumo_ponto(conn, row["ponto_colaborativo_id"])
-    fonte = evidencia(conn, row["ponto_colaborativo_id"], row["ponto_oficial_id"])
+    evidencias = organizar(linhas)
+    atual = evidencias[0].get(row["ponto_colaborativo_id"])
+    fonte = comparar(evidencias, row["ponto_colaborativo_id"], row["ponto_oficial_id"])
     if (not atual or atual["removido_em"] or atual["verificacao_status"] == "desabilitado"
             or not fonte or not fonte["disponivel"]):
         raise GovernancaError(409, "correspondencia_indisponivel",

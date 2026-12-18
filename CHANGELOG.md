@@ -1,5 +1,22 @@
 # Histórico de alterações
 
+## Elimine releituras e fiscalize as consultas no CI
+
+- Una dados, evidências, totais e paginação em uma instrução por leitura de
+  cruzamento, submissão, deduplicação, assistência, intercâmbio e manutenção.
+  A fila de duplicidades aceita `limite=0` e mantém o total em páginas vazias.
+- Reaproveite referências e modelos na coleta. Registre o histórico do lote
+  em ordem, sem consultar a alteração anterior de cada ponto separadamente.
+- Na análise interna de correspondências, compare registros vinculados aos
+  membros e instrumentos do ponto. Uma sugestão de proximidade não vale como
+  prova de outra. A apresentação do detalhe público continua independente.
+- Agregue as origens por ponto antes de contar cobertura e atualize as
+  estatísticas das tabelas copiadas antes da primeira materialização no
+  PostgreSQL. Instalações existentes não exigem nova migração.
+- Verifique consultas em laços, paginação em Python e serialização em SQL.
+  Exercite 28 cenários com dois volumes nos drivers SQLite e PostgreSQL e
+  preserve a revisão sem escopo. Veja a [auditoria](docs/AUDITORIA_SQL.md).
+
 ## Aceite Bearer de leitura na API
 
 - Configure cada integração em `dados/chaves/<nome>.conf`. O instalador cria

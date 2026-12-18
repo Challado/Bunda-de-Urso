@@ -38,6 +38,7 @@ OBRIGATORIOS = [
     ".github/scripts/verificar_segredos.py",
     ".github/scripts/verificar_web.py",
     ".github/scripts/verificar_banco.py",
+    ".github/scripts/verificar_leituras.py",
     ".github/scripts/verificar_caminhos.py",
     ".github/scripts/verificar_estrutura.py",
 ]

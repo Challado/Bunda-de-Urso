@@ -35,7 +35,7 @@ import sys
 from core import correcoes_municipio as corr                # noqa: E402
 from core import casamento_municipio as cm                  # noqa: E402
 from core.manutencao.preencher_municipio import (                     # noqa: E402
-    SQL_PONTOS, extrair_municipio_uf, uf_da_fonte)
+    ler_pendencias, SQL_PONTOS, extrair_municipio_uf, uf_da_fonte)
 from core.contexto_api import operacao_local
 from core import db as dbmod
 from core import caminhos  # caminhos so pela porta unica
@@ -47,10 +47,10 @@ CSV_PADRAO = os.path.join(caminhos.data_dir(), "calibracao",
                           "nomes_pendentes.csv")
 
 
-def pendentes(conn):
+def pendentes(conn, *, pontos=None):
     """-> {(uf, nome): {"pontos": [ids], "fonte": nome_fonte}}."""
     grupos = {}
-    for r in conn.execute(SQL_PONTOS):
+    for r in (conn.execute(SQL_PONTOS) if pontos is None else pontos):
         nome, uf = extrair_municipio_uf(r["payload"])
         if not nome:
             continue
@@ -70,7 +70,7 @@ def perguntar_modelo(base, modelo, nome, uf, timeout=90):
     return resultado["resposta"] if resultado["usou_ia"] else None
 
 
-def validar_sugestao(conn, sugestao):
+def validar_sugestao(conn, sugestao, *, indice=None):
     """Confere a sugestao do modelo contra o cadastro IBGE (deterministico).
 
     -> (codigo, uf, score, motivo) ou (None, None, score, motivo).
@@ -83,22 +83,21 @@ def validar_sugestao(conn, sugestao):
         return None, None, 0.0, "modelo_sem_resposta"
     # 1) exato (nome + uf) na lista oficial
     alvo = cm.normalizar(nome)
-    for r in conn.execute(
-            "SELECT codigo_ibge, uf_sigla, nome FROM MUNICIPIO"
-            + (" WHERE uf_sigla=?" if uf else ""), (uf,) if uf else ()):
-        if cm.normalizar(r["nome"]) == alvo:
-            return r["codigo_ibge"], r["uf_sigla"], 1.0, "exato"
-    # 2) aproximado (com margem) contra a lista oficial
-    indice = cm.Indice.do_banco(conn)
+    indice = indice or cm.Indice.do_banco(conn)
+    exatos = [(cod, sigla) for normalizado, cod, sigla, _ in
+              (indice.por_uf.get(uf, ()) if uf else indice.nacional) if normalizado == alvo]
+    if len(exatos) == 1:
+        return *exatos[0], 1.0, "exato"
+    # 2) aproximado (com margem) contra a mesma lista oficial
     d = cm.resolver(indice, nome, uf)
     if d and d.get("preenche"):
         return d["codigo"], d["cand_uf"], d["score"], "aproximado"
     return None, None, (d["score"] if d else 0.0), "nao_confirmado"
 
 
-def analisar(conn, grupos, base, modelo, limite, consultar=True):
+def analisar(conn, grupos, base, modelo, limite, consultar=True, *, indice=None):
     """-> lista de propostas {nome_fonte, uf_fonte, origem, ...}."""
-    indice = cm.Indice.do_banco(conn)
+    indice = indice or cm.Indice.do_banco(conn)
     propostas = []
     for (uf, nome), g in sorted(grupos.items(),
                                 key=lambda x: -len(x[1]["pontos"])):
@@ -115,7 +114,7 @@ def analisar(conn, grupos, base, modelo, limite, consultar=True):
             continue
         sugestao = (perguntar_modelo(base, modelo, nome, uf)
                     if consultar else None)
-        codigo, uf_sug, score, motivo = validar_sugestao(conn, sugestao)
+        codigo, uf_sug, score, motivo = validar_sugestao(conn, sugestao, indice=indice)
         propostas.append({
             "nome_fonte": nome, "uf_fonte": uf,
             "origem": "modelo_validado" if codigo else "revisar_humano",
@@ -188,11 +187,11 @@ def main(argv=None):
 
     conn = dbmod.connect(args.db)
     try:
-        grupos = pendentes(conn)
-        if args.limite:
-            grupos = dict(list(grupos.items())[:args.limite])
+        dados = ler_pendencias(conn)
+        grupos = pendentes(conn, pontos=dados["pontos"])
+        indice = cm.Indice(r.values() for r in dados["municipios"])
         propostas = analisar(conn, grupos, args.ollama, args.modelo,
-                             args.limite, consultar=not args.sem_modelo)
+                             args.limite, consultar=not args.sem_modelo, indice=indice)
     finally:
         conn.close()
 

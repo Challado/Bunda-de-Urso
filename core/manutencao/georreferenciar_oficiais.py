@@ -105,11 +105,19 @@ def _aplicar_pontos(conn, planos, qualidade, registro, metodo, *, vincular_fonte
 
 
 def _aplicar_trechos(conn, planos, qualidade, registro, metodo):
+    ids = [alvo for alvo, _ in planos]
+    if db.e_postgres(conn):
+        # Trave em ordem estável. A leitura seguinte precisa ver o commit de
+        # quem eventualmente detinha o bloqueio (READ COMMITTED).
+        list(db.consultar_ids(conn, "SELECT id FROM TRECHO_ELEGIVEL WHERE id IN ({ids}) "
+                                   "ORDER BY id FOR UPDATE", ids))
+    ocupados = {r[0] for r in db.consultar_ids(conn, """
+        SELECT DISTINCT trecho_id FROM TRECHO_VERTICE WHERE trecho_id IN ({ids})
+    """, ids)}
     for alvo, vertices in planos:
-        if db.e_postgres(conn):
-            conn.execute("SELECT id FROM TRECHO_ELEGIVEL WHERE id=? FOR UPDATE", (alvo,))
-        if db.scalar(conn, "SELECT 1 FROM TRECHO_VERTICE WHERE trecho_id=? LIMIT 1", (alvo,)):
+        if alvo in ocupados:
             continue
+        ocupados.add(alvo)
         for ordem, vertice in enumerate(vertices):
             posicao = _posicao(conn, vertice, qualidade, registro, metodo)
             conn.execute("INSERT INTO TRECHO_VERTICE(trecho_id,ordem,posicao_id) VALUES (?,?,?)",
@@ -119,7 +127,16 @@ def _aplicar_trechos(conn, planos, qualidade, registro, metodo):
 def executar(conn, *, mg=False, snv=None, aplicar=False):
     resultado = {}
     trabalhos = []
-    pontos_mg = db.query_all(conn, _PONTOS_MG, (ColetorDERMG.FONTE["nome"],)) if mg or snv else []
+    if not (mg or snv):
+        return resultado
+    from core.leitura_sql import Leitura
+    q = Leitura(conn)
+    q.incluir("pontos", _PONTOS_MG, "id km municipio_id via", (ColetorDERMG.FONTE["nome"],))
+    if snv:
+        q.incluir("trechos", _TRECHOS_PRF, "id uf_sigla km_inicio km_fim via")
+    dados = q.executar()
+    conn.rollback()  # Libere a leitura antes dos downloads.
+    pontos_mg = dados["pontos"]
     if mg:
         pontos = [p for p in pontos_mg if re.fullmatch(r"MG\d{1,3}", malhas.rodovia(p["via"]))]
         corpo = malhas.baixar_mg([p["via"] for p in pontos]) if pontos else None
@@ -132,8 +149,7 @@ def executar(conn, *, mg=False, snv=None, aplicar=False):
         corpo = _ler_snv(snv)
         pontos = [p for p in pontos_mg if re.fullmatch(r"BR\d{1,3}", malhas.rodovia(p["via"]))]
         trabalhos.append((MalhaSNV, corpo, ".zip", "application/zip",
-                          malhas.malha_snv(corpo), pontos, db.query_all(conn, _TRECHOS_PRF)))
-    conn.rollback()  # libera o snapshot de leitura antes de abrir a transação de escrita
+                          malhas.malha_snv(corpo), pontos, dados["trechos"]))
 
     for classe, corpo, ext, mime, malha, pontos, trechos in trabalhos:
         realizados_pontos, realizados_trechos = [], []

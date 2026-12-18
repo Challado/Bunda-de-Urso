@@ -3,7 +3,8 @@
 Chamado pela API, em unidades pequenas. Sugestoes usam a mesma tabela de
 correspondencias do cadastro; decisoes anteriores nunca sao reabertas.
 """
-from . import config, db, geo, governanca as gov
+from . import config, consultas, db, geo, governanca as gov
+from .leitura_sql import Leitura, agrupar
 
 
 def incluir_evidencias(q, ids):
@@ -34,7 +35,6 @@ def organizar(linhas):
 
 
 def evidencia(conn, colaborativo_id, oficial_id):
-    from .leitura_sql import Leitura
     q = Leitura(conn)
     q.definir("entrada", *db.entrada_ids(conn, [colaborativo_id, oficial_id]))
     incluir_evidencias(q, "SELECT id FROM entrada")
@@ -71,10 +71,55 @@ def comparar(dados, colaborativo_id, oficial_id):
             and oficial["verificacao_status"] != "desabilitado"}
 
 
+def incluir_pares(q, raio):
+    """Candidatos oficiais para todos os centros de uma consulta ou submissão."""
+    caixa, params = consultas._caixa_relativa("pos.latitude", "pos.longitude", raio)
+    distancia = consultas._distancia("pos.latitude", "pos.longitude", "centro.latitude", "centro.longitude")
+    q.definir("proximos", f"""
+        SELECT centro.id AS origem,p.id AS oficial,{distancia} AS distancia
+        FROM centros centro JOIN POSICAO_GEOGRAFICA pos ON {caixa}
+        JOIN PONTO_FISCALIZACAO p ON p.posicao_id=pos.id
+        WHERE COALESCE(p.procedencia,'')<>'colaborativo' AND p.removido_em IS NULL
+          AND COALESCE(p.verificacao_status,'')<>'desabilitado'
+          AND p.id IN (SELECT vp.ponto_id FROM VINCULO_REGISTRO_PONTO vp
+                       JOIN REGISTRO_FONTE_OFICIAL o ON o.registro_id=vp.registro_id
+                       WHERE vp.decisao_id IS NULL)
+    """, params)
+    q.definir("pares", "SELECT * FROM proximos WHERE distancia<=?", [raio])
+
+
+def _ler_cruzamento(conn, *, ponto_id=None, cursor=0, teto=None, limite=0):
+    """Leia a página, possíveis correspondências e todas as evidências juntas."""
+    q = Leitura(conn)
+    raio = config.RAIO_CORRESPONDENCIA_M
+    if ponto_id is None:
+        q.definir("corte", "SELECT COALESCE(CAST(? AS BIGINT),MAX(id),0) AS teto FROM PONTO_FISCALIZACAO", [teto])
+        q.pagina("""
+            SELECT p.id FROM PONTO_FISCALIZACAO p
+            WHERE p.id>? AND p.id<=(SELECT teto FROM corte) AND p.procedencia='colaborativo'
+              AND p.removido_em IS NULL AND COALESCE(p.verificacao_status,'')<>'desabilitado'
+              AND """ + gov._ORIGEM_BUNDITA_SQL, [cursor], "id", limite, 0)
+        q.incluir("corte", "SELECT teto FROM corte", "teto")
+    else:
+        q.definir("pagina", "SELECT CAST(? AS BIGINT) AS id", [ponto_id])
+    q.incluir("pagina", "SELECT id FROM pagina ORDER BY id", "id")
+    q.definir("centros", """SELECT pg.id,pos.latitude,pos.longitude FROM pagina pg
+        JOIN PONTO_FISCALIZACAO p ON p.id=pg.id JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id""")
+    incluir_pares(q, raio)
+    q.incluir("pares", "SELECT * FROM pares ORDER BY origem,distancia,oficial", "origem oficial distancia")
+    incluir_evidencias(q, "SELECT id FROM pagina UNION SELECT oficial FROM pares")
+    return q.executar()
+
+
 def cruzar(conn, ponto_id, ctx, ip=None, *, auditar=True):
     if auditar:
         gov.garantir_esquema(conn)
-    ponto = gov._resumo_ponto(conn, ponto_id)
+    linhas = _ler_cruzamento(conn, ponto_id=ponto_id)
+    return _aplicar(conn, ponto_id, organizar(linhas), linhas["pares"], ctx, ip, auditar)
+
+
+def _aplicar(conn, ponto_id, dados, candidatos, ctx, ip, auditar=True):
+    ponto = dados[0].get(ponto_id)
     if ponto is None:
         raise gov.GovernancaError(404, "ponto_nao_encontrado", "Radar não encontrado.")
     if (ponto["removido_em"] or ponto["verificacao_status"] == "desabilitado"
@@ -83,42 +128,29 @@ def cruzar(conn, ponto_id, ctx, ip=None, *, auditar=True):
                                  "Escolha uma contribuição ativa, verificada ou não.")
     raio = config.RAIO_CORRESPONDENCIA_M
     lat, lon = ponto["latitude"], ponto["longitude"]
-    candidatos = [] if lat is None or lon is None else gov._oficiais_proximos(conn, lat, lon, raio)
     resultado = {"id": ponto["id"], "raio_metros": raio, "novas_correspondencias": 0,
                  "status": "sem_coordenadas" if lat is None or lon is None else "sem_correspondencias",
                  "candidatos": []}
     for candidato in candidatos:
-        oid = candidato["ponto_id"]
-        if oid == ponto_id:
-            continue
-        # O esquema legado chama a sugestao pendente de "corroborado";
-        # isso nao verifica o cadastro nem confirma a identidade do aparelho.
-        nova = gov._inserir_correspondencia(conn, ponto_id, oid,
-                                            candidato["distancia_metros"], "corroborado")
-        resultado["novas_correspondencias"] += int(nova is not None)
-    if candidatos:
-        from .leitura_sql import Leitura
-        q = Leitura(conn)
-        q.definir("entrada", *db.entrada_ids(conn, [ponto_id] + [c["ponto_id"] for c in candidatos]))
-        incluir_evidencias(q, "SELECT id FROM entrada")
-        q.incluir("vinculos", """SELECT id,status,resolvido_em,ponto_oficial_id FROM CORRESPONDENCIA_PONTO
-            WHERE ponto_colaborativo_id=? AND ponto_oficial_id IN (SELECT id FROM entrada)""",
-            "id status resolvido_em ponto_oficial_id", [ponto_id])
-        linhas = q.executar()
-        dados = organizar(linhas)
-        vinculos = {r["ponto_oficial_id"]: r for r in linhas["vinculos"]}
-        for candidato in candidatos:
-            oid = candidato["ponto_id"]
-            if oid == ponto_id:
-                continue
-            vinculo = vinculos[oid]
-            if not vinculo["resolvido_em"]:
-                conn.execute("UPDATE CORRESPONDENCIA_PONTO SET distancia_metros=? WHERE id=? AND resolvido_em IS NULL",
-                             (candidato["distancia_metros"], vinculo["id"]))
-            item = comparar(dados, ponto_id, oid)
-            item.update(correspondencia_id=vinculo["id"], status=vinculo["status"],
-                        resolvido_em=vinculo["resolvido_em"])
-            resultado["candidatos"].append(item)
+        oid = candidato["oficial"]
+        distancia = round(candidato["distancia"], 3)
+        nova = gov._inserir_correspondencia(conn, ponto_id, oid, distancia, "corroborado")
+        if nova is not None:
+            resultado["novas_correspondencias"] += 1
+            vinculo = {"id": nova, "status": "corroborado", "resolvido_em": None}
+        else:
+            # A decisão humana pode ter mudado desde a leitura. Preserve-a
+            # e obtenha a situação vigente no próprio comando de escrita.
+            vinculo = conn.execute("""
+                UPDATE CORRESPONDENCIA_PONTO SET distancia_metros=
+                    CASE WHEN resolvido_em IS NULL THEN ? ELSE distancia_metros END
+                WHERE ponto_colaborativo_id=? AND ponto_oficial_id=?
+                RETURNING id,status,resolvido_em
+            """, (distancia, ponto_id, oid)).fetchone()
+        item = comparar(dados, ponto_id, oid)
+        item.update(correspondencia_id=vinculo["id"], status=vinculo["status"],
+                    resolvido_em=vinculo["resolvido_em"])
+        resultado["candidatos"].append(item)
     if resultado["candidatos"]:
         resultado["status"] = "revisar"
     if auditar:
@@ -139,16 +171,10 @@ def cruzar_lote(conn, dados, ctx, ip=None):
     limite = dados.get("limite", 20)
     if not 0 <= limite <= 20:
         raise gov.GovernancaError(422, "limite_invalido", "O limite deve ser de 0 a 20.")
-    cursor = dados.get("cursor", 0)
-    teto = dados.get("ate_id")
-    if teto is None:
-        teto = db.scalar(conn, "SELECT COALESCE(MAX(id),0) FROM PONTO_FISCALIZACAO")
-    teto_pagina = db.limite_sql(conn, limite + 1 if limite else 0)
-    ids = [r[0] for r in conn.execute(
-        "SELECT p.id FROM PONTO_FISCALIZACAO p WHERE p.id>? AND p.id<=? "
-        "AND p.procedencia='colaborativo' AND p.removido_em IS NULL "
-        "AND (p.verificacao_status IS NULL OR p.verificacao_status<>'desabilitado') "
-        "AND " + gov._ORIGEM_BUNDITA_SQL + " ORDER BY p.id LIMIT ?", (cursor, teto, teto_pagina))]
-    resultados = [cruzar(conn, pid, ctx, ip) for pid in ids[:limite or None]]
-    return {"resultados": resultados, "processados": len(resultados), "ate_id": teto,
-            "proximo_cursor": ids[limite - 1] if limite and len(ids) > limite else None}
+    linhas = _ler_cruzamento(conn, cursor=dados.get("cursor", 0), teto=dados.get("ate_id"), limite=limite)
+    ids = [r["id"] for r in linhas["pagina"]]
+    pares = agrupar(linhas["pares"], "origem")
+    evidencias = organizar(linhas)
+    resultados = [_aplicar(conn, pid, evidencias, pares[pid], ctx, ip) for pid in ids]
+    return {"resultados": resultados, "processados": len(resultados), "ate_id": linhas["corte"][0]["teto"],
+            "proximo_cursor": ids[-1] if ids and linhas["pagina_contagem"][0]["n"] > len(ids) else None}

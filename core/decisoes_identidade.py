@@ -12,13 +12,6 @@ ESCOPOS = {"ponto": ("ponto",), "equipamento": ("equipamento",),
            "ambos": ("ponto", "equipamento")}
 
 
-def originais(conn, tipo, registro_id):
-    tabela, coluna = TIPOS[tipo]
-    return [r[0] for r in conn.execute(
-        f"SELECT {coluna} FROM {tabela} WHERE registro_id=? AND decisao_id IS NULL ORDER BY {coluna}",
-        (registro_id,))]
-
-
 def registrar_entidades(conn, decisoes):
     """Guarde os participantes fixados no ato da decisão, separados por tipo."""
     for tipo, (_, chave) in TIPOS.items():
@@ -37,13 +30,32 @@ def registrar_aplicacoes(conn, linhas):
 def migrar_historico(conn):
     from .identidade import objeto
 
+    from collections import defaultdict
+    from .leitura_sql import Leitura
+
     entidades, aplicacoes = [], []
-    for row in conn.execute("""
+    q = Leitura(conn)
+    q.definir("historico", """
         SELECT d.id, d.decisao, d.observacoes, d.decidida_em, d.revertida_em,
                c.registro_a_id, c.registro_b_id, c.estado, c.evidencias_resumo
         FROM DECISAO_DUPLICIDADE d JOIN CANDIDATO_DUPLICIDADE c ON c.id=d.candidato_id
-        WHERE d.decisao IN ('unificar','manter_separados') ORDER BY d.id
-    """):
+        WHERE d.decisao IN ('unificar','manter_separados')
+    """)
+    q.definir("registros", "SELECT registro_a_id AS id FROM historico UNION SELECT registro_b_id FROM historico")
+    for tipo, (tabela, coluna) in TIPOS.items():
+        q.incluir(tipo, f"""
+            SELECT v.registro_id,v.{coluna} AS entidade FROM {tabela} v
+            JOIN registros r ON r.id=v.registro_id
+            WHERE v.decisao_id IS NULL ORDER BY v.registro_id,v.{coluna}
+        """, "registro_id entidade")
+    q.incluir("decisoes", "SELECT * FROM historico ORDER BY id",
+              "id decisao observacoes decidida_em revertida_em registro_a_id registro_b_id estado evidencias_resumo")
+    linhas = q.executar()
+    originais = defaultdict(list)
+    for tipo in TIPOS:
+        for r in linhas[tipo]:
+            originais[tipo, r["registro_id"]].append(r["entidade"])
+    for row in linhas["decisoes"]:
         obs, evid = objeto(row["observacoes"]), objeto(row["evidencias_resumo"])
         escopo = obs.get("escopo", "ambos")
         if row["decisao"] == "manter_separados":
@@ -56,7 +68,7 @@ def migrar_historico(conn):
                 if str(rid) in ids:
                     lados[tipo][str(rid)] = ids[str(rid)]
                 elif row["decisao"] == "manter_separados" or obs.get("entidades") is None:
-                    lados[tipo][str(rid)] = originais(conn, tipo, rid)
+                    lados[tipo][str(rid)] = originais[tipo, rid]
         entidades.append((row["id"], lados))
         aplicada = obs.get("aplicada_em")
         if not aplicada and "escopo" not in obs and row["estado"] == "consolidado":
@@ -103,10 +115,18 @@ def substituir_avaliacao(conn, cid, evidencia):
 def normalizar_regras(conn):
     from .identidade import objeto
 
-    decisoes = []
-    for did, texto in conn.execute("""
-        SELECT id, observacoes FROM DECISAO_DUPLICIDADE WHERE observacoes IS NOT NULL
+    decisoes, candidatos = [], []
+    for tipo, did, texto in conn.execute("""
+        SELECT 'decisao',id,observacoes FROM DECISAO_DUPLICIDADE WHERE observacoes IS NOT NULL
+        UNION ALL
+        SELECT 'candidato',id,evidencias_resumo FROM CANDIDATO_DUPLICIDADE WHERE evidencias_resumo IS NOT NULL
     """):
+        if tipo == "candidato":
+            candidatos.append((did, objeto(texto)))
+            if len(candidatos) == 1000:
+                registrar_avaliacoes(conn, candidatos)
+                candidatos.clear()
+            continue
         obs = objeto(texto)
         escopo = obs.get("escopo", "ambos")
         decisoes.append((escopo if escopo in ESCOPOS else None, int(bool(obs.get("forcar"))), did))
@@ -118,9 +138,8 @@ def normalizar_regras(conn):
         """, [list(c) for c in zip(*decisoes)])
     elif decisoes:
         conn.executemany("UPDATE DECISAO_DUPLICIDADE SET escopo=?, forcar=? WHERE id=?", decisoes)
-    candidatos = conn.execute("SELECT id,evidencias_resumo FROM CANDIDATO_DUPLICIDADE WHERE evidencias_resumo IS NOT NULL")
-    while lote := candidatos.fetchmany(1000):
-        registrar_avaliacoes(conn, [(cid, objeto(texto)) for cid, texto in lote])
+    if candidatos:
+        registrar_avaliacoes(conn, candidatos)
 
 
 def bloqueadores(conn, candidato_id, tipos):

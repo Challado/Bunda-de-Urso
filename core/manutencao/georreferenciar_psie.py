@@ -40,14 +40,21 @@ WITH publicacoes AS (
       AND p.removido_em IS NULL AND p.km IS NULL
       AND f.nome=?
 )
-SELECT id, payload_original FROM publicacoes WHERE recente=1 ORDER BY id
+SELECT m.nome, m.uf_sigla, p.id, p.payload_original FROM MUNICIPIO m
+LEFT JOIN publicacoes p ON p.recente=1 WHERE m.codigo_ibge=? ORDER BY p.id
 """
 
 
-def _enderecos(conn, ibge, nome, uf):
+def _enderecos(conn, ibge):
     candidatos = defaultdict(set)
-    nome = normalizar_texto(nome)
-    for row in db.query_all(conn, _CADASTROS, (ibge, ColetorINMETRO.FONTE["nome"])):
+    rows = db.query_all(conn, _CADASTROS, (ibge, ColetorINMETRO.FONTE["nome"], ibge))
+    if not rows:
+        raise ValueError(f"Município {ibge} ausente do cadastro IBGE")
+    municipio, uf = rows[0]["nome"], rows[0]["uf_sigla"]
+    nome = normalizar_texto(municipio)
+    for row in rows:
+        if row["id"] is None:
+            continue
         bruto = json.loads(row["payload_original"])
         local = None
         if (normalizar_tipo_radar(bruto.get("TipoMedidor")) == "fixo"
@@ -57,17 +64,13 @@ def _enderecos(conn, ibge, nome, uf):
         candidatos[row["id"]].add(local)
     validos = {pid: next(iter(locs)) for pid, locs in candidatos.items()
                if len(locs) == 1 and None not in locs}
-    return candidatos, validos
+    return municipio, uf, candidatos, validos
 
 
 def executar(conn, ibge, *, aplicar=False):
     if not re.fullmatch(r"[0-9]{7}", ibge):
         raise ValueError("Informe o código IBGE de sete dígitos do município")
-    municipio = db.query_one(conn, "SELECT nome, uf_sigla FROM MUNICIPIO WHERE codigo_ibge=?", (ibge,))
-    if municipio is None:
-        raise ValueError(f"Município {ibge} ausente do cadastro IBGE")
-    nome, uf = municipio["nome"], municipio["uf_sigla"]
-    candidatos, validos = _enderecos(conn, ibge, nome, uf)
+    nome, uf, candidatos, validos = _enderecos(conn, ibge)
     conn.rollback()  # não mantém a transação aberta durante o download do IBGE
     resultado = {"municipio_ibge": ibge, "municipio": nome, "uf": uf,
                  "cadastros": len(candidatos), "enderecos_utilizaveis": len(validos),
@@ -100,7 +103,7 @@ def executar(conn, ibge, *, aplicar=False):
             if db.e_postgres(conn):
                 fonte_psie = db.scalar(conn, "SELECT id FROM FONTE WHERE nome=?", (ColetorINMETRO.FONTE["nome"],))
                 conn.execute("SELECT pg_advisory_xact_lock(1919247471, ?)", (fonte_psie,))
-            _, atuais = _enderecos(conn, ibge, nome, uf)
+            _, _, _, atuais = _enderecos(conn, ibge)
             repetidos = Counter(atuais.values())
             confirmados = [(pid, pos) for pid, pos in planos
                            if atuais.get(pid) == validos[pid] and repetidos[validos[pid]] == 1]

@@ -149,7 +149,41 @@ def normalizar_nome_texto(valor):
     return " ".join(s.upper().split())
 
 
-def buscar_municipio_por_nome(conn, uf_sigla, municipio_nome):
+class Municipios:
+    """Uma referência por ingestão. A aproximação nacional precisa do cadastro IBGE inteiro."""
+    @staticmethod
+    def incluir(q):
+        q.incluir("municipios", "SELECT codigo_ibge,uf_sigla,nome FROM MUNICIPIO", "codigo_ibge uf_sigla nome")
+        q.incluir("ufs", "SELECT sigla FROM UF", "sigla")
+
+    @classmethod
+    def ler(cls, conn):
+        from core.leitura_sql import Leitura
+        q = Leitura(conn)
+        cls.incluir(q)
+        return cls(q.executar())
+
+    def __init__(self, dados):
+        self.ufs = {r["sigla"] for r in dados["ufs"]}
+        self.cidades = {}
+        self.nomes = {}
+        self._indice = None
+        for r in dados["municipios"]:
+            self.adicionar(r["codigo_ibge"], r["uf_sigla"], r["nome"])
+
+    def adicionar(self, cod, uf, nome):
+        self.cidades[cod] = (uf, nome)
+        self.nomes.setdefault((uf, normalizar_nome_texto(nome)), cod)
+        self._indice = None
+
+    def aproximar(self, uf, nome):
+        from core import casamento_municipio as cm
+        if self._indice is None:
+            self._indice = cm.Indice((cod, *dados) for cod, dados in self.cidades.items())
+        return cm.resolver(self._indice, nome, uf)
+
+
+def buscar_municipio_por_nome(conn, uf_sigla, municipio_nome, *, cadastro=None):
     """Casa (uf_sigla, nome) contra MUNICIPIO com normalizacao de
     maiusculas/acentos/espacos. Devolve o codigo_ibge ou None.
 
@@ -163,16 +197,12 @@ def buscar_municipio_por_nome(conn, uf_sigla, municipio_nome):
     alvo = normalizar_nome_texto(municipio_nome)
     if not alvo:
         return None
-    for row in dbmod.query_all(
-            conn, "SELECT codigo_ibge, nome FROM MUNICIPIO WHERE uf_sigla=?",
-            (uf_sigla,)):
-        if normalizar_nome_texto(row["nome"]) == alvo:
-            return row["codigo_ibge"]
-    # 2o degrau: nome grafado diferente do oficial (renome, abreviacao,
-    # acento, erro de digitacao). Conservador: so preenche com confianca.
-    from core import casamento_municipio as cm      # import tardio: sem ciclo
-    d = cm.melhor_por_nome(conn, uf_sigla, municipio_nome)
-    if d and d.get("codigo"):
+    cadastro = cadastro or Municipios.ler(conn)
+    exato = cadastro.nomes.get((uf_sigla, alvo))
+    if exato:
+        return exato
+    d = cadastro.aproximar(uf_sigla, municipio_nome)
+    if d and d.get("preenche") and d.get("codigo"):
         log.info("municipio casado por aproximacao: nome=%r uf=%r -> %s "
                  "(motivo=%s score=%.3f)", municipio_nome, uf_sigla,
                  d["codigo"], d["motivo"], d["score"])
@@ -182,7 +212,7 @@ def buscar_municipio_por_nome(conn, uf_sigla, municipio_nome):
     return None
 
 
-def municipio_por_geografia(conn, latitude, longitude):
+def municipio_por_geografia(conn, latitude, longitude, *, cadastro=None):
     """Resolve (codigo_ibge, uf_sigla) pela malha OFICIAL do IBGE, ou (None, None).
 
     Fallback para quando o nome nao casa contra MUNICIPIO: se o registro tem
@@ -201,6 +231,9 @@ def municipio_por_geografia(conn, latitude, longitude):
     codigo = geo.municipio_por_coordenada(latitude, longitude)
     if not codigo:
         return None, None
+    if cadastro is not None:
+        cidade = cadastro.cidades.get(codigo)
+        return (codigo, cidade[0]) if cidade else (None, None)
     row = dbmod.query_one(
         conn, "SELECT uf_sigla FROM MUNICIPIO WHERE codigo_ibge=?", (codigo,))
     if row is None:
@@ -213,7 +246,7 @@ def municipio_por_geografia(conn, latitude, longitude):
 
 
 def resolver_uf_municipio(conn, uf_sigla, municipio_nome, municipio_ibge,
-                          latitude=None, longitude=None):
+                          latitude=None, longitude=None, *, cadastro=None):
     """Resolve/cria municipio e retorna (uf_sigla, municipio_id).
 
     Ordem de resolucao:
@@ -229,15 +262,20 @@ def resolver_uf_municipio(conn, uf_sigla, municipio_nome, municipio_ibge,
     """
     uf_sigla = (uf_sigla or "").strip().upper() or None
     municipio_ibge = str(municipio_ibge).strip() if municipio_ibge else None
-    municipio_id = None
-    if uf_sigla or municipio_ibge:
+    if cadastro is None and municipio_ibge and not municipio_nome and latitude is None:
         row = dbmod.query_one(conn, """
             SELECT u.sigla, m.codigo_ibge, m.uf_sigla FROM (SELECT 1) base
-            LEFT JOIN UF u ON u.sigla=?
-            LEFT JOIN MUNICIPIO m ON m.codigo_ibge=?
+            LEFT JOIN UF u ON u.sigla=? LEFT JOIN MUNICIPIO m ON m.codigo_ibge=?
         """, (uf_sigla, municipio_ibge))
-        uf_sigla = row["sigla"] or row["uf_sigla"]
-        municipio_id = row["codigo_ibge"]
+        return row["uf_sigla"] or row["sigla"], row["codigo_ibge"]
+    cadastro = cadastro or Municipios.ler(conn)
+    municipio_id = None
+    if uf_sigla or municipio_ibge:
+        if uf_sigla not in cadastro.ufs:
+            uf_sigla = None
+        if municipio_ibge in cadastro.cidades:
+            municipio_id = municipio_ibge
+            uf_sigla = cadastro.cidades[municipio_ibge][0]
         if municipio_id is None and municipio_ibge and uf_sigla and municipio_nome:
             dbmod.insert(conn, "MUNICIPIO", {
                 "codigo_ibge": municipio_ibge,
@@ -248,13 +286,13 @@ def resolver_uf_municipio(conn, uf_sigla, municipio_nome, municipio_ibge,
     # sem codigo IBGE (ou codigo desconhecido): casar pelo nome oficial
     if municipio_id is None and municipio_nome:
         municipio_id = buscar_municipio_por_nome(conn, uf_sigla,
-                                                 municipio_nome)
+                                                 municipio_nome, cadastro=cadastro)
         if municipio_id is None:
             log.debug("municipio nao resolvido (uf=%r nome=%r): fica NULL",
                       uf_sigla, municipio_nome)
     # FALLBACK GEOGRAFICO (malha oficial do IBGE) — so quando o nome falhou
     if municipio_id is None:
-        codigo, uf_geo = municipio_por_geografia(conn, latitude, longitude)
+        codigo, uf_geo = municipio_por_geografia(conn, latitude, longitude, cadastro=cadastro)
         if codigo:
             municipio_id = codigo
             uf_sigla = uf_geo or uf_sigla
@@ -264,12 +302,22 @@ def resolver_uf_municipio(conn, uf_sigla, municipio_nome, municipio_ibge,
     return uf_sigla, municipio_id
 
 
-def obter_via(conn, codigo, tipo_codigo=None):
+def _dominio(conn, referencias, tabela, codigo):
+    # Os valores já publicados são estáveis na transação. Não memorize
+    # um id recém-criado que ainda possa ser desfeito pelo savepoint.
+    if referencias:
+        existente = referencias["dominios"].get((tabela, codigo))
+        if existente is not None:
+            return existente
+    return dbmod.domain_id(conn, tabela, codigo)
+
+
+def obter_via(conn, codigo, tipo_codigo=None, *, referencias=None):
     if not codigo:
         return None
     codigo = str(codigo).strip()
     tipo_codigo = tipo_codigo or tipo_via_de_rodovia(codigo)
-    tipo_id = dbmod.domain_id(conn, "TIPO_VIA", tipo_codigo)
+    tipo_id = _dominio(conn, referencias, "TIPO_VIA", tipo_codigo)
     return dbmod.upsert_lookup(conn, "VIA", ["tipo_via_id", "codigo"],
                                [tipo_id, codigo])
 
@@ -393,7 +441,7 @@ def _obter_ou_inserir(conn, tabela, campos, dados):
     return dbmod.insert(conn, tabela, dados), True
 
 
-def _resolver_ponto_identificado(conn, fonte_id, d):
+def _resolver_ponto_identificado(conn, fonte_id, d, referencias=None):
     """Resolve a identidade externa (fonte_id, tipo, valor) -> ponto.
 
     Devolve ``(ponto_id, identificador_id)``. ``identificador_id`` e a linha
@@ -407,7 +455,7 @@ def _resolver_ponto_identificado(conn, fonte_id, d):
     como identidade ambigua e o registro ganha ponto proprio, como uma fonte
     sem identificador confiavel.
     """
-    identificador_id = _identificador_externo_id(conn, fonte_id, d)
+    identificador_id = _identificador_externo_id(conn, fonte_id, d, referencias)
     if identificador_id is None:
         return None, None
     pontos = dbmod.query_all(
@@ -419,7 +467,7 @@ def _resolver_ponto_identificado(conn, fonte_id, d):
     return pontos[0]["ponto_id"], identificador_id
 
 
-def _identificador_externo_id(conn, fonte_id, d):
+def _identificador_externo_id(conn, fonte_id, d, referencias=None):
     """Linha de IDENTIFICADOR_EXTERNO do registro (criada sob demanda).
 
     Usada quando NAO se reutiliza a identidade (identificador ambiguo): o
@@ -427,7 +475,7 @@ def _identificador_externo_id(conn, fonte_id, d):
     """
     if fonte_id is None or d.get("identificador") in (None, ""):
         return None
-    tipo_id = dbmod.domain_id(conn, "TIPO_IDENTIFICADOR",
+    tipo_id = _dominio(conn, referencias, "TIPO_IDENTIFICADOR",
                               d.get("tipo_identificador", "id_orgao"))
     original = str(d["identificador"])
     valor = original.strip().upper()
@@ -443,31 +491,40 @@ def _identificador_externo_id(conn, fonte_id, d):
     return identificador_id
 
 
-def _equipamento_do_ponto(conn, ponto_id, tipo_radar_id, numero_serie, modelo_id=None, ano=None):
+def _equipamento_do_ponto(conn, ponto_id, tipo_radar_id, numero_serie, modelo_id=None, ano=None, *, com_modelo=False):
     """Equipamento ja instalado NESTE ponto com o mesmo tipo/serie (ou None).
 
     Reaproveitar evita que o reingesto idempotente do MESMO ponto crie um
     equipamento novo a cada coleta (upsert). Compara serie com IS NULL.
     """
-    candidatos = []
-    for row in dbmod.query_all(
-            conn,
-            "SELECT e.* "
-            "FROM EQUIPAMENTO e JOIN INSTALACAO i "
-            "ON i.equipamento_id = e.id "
-            "WHERE i.ponto_id=? AND e.tipo_radar_id=?",
-            (ponto_id, tipo_radar_id)):
-        if (str(row["numero_serie"] or "").strip().upper() == str(numero_serie or "").strip().upper()
-                and not (ano is not None and row["ano_fabricacao"] is not None and ano != row["ano_fabricacao"])):
-            from core.equipamentos import modelos_compativeis
-            if modelos_compativeis(conn, modelo_id, row["modelo_id"]):
-                candidatos.append(row["id"])
-    return candidatos[0] if len(candidatos) == 1 else None
+    from core.equipamentos import equipamento_resolvido, modelos_publicados_compativeis
+    from core.leitura_sql import Leitura
+    q = Leitura(conn)
+    q.definir("candidatos", """
+        SELECT DISTINCT e.id, e.modelo_id FROM EQUIPAMENTO e
+        JOIN INSTALACAO i ON i.equipamento_id=e.id
+        WHERE i.ponto_id=? AND e.tipo_radar_id=? AND UPPER(TRIM(COALESCE(e.numero_serie,'')))=?
+          AND (CAST(? AS INTEGER) IS NULL OR e.ano_fabricacao IS NULL OR e.ano_fabricacao=?)
+    """, (ponto_id, tipo_radar_id, str(numero_serie or "").strip().upper(), ano, ano))
+    q.incluir("equipamentos", "SELECT id, modelo_id FROM candidatos", "id modelo_id")
+    q.incluir("modelos", """
+        SELECT m.id,m.nome_modelo,o.nome AS fabricante,m.tecnologia_id,
+               m.registro_aprovacao_inmetro,m.portaria_aprovacao_modelo
+        FROM MODELO_EQUIPAMENTO m LEFT JOIN ORGANIZACAO o ON o.id=m.fabricante_id
+        WHERE m.id IN (SELECT modelo_id FROM candidatos) OR m.id=?
+    """, "id nome_modelo fabricante tecnologia_id registro_aprovacao_inmetro portaria_aprovacao_modelo", [modelo_id])
+    linhas = q.executar()
+    modelos = {m["id"]: m for m in linhas["modelos"]}
+    candidatos = [e for e in linhas["equipamentos"] if modelos_publicados_compativeis(
+        modelos.get(modelo_id), modelos.get(e["modelo_id"]))]
+    if len(candidatos) == 1:
+        return equipamento_resolvido(candidatos[0], modelos, modelo_id, com_modelo)
+    return None
 
 
 def inserir_normalizado(conn, registro_id, d, fonte_id=None,
                         reutilizar_identidade=True, *, execucao_id=None,
-                        verificar_ao_criar=False):
+                        verificar_ao_criar=False, referencias=None):
     """Insere OU atualiza o ponto normalizado (dict `d`), preservando evidencia.
 
     Identidade externa (spec 8.2): quando o registro traz `identificador` e uma
@@ -494,10 +551,11 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
     ajustar_coordenada_brasil(d)
     uf_sigla, municipio_id = resolver_uf_municipio(
         conn, d.get("uf"), d.get("municipio_nome"), d.get("municipio_ibge"),
-        latitude=d.get("latitude"), longitude=d.get("longitude"))
-    via_id = obter_via(conn, d.get("via_codigo"), d.get("via_tipo"))
+        latitude=d.get("latitude"), longitude=d.get("longitude"),
+        cadastro=referencias["municipios"] if referencias else None)
+    via_id = obter_via(conn, d.get("via_codigo"), d.get("via_tipo"), referencias=referencias)
 
-    qualidade_id = dbmod.domain_id(conn, "QUALIDADE_POSICAO",
+    qualidade_id = _dominio(conn, referencias, "QUALIDADE_POSICAO",
                                    d.get("qualidade") or "desconhecida")
     posicao_id = None
     lat, lon = d.get("latitude"), d.get("longitude")
@@ -517,16 +575,16 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
 
     situacao_id = None
     if d.get("situacao"):
-        situacao_id = dbmod.domain_id(conn, "SITUACAO_OPERACIONAL",
+        situacao_id = _dominio(conn, referencias, "SITUACAO_OPERACIONAL",
                                       d["situacao"])
 
     # --- identidade externa: ponto existente OU novo ---------------------
     if reutilizar_identidade:
         ponto_existente_id, identificador_id = _resolver_ponto_identificado(
-            conn, fonte_id, d)
+            conn, fonte_id, d, referencias)
     else:
         ponto_existente_id = None
-        identificador_id = _identificador_externo_id(conn, fonte_id, d)
+        identificador_id = _identificador_externo_id(conn, fonte_id, d, referencias)
     if d.get('_ponto_recoleta_id') is not None:
         ponto_existente_id = d['_ponto_recoleta_id']
     if ponto_existente_id is not None and d.get('somente_ponto_colaborativo'):
@@ -536,8 +594,10 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
         if (atual["procedencia"] != "colaborativo" or atual["removido_em"]
                 or atual["verificacao_status"] == "desabilitado"):
             raise ValueError("Ponto protegido pela classificação ou moderação local.")
-    ponto_anterior = dbmod.query_one(conn, "SELECT municipio_id, via_id, km FROM PONTO_FISCALIZACAO WHERE id=?",
-                                    (ponto_existente_id,)) if ponto_existente_id is not None and d.get("complementar_cadastro_oficial") else None
+    ponto_anterior = None
+    if ponto_existente_id is not None and d.get("complementar_cadastro_oficial"):
+        ponto_anterior = dbmod.query_one(conn, "SELECT municipio_id, via_id, km FROM PONTO_FISCALIZACAO WHERE id=?",
+                                         (ponto_existente_id,))
     campos_ponto = {
         "posicao_id": posicao_id,
         "municipio_id": municipio_id,
@@ -548,11 +608,9 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
         "observacoes": d.get("observacoes"),
     }
     ##-- BUNDITA DE URSO #{8} -- O DEFAULT oficial da migracao rotulava cadastros proprios como prova governamental. ##
-    colunas = set(dbmod.colunas(conn, "PONTO_FISCALIZACAO"))
-    if {"procedencia", "verificacao_status"} <= colunas:
-        natureza = dbmod.scalar(conn, "SELECT n.codigo FROM FONTE f "
-                                "JOIN NATUREZA_FONTE n ON n.id=f.natureza_id WHERE f.id=?",
-                                (fonte_id,))
+    natureza = referencias["natureza"] if referencias else dbmod.scalar(conn, "SELECT n.codigo FROM FONTE f "
+                            "JOIN NATUREZA_FONTE n ON n.id=f.natureza_id WHERE f.id=?", (fonte_id,))
+    if dbmod.publicacao(conn):
         campos_ponto["procedencia"] = ("oficial" if natureza == "oficial"
                                        else d.get("procedencia") or "cadastro_proprio")
         # Nao sobrescrever revisao/moderacao numa atualizacao do mesmo ponto.
@@ -585,7 +643,7 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
     if d.get("sentido") or d.get("sentido_original") or d.get("tipo_pista"):
         sentido_id = None
         if d.get("sentido"):
-            sentido_id = dbmod.domain_id(conn, "SENTIDO", d["sentido"])
+            sentido_id = _dominio(conn, referencias, "SENTIDO", d["sentido"])
         campos = {"ponto_id": ponto_id, "sentido_id": sentido_id,
                   "sentido_original": d.get("sentido_original"),
                   "descricao": d.get("tipo_pista")}
@@ -606,7 +664,7 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
                 f"Limite de {val} km/h fora dos múltiplos de 10 entre 20 e 120 km/h.",
                 campo=chave, severidade="aviso")
             continue
-        cat_id = dbmod.domain_id(conn, "CATEGORIA_VEICULO", categoria)
+        cat_id = _dominio(conn, referencias, "CATEGORIA_VEICULO", categoria)
         limite = {
             "categoria_veiculo_id": cat_id,
             "velocidade_kmh": val,
@@ -632,12 +690,12 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
     if modalidade is None:
         modalidade = ("permanente" if d.get("tipo_radar") == "fixo"
                       else "desconhecida")
-    modalidade_id = dbmod.domain_id(conn, "MODALIDADE_FISCALIZACAO",
+    modalidade_id = _dominio(conn, referencias, "MODALIDADE_FISCALIZACAO",
                                     modalidade)
     campos = {"ponto_id": ponto_id, "modalidade_id": modalidade_id,
               "situacao_operacional_id": situacao_id}
     if d.get("tipo_medicao"):
-        campos["tipo_medicao_id"] = dbmod.domain_id(conn, "TIPO_MEDICAO", d["tipo_medicao"])
+        campos["tipo_medicao_id"] = _dominio(conn, referencias, "TIPO_MEDICAO", d["tipo_medicao"])
     regime_id, _ = _obter_ou_inserir(conn, "REGIME_FISCALIZACAO", campos, {
         "ponto_id": ponto_id,
         "modalidade_id": modalidade_id,
@@ -648,15 +706,14 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
 
     # equipamento + modelo + instalacao
     tipo_radar = d.get("tipo_radar") or "desconhecido"
-    tipo_radar_id = dbmod.domain_id(conn, "TIPO_RADAR", tipo_radar)
+    tipo_radar_id = _dominio(conn, referencias, "TIPO_RADAR", tipo_radar)
     modelo_id = None
     if d.get("modelo") or d.get("fabricante"):
         fabricante_id = None
         if d.get("fabricante"):
             fabricante_id = dbmod.upsert_lookup(
                 conn, "ORGANIZACAO", ["nome"], [d["fabricante"]],
-                extra={"tipo_organizacao_id": dbmod.domain_id(
-                    conn, "TIPO_ORGANIZACAO", "fabricante")})
+                extra={"tipo_organizacao_id": _dominio(conn, referencias, "TIPO_ORGANIZACAO", "fabricante")})
         modelo_id = dbmod.upsert_lookup(
             conn, "MODELO_EQUIPAMENTO", ["fabricante_id", "nome_modelo"],
             [fabricante_id, d.get("modelo") or "desconhecido"])
@@ -664,28 +721,27 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
         "modelo_id": modelo_id, "tipo_radar_id": tipo_radar_id,
         "numero_serie": d.get("numero_serie"), "ano_fabricacao": d.get("ano_fabricacao"),
     }
-    equipamento_id = None
+    encontrado = None
     if not ponto_criado:
-        equipamento_id = _equipamento_do_ponto(
-            conn, ponto_id, tipo_radar_id, d.get("numero_serie"), modelo_id, d.get("ano_fabricacao"))
-        if equipamento_id is None and d.get("complementar_cadastro_oficial") and reutilizar_identidade:
+        encontrado = _equipamento_do_ponto(
+            conn, ponto_id, tipo_radar_id, d.get("numero_serie"), modelo_id, d.get("ano_fabricacao"), com_modelo=True)
+        if encontrado is None and d.get("complementar_cadastro_oficial") and reutilizar_identidade:
             from core.equipamentos import complementar_cadastro
-            equipamento_id = complementar_cadastro(conn, fonte_id, registro_id, ponto_id,
-                identificador_id, dados_equipamento, ponto_anterior, campos_ponto)
-    if equipamento_id is None and reutilizar_identidade:
+            encontrado = complementar_cadastro(conn, fonte_id, registro_id, ponto_id,
+                identificador_id, dados_equipamento, ponto_anterior, campos_ponto, com_modelo=True)
+    if encontrado is None and reutilizar_identidade:
         from core.equipamentos import resolver
-        equipamento_id = resolver(conn, fonte_id, registro_id, ponto_id, dados_equipamento)
-    if equipamento_id is None:
+        encontrado = resolver(conn, fonte_id, registro_id, ponto_id, dados_equipamento, com_modelo=True)
+    if encontrado is None:
         equipamento_id = dbmod.insert(conn, "EQUIPAMENTO", dados_equipamento)
     else:
-        from core.equipamentos import modelo_complementado
-        modelo = modelo_complementado(conn, dbmod.scalar(conn, "SELECT modelo_id FROM EQUIPAMENTO WHERE id=?", (equipamento_id,)), modelo_id)
+        equipamento_id, modelo = encontrado
         conn.execute("UPDATE EQUIPAMENTO SET modelo_id=?, numero_serie=COALESCE(numero_serie, ?), "
                      "ano_fabricacao=COALESCE(ano_fabricacao, ?) WHERE id=?",
                      (modelo, d.get("numero_serie"), d.get("ano_fabricacao"), equipamento_id))
     instalacao_id = _buscar_por(conn, "INSTALACAO", {
         "ponto_id": ponto_id, "equipamento_id": equipamento_id})
-    funcao_id = dbmod.domain_id(conn, "FUNCAO_EQUIPAMENTO", d["funcao_equipamento"]) if d.get("funcao_equipamento") else None
+    funcao_id = _dominio(conn, referencias, "FUNCAO_EQUIPAMENTO", d["funcao_equipamento"]) if d.get("funcao_equipamento") else None
     if instalacao_id is None:
         instalacao_id = dbmod.insert(conn, "INSTALACAO", {
             "ponto_id": ponto_id,
@@ -709,7 +765,7 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
     numero_inmetro = str(d.get("numero_inmetro") or "")
     if (d.get("numero_serie") and re.fullmatch(r"[0-9]+", numero_inmetro)
             and int(numero_inmetro) > 0 and fonte_id is not None
-            and dbmod.scalar(conn, "SELECT n.codigo FROM FONTE f JOIN NATUREZA_FONTE n ON n.id=f.natureza_id WHERE f.id=?", (fonte_id,)) == "oficial"):
+            and natureza == "oficial"):
         auxiliar = _identificador_externo_id(conn, fonte_id, {
             "identificador": numero_inmetro, "tipo_identificador": "numero_inmetro"})
         conn.execute("INSERT OR IGNORE INTO IDENTIFICADOR_EQUIPAMENTO (identificador_id, equipamento_id) VALUES (?,?)",
@@ -732,7 +788,7 @@ def inserir_normalizado(conn, registro_id, d, fonte_id=None,
             "ponto_criado": ponto_criado, "atualizado": not ponto_criado}
 
 
-def inserir_trecho(conn, registro_id, d, fonte_id=None):
+def inserir_trecho(conn, registro_id, d, fonte_id=None, *, cadastro=None):
     """Insere um TRECHO_ELEGIVEL (spec F07 / 11.5).
 
     Trecho elegivel NAO e ponto, NAO e equipamento e NAO e operacao
@@ -746,7 +802,8 @@ def inserir_trecho(conn, registro_id, d, fonte_id=None):
     if d.get("sentido"):
         sentido_id = dbmod.domain_id(conn, "SENTIDO", d["sentido"])
     uf = str(d.get("uf") or "").strip().upper()
-    if uf and dbmod.scalar(conn, "SELECT 1 FROM UF WHERE sigla=?", (uf,)) is None:
+    cadastro = cadastro or Municipios.ler(conn)
+    if uf not in cadastro.ufs:
         uf = None
     campos = {
         'via_id': via_id, 'uf_sigla': uf or None,
@@ -773,7 +830,7 @@ def inserir_trecho(conn, registro_id, d, fonte_id=None):
     conn.execute('INSERT OR IGNORE INTO VINCULO_REGISTRO_TRECHO(registro_id,trecho_id) VALUES (?,?)',
                  (registro_id, trecho_id))
     if uf and d.get("municipio_nome"):
-        municipio = buscar_municipio_por_nome(conn, uf, d["municipio_nome"])
+        municipio = buscar_municipio_por_nome(conn, uf, d["municipio_nome"], cadastro=cadastro)
         if municipio is not None:
             conn.execute("INSERT INTO TRECHO_MUNICIPIO(trecho_id,municipio_id) VALUES (?,?) "
                          "ON CONFLICT (trecho_id,municipio_id) DO NOTHING", (trecho_id, municipio))

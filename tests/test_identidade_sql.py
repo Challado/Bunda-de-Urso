@@ -172,11 +172,11 @@ def cadastrar_volume_postgres(conn, pares):
     conn.execute("""
         INSERT INTO DECISAO_DUPLICIDADE(candidato_id,decisao,ator,fundamentacao,decidida_em,observacoes)
         SELECT n, 'unificar', 'teste', 'Teste', '2026-12-01',
-               json_build_object('escopo','ponto','aplicada_em','2026-12-01','entidades',
-                   json_build_object('ponto',json_build_object(n*2-1,json_build_array(n*2-1),
-                                                               n*2,json_build_array(n*2))))::text
-        FROM generate_series(1,?) n
-    """, (pares,))
+               documento
+        FROM unnest(CAST(? AS text[])) WITH ORDINALITY AS dados(documento,n)
+    """, ([json.dumps({"escopo": "ponto", "aplicada_em": "2026-12-01",
+                       "entidades": {"ponto": {n*2-1: [n*2-1], n*2: [n*2]}}})
+           for n in range(1, pares + 1)],))
     conn.execute("ANALYZE")
     conn.commit()
 

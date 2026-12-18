@@ -41,6 +41,13 @@ class Leitura:
         self.incluir(nome + "_contagem", f"SELECT count(*) AS n FROM {nome}_total", "n")
 
     def executar(self):
+        linhas = defaultdict(list)
+        for nome, linha in self.iterar():
+            linhas[nome].append(linha)
+        return linhas
+
+    def iterar(self):
+        """Permita consumir relatórios grandes sem acumular outra cópia em Python."""
         prefixo = "WITH RECURSIVE " + ",\n".join(self.ctes) + "\n" if self.ctes else ""
         largura = max(len(campos) for _, _, campos in self.ramos)
         ramos = []
@@ -54,14 +61,12 @@ class Leitura:
                 colunas += ",NULL" * (largura - len(campos))
             ramos.append(f"SELECT {i} AS secao,{colunas} FROM ({sql}) r")
         sql = prefixo + "\nUNION ALL\n".join(ramos)
-        linhas = defaultdict(list)
         # RECORD em modo binário conserva o tipo nativo de cada coluna,
         # mesmo quando as seções têm formas diferentes.
         opcoes = {"binary": True} if self.postgres else {}
         for row in self.conn.execute(sql, self.parametros + self.valores, **opcoes):
             nome, _, campos = self.ramos[row[0]]
-            linhas[nome].append(dict(zip(campos, row[1] if self.postgres else row[1:])))
-        return linhas
+            yield nome, dict(zip(campos, row[1] if self.postgres else row[1:]))
 
 
 def agrupar(linhas, coluna):

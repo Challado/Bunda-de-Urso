@@ -98,13 +98,11 @@ def recuperar(caminho, saida=None):
                 planos = planejar(copia)
                 with copia:
                     for plano in planos:
-                        qualidade = copia.execute(
-                            "SELECT id FROM QUALIDADE_POSICAO WHERE codigo=?",
-                            (plano["qualidade"],)).fetchone()[0]
                         pos = copia.execute("""
                             INSERT INTO POSICAO_GEOGRAFICA
                               (latitude,longitude,qualidade_posicao_id,metodo_obtencao,registro_fonte_id)
-                            VALUES (?,?,?,?,?)""", (plano["latitude"], plano["longitude"], qualidade,
+                            VALUES (?,?,(SELECT id FROM QUALIDADE_POSICAO WHERE codigo=?),?,?)""",
+                                              (plano["latitude"], plano["longitude"], plano["qualidade"],
                                                   plano["metodo_obtencao"], plano["registro_id"]))
                         copia.execute("UPDATE PONTO_FISCALIZACAO SET posicao_id=? "
                                       "WHERE id=? AND posicao_id IS NULL",

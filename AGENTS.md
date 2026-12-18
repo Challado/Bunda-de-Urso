@@ -56,13 +56,18 @@ terceira formas normais em SQLite e PostgreSQL.
   `REFRESH MATERIALIZED VIEW CONCURRENTLY` na mesma conexão após confirmar a
   publicação do snapshot pelo coletor, sem agendamento à parte.
 
-Veja [Normalização relacional](docs/NORMALIZACAO_RELACIONAL.md).
+Veja [Normalização relacional](docs/NORMALIZACAO_RELACIONAL.md) e
+[Auditoria de consultas](docs/AUDITORIA_SQL.md). Ao modificar uma leitura,
+cubra a operação completa nos dois drivers, inclusive as funções indiretas.
+Confirme uma execução para cada tamanho de conjunto, o conteúdo e a ordem.
+Não aumente limites do verificador para acomodar novas consultas de domínio.
 
 ## Antes de concluir
 
 - Rode a suíte Python e os testes de navegador com os mesmos comandos do CI.
 
   ```sh
+  python3 .github/scripts/verificar_leituras.py
   python3 .github/scripts/rodar_suite.py
   npm ci --ignore-scripts --no-audit --no-fund
   npx playwright install --with-deps chromium

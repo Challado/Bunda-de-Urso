@@ -45,7 +45,7 @@ import unicodedata
 from coletor.fontes import normalizacao as nz                  # noqa: E402
 from core.config import ROOT                                   # noqa: E402
 from core.manutencao.preencher_municipio import (                         # noqa: E402
-    extrair_municipio_uf, uf_da_fonte, SQL_PONTOS)
+    extrair_municipio_uf, uf_da_fonte, ler_pendencias)
 
 from core import caminhos  # caminhos so pela porta unica
 
@@ -61,8 +61,9 @@ from core.contexto_api import operacao_local
 from core import db as dbmod
 
 
-def processar(conn, aplicar=True):
-    indice = Indice.do_banco(conn)
+def processar(conn, aplicar=True, *, dados=None):
+    dados = dados or ler_pendencias(conn)
+    indice = Indice(r.values() for r in dados["municipios"])
     res = {
         "total": 0, "sem_nome": 0, "preenchidos": 0, "nao_preenchidos": 0,
         "por_faixa": {rot: 0 for _, _, rot in FAIXAS},
@@ -72,7 +73,7 @@ def processar(conn, aplicar=True):
     }
     EXEMPLOS = {"POXOREO", "SAO LUIS PARAITINGA", "CARIRI TOCANTINS",
                 "BRASILIA", "BOA VISTA"}
-    for r in conn.execute(SQL_PONTOS):
+    for r in dados["pontos"]:
         res["total"] += 1
         nome, uf = extrair_municipio_uf(r["payload"])
         if not nome:
@@ -129,11 +130,6 @@ def escrever_csv(caminho, duvidosos):
     return caminho, len(linhas)
 
 
-def contar(conn, cond=""):
-    return conn.execute(
-        "SELECT COUNT(*) FROM PONTO_FISCALIZACAO %s" % cond).fetchone()[0]
-
-
 @operacao_local
 def main(argv=None):
     ap = argparse.ArgumentParser(
@@ -158,9 +154,11 @@ def main(argv=None):
 
     conn = dbmod.connect(args.db)
     try:
-        antes = contar(conn, "WHERE municipio_id IS NOT NULL")
-        res = processar(conn, aplicar=aplicar)
-        depois = contar(conn, "WHERE municipio_id IS NOT NULL")
+        dados = ler_pendencias(conn, resumo=True)
+        antes = dados["resumo"][0]["preenchidos"]
+        res = processar(conn, aplicar=aplicar, dados=dados)
+        depois = dbmod.scalar(conn, "SELECT COUNT(*) FROM PONTO_FISCALIZACAO "
+                                    "WHERE municipio_id IS NOT NULL") if aplicar else antes
     finally:
         conn.close()
 

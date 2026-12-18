@@ -8,7 +8,7 @@ usam as CTEs recursivas de identidade_sql.
 import json
 
 from . import db
-from .decisoes_identidade import ESCOPOS, TIPOS, originais
+from .decisoes_identidade import ESCOPOS, TIPOS
 
 
 def objeto(texto):
@@ -23,7 +23,13 @@ class VisaoCanonica:
     """Reconstrói o grafo completo em operações de escrita e validação."""
 
     @staticmethod
-    def incluir(q):
+    def incluir(q, *, auditoria=False):
+        if auditoria:
+            q.incluir("auditoria", """
+                SELECT d.id,d.observacoes,a.aplicada_em,a.aplicada_por,c.evidencias_resumo
+                FROM DECISAO_DUPLICIDADE_VIGENTE d JOIN DECISAO_DUPLICIDADE_APLICACAO a ON a.decisao_id=d.id
+                JOIN CANDIDATO_DUPLICIDADE c ON c.id=d.candidato_id WHERE d.decisao='unificar'
+            """, "id observacoes aplicada_em aplicada_por evidencias_resumo")
         for tipo, (_, coluna) in TIPOS.items():
             q.incluir("decisoes_" + tipo, f"""
                 SELECT d.id,d.candidato_id,p.registro_id,p.{coluna} AS entidade
@@ -83,7 +89,16 @@ class VisaoCanonica:
 ##-- BUNDITA DE URSO #{3} -- Reverter A-B deixava B-C ativo com vinculos inconsistentes; recalcular o grafo restante. ##
 def reconstruir_vinculos(conn):
     """Reconstroi apenas os vinculos derivados, dentro da transacao do chamador."""
-    visao = VisaoCanonica(conn)
+    from .leitura_sql import Leitura
+    from collections import defaultdict
+    q = Leitura(conn)
+    VisaoCanonica.incluir(q, auditoria=True)
+    linhas = q.executar()
+    visao = VisaoCanonica(conn, linhas=linhas)
+    auditoria = {r["id"]: r for r in linhas["auditoria"]}
+    visao.vinculos = defaultdict(list)
+    for decisao in visao.decisoes:
+        decisao.update(auditoria[decisao["id"]])
     for tipo, (tabela, coluna) in TIPOS.items():
         conn.execute("DELETE FROM %s WHERE decisao_id IN "
                      "(SELECT id FROM DECISAO_DUPLICIDADE)" % tabela)
@@ -92,8 +107,11 @@ def reconstruir_vinculos(conn):
                 continue
             for rid, entidades in decisao["entidades"].get(tipo, {}).items():
                 for entidade in entidades:
-                    conn.execute(
+                    alvo = visao.canonico(tipo, entidade)
+                    inserido = conn.execute(
                         "INSERT OR IGNORE INTO %s (registro_id, %s, decisao_id) "
                         "VALUES (?,?,?)" % (tabela, coluna),
-                        (int(rid), visao.canonico(tipo, entidade), decisao["id"]))
+                        (int(rid), alvo, decisao["id"]))
+                    if inserido.rowcount:
+                        visao.vinculos[decisao["id"]].append((tipo, int(rid), alvo))
     return visao

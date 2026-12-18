@@ -128,6 +128,23 @@ class TestTraseiro(unittest.TestCase):
         self.assertEqual(len(self.chamadas),3)  # Uma consulta por rodada, nao uma por pagina/direcao.
         origem=self.c.conn.execute('SELECT e.origem FROM TRASEIRO_CADASTRO c JOIN TRASEIRO_EVENTO e ON e.seq=c.evento_id WHERE e.chave=?',('radar-1',)).fetchone()[0]
         self.assertEqual(origem,self.a.info()['uuid'])
+    def test_repeticao_no_lote_e_revisao_anterior_nao_substituem_a_ultima(self):
+        self.a.publicar()
+        with self.a.ambiente():
+            evento = tr.pagina(self.a.conn)["eventos"][0]
+        self.par(self.b, self.a)
+        origem = self.a.info()["uuid"]
+        with self.b.ambiente():
+            tres = [dict(evento, uuid=str(uuid.uuid4()), revisao=i) for i in range(1, 4)]
+            resumo = tr.receber(self.b.conn, [*tres, tres[0]], origem)
+            self.assertEqual(resumo, {"recebidos": 4, "novos": 3, "repetidos": 1})
+            atual = dict(tres[0], uuid=str(uuid.uuid4()))
+            linhas, catalogo, _ = tr._estado_eventos(self.b.conn, [atual])
+            self.assertEqual([r["revisao"] for r in linhas], [1, 3])
+            self.assertEqual(catalogo[tr._chave(atual)]["revisao"], 3)
+            with self.assertRaises(gov.GovernancaError):
+                tr.receber(self.b.conn, [atual], origem)
+
     def test_reenvio_idempotente_e_lote_conflitante_e_atomico(self):
         self.a.publicar()
         with self.a.ambiente():eventos=tr.pagina(self.a.conn)['eventos']

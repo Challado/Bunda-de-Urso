@@ -190,6 +190,50 @@ class TestFiscalizacaoApi(unittest.TestCase):
         cls.checker = importlib.util.module_from_spec(spec)
         with patch.object(sys, "path", [str(scripts), *sys.path]):
             spec.loader.exec_module(cls.checker)
+            spec = importlib.util.spec_from_file_location("leituras_test", scripts / "verificar_leituras.py")
+            cls.leituras = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cls.leituras)
+
+    def test_contrato_rejeita_leituras_repetidas_e_paginacao_no_cliente(self):
+        for trecho in (
+            'for i in ids: db.query_one(conn, "SELECT id FROM ponto WHERE id=?", [i])',
+            'while condicao: conn.execute(sql)',
+            'a = [db.scalar(conn, sql) for i in ids]',
+            'a = [e for i in ids for e in conn.execute(sql, [i])]',
+            'a = [consultas.buscar_equipamento_por_id(conn, i) for i in ids]',
+            'for i in ids: q.iterar()',
+            'consulta = Leitura(conn)\nfor i in ids: consulta.executar()',
+            'from core.db import query_all as ler\nfor i in ids: ler(conn, sql)',
+            'a = db.query_all(conn, sql)\nb = db.scalar(conn, total)',
+            'a = q.executar()\nb = conn.execute(outros)',
+            'a = conn.execute("SELECT 1; SELECT 2")',
+            'a = conn.execute(sql).fetchall()[10:30]',
+            'linhas = db.query_all(conn, sql)\na = linhas[cursor:limite]',
+        ):
+            with self.subTest(trecho=trecho):
+                self.assertTrue(self.leituras.verificar("core/novo.py", trecho))
+                self.assertTrue(self.leituras.verificar("core/postgres_backup.py", trecho))
+
+    def test_contrato_permite_iterar_resultado_unico_e_gravar(self):
+        for trecho in (
+            'linhas = [dict(r) for r in conn.execute(sql, args)]',
+            'for r in db.consultar_ids(conn, sql, ids): montar(r)',
+            'for r in lote: conn.execute("INSERT INTO t VALUES (?)", [r])',
+            'if pg: a = conn.execute(sql_pg)\nelse: a = conn.execute(sql_local)',
+        ):
+            with self.subTest(trecho=trecho):
+                self.assertEqual(self.leituras.verificar("core/novo.py", trecho), [])
+
+    def test_contrato_serializacao_e_conexao(self):
+        for fn in ("json_build_object", "jsonb_agg", "array_to_json", "xmlforest", "group_concat", "STRING_AGG"):
+            sql = f"SELECT {fn}(x) FROM t"
+            self.assertTrue(self.leituras.verificar("sql/novo.sql", sql))
+            self.assertTrue(self.checker.verificar_arquivo("core/novo.py", f"sql={sql!r}"))
+        self.assertEqual(self.leituras.verificar("sql/entrada.sql", "SELECT * FROM json_each(?)"), [])
+        for driver in ("psycopg", "psycopg2", "sqlite3"):
+            self.assertTrue(self.checker.verificar_arquivo("core/novo.py", f"import {driver} as d\nd.connect()"))
+        self.assertTrue(self.checker.verificar_arquivo("web/novo.js", "sqlite3.connect()"))
+
 
     def test_serializacao_pertence_a_aplicacao(self):
         for funcao in ("json_build_array", "jsonb_agg", "json_object", "json_group_array", "row_to_json",

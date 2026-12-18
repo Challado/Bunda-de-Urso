@@ -3,8 +3,6 @@
 """Lista propostas por escopo em JSON; nao gera, decide ou aplica alteracoes."""
 import argparse
 import json
-from pathlib import Path
-import sys
 
 
 from core import dedup
@@ -16,18 +14,16 @@ from core import db as dbmod
 def listar(caminho, escopo, limite=50, cursor=0, diagnosticos=False):
     if escopo not in ("ponto", "equipamento", "ambos"):
         raise ValueError("indique escopo: ponto, equipamento ou ambos")
-    if not 1 <= limite <= 1000 or cursor < 0:
-        raise ValueError("limite deve estar entre 1 e 1000; cursor deve ser nao negativo")
-    conn = dbmod.connect(Path(caminho).resolve(strict=True).as_uri() + "?mode=ro", uri=True)
+    if not 0 <= limite <= 1000 or cursor < 0:
+        raise ValueError("limite deve estar entre 0 e 1000; cursor deve ser nao negativo")
+    conn = dbmod.connect_readonly(caminho)
     try:
-        rows = dedup.candidatos(conn, estado="pendente", escopo=escopo,
-                               incluir_diagnosticos=diagnosticos)
-        pagina = rows[cursor:cursor + limite]
+        pagina, total = dedup.pagina_candidatos(conn, escopo, limite, cursor, diagnosticos)
         for row in pagina:
             row["evidencias_resumo"] = json.loads(row["evidencias_resumo"])
         return {"regra": dedup.VERSAO_REGRA_PADRAO, "escopo": escopo,
-                "inclui_diagnosticos": diagnosticos, "total": len(rows), "retornados": len(pagina),
-                "proximo_cursor": cursor + limite if cursor + limite < len(rows) else None,
+                "inclui_diagnosticos": diagnosticos, "total": total, "retornados": len(pagina),
+                "proximo_cursor": cursor + limite if limite and cursor + limite < total else None,
                 "candidatos": pagina}
     finally:
         conn.close()

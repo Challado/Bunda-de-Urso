@@ -2,7 +2,7 @@
 import json
 from collections import defaultdict
 
-from . import db
+from .leitura_sql import Leitura, agrupar
 
 
 def reparar(conn):
@@ -14,15 +14,31 @@ def reparar(conn):
                    ('INMETRO / ', object.__new__(ColetorINMETRO)),
                    ('PRF - Radares fixos', object.__new__(ColetorPRFFixos))]
     propostas = defaultdict(set)
-    revisados = {r[0] for r in conn.execute("SELECT DISTINCT ponto_id FROM RADAR_ALTERACAO WHERE ponto_id IS NOT NULL")}
+    q = Leitura(conn)
     res = {'registros_lidos': 0, 'campos_completados': 0, 'campos_divergentes_preservados': 0}
-    rows = conn.execute("""SELECT r.id, r.payload_original, f.nome
+    q.definir("origens", """SELECT r.id, r.payload_original, f.nome
         FROM REGISTRO_FONTE_DETALHE r JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
         JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id JOIN FONTE f ON f.id=rf.fonte_id
         JOIN NATUREZA_FONTE n ON n.id=f.natureza_id AND n.codigo='oficial'
         WHERE f.nome LIKE 'ANTT - %' OR f.nome LIKE 'INMETRO / %' OR f.nome='PRF - Radares fixos'
-        ORDER BY r.id""").fetchall()
-    for row in rows:
+    """)
+    q.incluir("registros", "SELECT * FROM origens ORDER BY id", "id payload_original nome")
+    q.incluir("pontos", """
+        SELECT v.registro_id, v.ponto_id FROM VINCULO_REGISTRO_PONTO v JOIN origens r ON r.id=v.registro_id
+        WHERE v.decisao_id IS NULL AND NOT EXISTS (SELECT 1 FROM RADAR_ALTERACAO a WHERE a.ponto_id=v.ponto_id)
+    """, "registro_id ponto_id")
+    q.incluir("instrumentos", """
+        SELECT v.registro_id, v.equipamento_id FROM VINCULO_REGISTRO_EQUIPAMENTO v
+        JOIN origens r ON r.id=v.registro_id WHERE v.decisao_id IS NULL
+    """, "registro_id equipamento_id")
+    for tabela in ("SITUACAO_OPERACIONAL", "TIPO_RADAR"):
+        q.incluir(tabela, f"SELECT id,codigo FROM {tabela}", "id codigo")
+    dados = q.executar()
+    pontos = agrupar(dados["pontos"], "registro_id")
+    instrumentos = agrupar(dados["instrumentos"], "registro_id")
+    situacoes = {r["codigo"]: r["id"] for r in dados["SITUACAO_OPERACIONAL"]}
+    tipos = {r["codigo"]: r["id"] for r in dados["TIPO_RADAR"]}
+    for row in dados["registros"]:
         adaptador = next((a for prefixo,a in adaptadores if row['nome'].startswith(prefixo)), None)
         if adaptador is None:
             continue
@@ -34,10 +50,8 @@ def reparar(conn):
         if not d:
             continue
         res['registros_lidos'] += 1
-        for ponto in conn.execute('SELECT ponto_id FROM VINCULO_REGISTRO_PONTO WHERE registro_id=? AND decisao_id IS NULL', (row['id'],)):
-            pid = ponto[0]
-            if pid in revisados:
-                continue
+        for ponto in pontos[row['id']]:
+            pid = ponto['ponto_id']
             for coluna in ('km', 'tipo_pista'):
                 if d.get(coluna) is not None:
                     propostas['PONTO_FISCALIZACAO', pid, coluna].add(d[coluna])
@@ -45,23 +59,23 @@ def reparar(conn):
                 via = nz.obter_via(conn, d['via_codigo'], d.get('via_tipo'))
                 propostas['PONTO_FISCALIZACAO', pid, 'via_id'].add(via)
             if d.get('situacao') not in (None, 'desconhecido'):
-                sid = db.domain_id(conn, 'SITUACAO_OPERACIONAL', d['situacao'])
+                sid = situacoes[d['situacao']]
                 propostas['PONTO_FISCALIZACAO', pid, 'situacao_operacional_id'].add(sid)
-            for equip in conn.execute('SELECT equipamento_id FROM VINCULO_REGISTRO_EQUIPAMENTO WHERE registro_id=? AND decisao_id IS NULL', (row['id'],)):
+            for equip in instrumentos[row['id']]:
                 if d.get('tipo_radar') not in (None, 'desconhecido'):
-                    tid = db.domain_id(conn, 'TIPO_RADAR', d['tipo_radar'])
-                    propostas['EQUIPAMENTO', equip[0], 'tipo_radar_id'].add(tid)
+                    tid = tipos[d['tipo_radar']]
+                    propostas['EQUIPAMENTO', equip['equipamento_id'], 'tipo_radar_id'].add(tid)
     desconhecidos = {
-        'situacao_operacional_id': db.domain_id(conn, 'SITUACAO_OPERACIONAL', 'desconhecido'),
-        'tipo_radar_id': db.domain_id(conn, 'TIPO_RADAR', 'desconhecido'),
+        'situacao_operacional_id': situacoes['desconhecido'],
+        'tipo_radar_id': tipos['desconhecido'],
     }
     for (tabela, eid, coluna), valores in propostas.items():
         if len(valores) != 1:
             res['campos_divergentes_preservados'] += 1
             continue
         valor = next(iter(valores))
-        atual = db.scalar(conn, 'SELECT %s FROM %s WHERE id=?' % (coluna, tabela), (eid,))
-        if atual is None or atual == desconhecidos.get(coluna, object()):
-            conn.execute('UPDATE %s SET %s=? WHERE id=?' % (tabela,coluna), (valor,eid))
-            res['campos_completados'] += 1
+        alteracao = conn.execute(
+            f"UPDATE {tabela} SET {coluna}=? WHERE id=? AND ({coluna} IS NULL OR {coluna}=?)",
+            (valor, eid, desconhecidos.get(coluna)))
+        res['campos_completados'] += alteracao.rowcount
     return res

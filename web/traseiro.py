@@ -110,5 +110,5 @@ def trocar(conn,par,local,dados):
         return {'adiado':True,'intervalo_segundos':intervalo}
     recebidos=tr.receber(conn,dados.get('eventos'),par['uuid'])
     orcamento=max(8192,(min(par['max_bytes'],tr.numero('max_bytes'))-16384)//2)
-    pagina=tr.pagina(conn,cursor,limite,max_bytes=orcamento+8192,tipos=tr.tipos_par(conn,par['uuid']))
-    return {**recebidos,**pagina,'instancias':tr.instancias_publicas(conn,max_bytes=orcamento)}
+    pagina=tr.pagina(conn,cursor,limite,max_bytes=orcamento+8192,par=par['uuid'],orcamento_catalogo=orcamento)
+    return {**recebidos,**pagina}

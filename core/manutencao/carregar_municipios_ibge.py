@@ -105,7 +105,7 @@ def main(argv=None):
         dbmod.init_db(conn)            # garante UFs (FK) e schema
         antes = dbmod.scalar(conn, "SELECT COUNT(*) FROM MUNICIPIO")
         inseridos = carregar(conn, municipios)
-        depois = dbmod.scalar(conn, "SELECT COUNT(*) FROM MUNICIPIO")
+        depois = antes + inseridos
     finally:
         conn.close()
 

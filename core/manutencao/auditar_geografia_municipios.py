@@ -114,9 +114,14 @@ ORDER BY p.id
 
 def auditar(conn, malha):
     """Gera as linhas da auditoria (dict por ponto com coordenada)."""
-    muns = carregar_municipios(conn)
+    from core.leitura_sql import Leitura
+    q = Leitura(conn)
+    q.incluir("municipios", "SELECT codigo_ibge, uf_sigla, nome FROM MUNICIPIO", "codigo_ibge uf_sigla nome")
+    q.incluir("pontos", SQL_PONTOS, "ponto_id municipio_id latitude longitude")
+    dados = q.executar()
+    muns = {str(r["codigo_ibge"]).strip(): (r["uf_sigla"], r["nome"]) for r in dados["municipios"]}
     linhas = []
-    for r in conn.execute(SQL_PONTOS):
+    for r in dados["pontos"]:
         lat = r["latitude"]
         lon = r["longitude"]
         atual = r["municipio_id"]

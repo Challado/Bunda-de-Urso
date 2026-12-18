@@ -255,6 +255,10 @@ def importar(origem, destino, esquema, simular=False, progresso=None, *, recriar
             destino.execute(sql.SQL("ALTER TABLE {} ENABLE TRIGGER {}").format(
                 sql.Identifier(tabela), sql.Identifier(gatilho)))
         ajustar_sequencias(origem, destino, esquema)
+        # O autovacuum só vê a cópia depois do commit. Sem estatísticas
+        # o primeiro REFRESH pode repetir varreduras para cada ponto.
+        tabelas = sql.SQL(", ").join(sql.Identifier(esquema, t) for t in ordem)
+        destino.execute(sql.SQL("ANALYZE {}").format(tabelas))
         destino.execute("REFRESH MATERIALIZED VIEW COBERTURA_PONTO_PUBLICADA")
     return totais
 

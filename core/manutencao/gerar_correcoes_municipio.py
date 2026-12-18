@@ -45,18 +45,12 @@ CASOS_UF_DIVERGENTE = (
     ("4318507", "São José do Norte", "RS", "RJ"),
 )
 
-SQL_SEM_MUNICIPIO = """
-SELECT p.id AS ponto_id, g.latitude AS lat, g.longitude AS lon
-FROM PONTO_FISCALIZACAO p
-JOIN POSICAO_GEOGRAFICA g ON g.id = p.posicao_id
-WHERE p.municipio_id IS NULL
-ORDER BY p.id
-"""
-
 # Todos os pontos COM coordenada: usado para achar as ressalvas (coordenada
 # implausivel ou ponto fora de qualquer municipio — agua/limite).
 SQL_COM_COORDENADA = """
 SELECT p.id AS ponto_id, p.municipio_id AS municipio_id,
+       CASE WHEN p.municipio_id IS NULL THEN 'malha_ibge'
+            WHEN p.municipio_id IN ({ids}) THEN 'uf_divergente_confirmada' END AS motivo,
        g.latitude AS lat, g.longitude AS lon
 FROM PONTO_FISCALIZACAO p
 JOIN POSICAO_GEOGRAFICA g ON g.id = p.posicao_id
@@ -101,12 +95,11 @@ def gerar(conn, malha=None, uf_divergentes=CASOS_UF_DIVERGENTE):
     correcoes = []
     ressalvas = []
     codigos_uf = {cod for cod, _n, _u, _f in uf_divergentes}
-    resolvidos = {}                      # ponto_id -> codigo (malha)
-    for r in conn.execute(SQL_COM_COORDENADA):
+    entrada, params = dbmod.entrada_ids(conn, codigos_uf)
+    for r in conn.execute(SQL_COM_COORDENADA.format(ids=entrada), params):
         pid = str(r["ponto_id"])
         lat, lon = r["lat"], r["lon"]
         cod = geo.municipio_por_coordenada(lat, lon, malha=malha)
-        resolvidos[pid] = cod
         if cod is None:
             ressalvas.append({
                 "ponto_id": pid,
@@ -115,35 +108,14 @@ def gerar(conn, malha=None, uf_divergentes=CASOS_UF_DIVERGENTE):
                 "motivo": _classificar_ressalva(lat, lon)
                           or "fora_da_malha_ibge_agua_ou_limite"})
 
-    # 1) pontos NULL que a malha resolve (real correcao)
-    for r in conn.execute(SQL_SEM_MUNICIPIO):
-        pid = str(r["ponto_id"])
-        cod = resolvidos.get(pid) or geo.municipio_por_coordenada(
-            r["lat"], r["lon"], malha=malha)
-        if cod:
-            correcoes.append({"ponto_id": pid, "codigo_ibge": cod,
-                              "motivo": "malha_ibge"})
+        elif r["motivo"] and (r["municipio_id"] is None or cod == r["municipio_id"]):
+            correcoes.append({"ponto_id": pid, "codigo_ibge": cod, "motivo": r["motivo"]})
 
-    # 2) UF divergente CONFIRMADO pela geografia (so os auditados c/ coordenada)
-    for cod in sorted(codigos_uf):
-        for r in conn.execute(
-                "SELECT p.id AS id, p.municipio_id AS mun "
-                "FROM PONTO_FISCALIZACAO p "
-                "JOIN POSICAO_GEOGRAFICA g ON g.id = p.posicao_id "
-                "WHERE p.municipio_id=? ORDER BY p.id", (cod,)):
-            pid = str(r["id"])
-            if resolvidos.get(pid) == cod:
-                correcoes.append({"ponto_id": pid, "codigo_ibge": cod,
-                                  "motivo": "uf_divergente_confirmada"})
-
-    correcoes.sort(key=lambda c: int(c["ponto_id"]))
-    ressalvas.sort(key=lambda c: int(c["ponto_id"]))
     return correcoes, ressalvas
 
 
 def _abrir_leitura(path):
     conn = dbmod.connect_readonly(path)
-    conn.execute("SELECT 1")
     return conn
 
 

@@ -31,27 +31,6 @@ from core import caminhos  # caminhos so pela porta unica
 DB_PADRAO = caminhos.banco()
 
 
-def _uf_do_ponto(cur, posicao_id):
-    """UF da malha do municipio ligado ao ponto da POSICAO (ou None)."""
-    cur.execute(
-        "SELECT m.uf_sigla FROM POSICAO_GEOGRAFICA p "
-        "JOIN VINCULO_REGISTRO_PONTO v ON v.registro_id=p.registro_fonte_id "
-        "JOIN PONTO_FISCALIZACAO pf ON pf.id=v.ponto_id "
-        "LEFT JOIN MUNICIPIO m ON m.codigo_ibge=pf.municipio_id "
-        "WHERE p.id=?", (posicao_id,))
-    linhas = [r[0] for r in cur.fetchall() if r[0]]
-    return linhas[0] if linhas else None
-
-
-def _pontos_da_posicao(cur, posicao_id):
-    cur.execute(
-        "SELECT pf.id, pf.observacoes FROM POSICAO_GEOGRAFICA p "
-        "JOIN VINCULO_REGISTRO_PONTO v ON v.registro_id=p.registro_fonte_id "
-        "JOIN PONTO_FISCALIZACAO pf ON pf.id=v.ponto_id "
-        "WHERE p.id=?", (posicao_id,))
-    return cur.fetchall()
-
-
 def _anotar_obs(cur, ponto_id, obs_atual, texto, substituir_prefixo=None):
     obs = obs_atual or ""
     if substituir_prefixo and obs.startswith(substituir_prefixo):
@@ -60,19 +39,23 @@ def _anotar_obs(cur, ponto_id, obs_atual, texto, substituir_prefixo=None):
         obs = (obs + "; " + texto) if obs.strip() else texto
     cur.execute("UPDATE PONTO_FISCALIZACAO SET observacoes=? WHERE id=?",
                 (obs, ponto_id))
+    return obs
 
 
 def coletar(cur, localizar=None):
     """Lista (posicao_id, lat, lon, qualidade, plano) das linhas afetadas."""
     cur.execute(
-        "SELECT p.id, p.latitude, p.longitude, q.codigo "
+        "SELECT p.id, p.latitude, p.longitude, q.codigo, "
+        "(SELECT m.uf_sigla FROM VINCULO_REGISTRO_PONTO v "
+        "JOIN PONTO_FISCALIZACAO pf ON pf.id=v.ponto_id "
+        "JOIN MUNICIPIO m ON m.codigo_ibge=pf.municipio_id "
+        "WHERE v.registro_id=p.registro_fonte_id ORDER BY pf.id LIMIT 1) AS uf "
         "FROM POSICAO_GEOGRAFICA p "
         "JOIN QUALIDADE_POSICAO q ON q.id=p.qualidade_posicao_id "
         "WHERE (p.longitude > 0 OR (p.latitude = p.longitude AND p.latitude <> 0)) "
         "AND (q.codigo<>'conflitante' OR EXISTS(SELECT 1 FROM PONTO_FISCALIZACAO f WHERE f.posicao_id=p.id))")
     plano = []
-    for pid, lat, lon, qual in cur.fetchall():
-        uf = _uf_do_ponto(cur, pid)
+    for pid, lat, lon, qual, uf in cur.fetchall():
         if abs(lat - lon) < 1e-9:
             plano.append((pid, lat, lon, qual, {
                 "acao": "quarentena",
@@ -96,26 +79,35 @@ def coletar(cur, localizar=None):
 def aplicar(con, plano):
     cur = con.cursor()
     mudancas = 0
+    from collections import defaultdict
+    pontos_por_posicao, observacoes = defaultdict(list), {}
+    for posicao, ponto, obs in dbmod.consultar_ids(con, """
+        SELECT p.id,pf.id,pf.observacoes FROM POSICAO_GEOGRAFICA p
+        JOIN VINCULO_REGISTRO_PONTO v ON v.registro_id=p.registro_fonte_id
+        JOIN PONTO_FISCALIZACAO pf ON pf.id=v.ponto_id WHERE p.id IN ({ids})
+    """, [item[0] for item in plano]):
+        pontos_por_posicao[posicao].append(ponto)
+        observacoes[ponto] = obs
     for pid, lat, lon, qual, plan in plano:
-        pontos = _pontos_da_posicao(cur, pid)
+        pontos = pontos_por_posicao[pid]
         if plan["acao"] == "corrigir":
             cur.execute("UPDATE POSICAO_GEOGRAFICA SET longitude=?, "
                         "qualidade_posicao_id=(SELECT id FROM "
                         "QUALIDADE_POSICAO WHERE codigo='oficial') WHERE id=?",
                         (plan["nova"], pid))
             prefixo = "QUARENTENA: coordenada fora da UF GO: %s,%s" % (lat, lon)
-            for ponto_id, obs in pontos:
-                _anotar_obs(cur, ponto_id, obs, plan["nota"],
-                            substituir_prefixo=prefixo)
+            for ponto_id in pontos:
+                observacoes[ponto_id] = _anotar_obs(
+                    cur, ponto_id, observacoes[ponto_id], plan["nota"], substituir_prefixo=prefixo)
             mudancas += 1
         else:
             cur.execute("UPDATE PONTO_FISCALIZACAO SET posicao_id=NULL WHERE posicao_id=?", (pid,))
             cur.execute("UPDATE POSICAO_GEOGRAFICA SET qualidade_posicao_id="
                         "(SELECT id FROM QUALIDADE_POSICAO WHERE "
                         "codigo='conflitante') WHERE id=?", (pid,))
-            for ponto_id, obs in pontos:
+            for ponto_id in pontos:
                 texto = "QUARENTENA: %s" % plan["motivo"]
-                _anotar_obs(cur, ponto_id, obs, texto)
+                observacoes[ponto_id] = _anotar_obs(cur, ponto_id, observacoes[ponto_id], texto)
             mudancas += 1
     con.commit()
     return mudancas

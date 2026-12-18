@@ -120,28 +120,81 @@ def _auditoria(ponto):
     return {"ponto_id": ponto["id"], "achados": achados}
 
 
-def _correspondencias(conn, ponto):
-    loc = ponto.get("localizacao") or {}
-    if loc.get("latitude") is None or loc.get("longitude") is None:
-        return {"ponto_id": ponto["id"], "candidatos": [], "observacao": "Sem GPS: use a fila de deduplicacao por identidade de instrumento; nao inferir proximidade."}
-    vizinhos, _ = consultas.buscar_pontos(conn, loc["latitude"], loc["longitude"],
-                                         caminhos.inteiro("governanca", "raio_correspondencia_m"), limite=21)
-    origens = [r["registro_id"] for f in ponto.get("dados_por_fonte", []) for r in f["registros"]][:3]
+def _correspondencias(conn, valor):
+    """Compare só evidências próprias. Uma hipótese de vizinhança não prova outra."""
+    from .leitura_sql import Leitura, agrupar
+    pid = _id(valor, "P-")
+    q = Leitura(conn)
+    publicacao = db.publicacao(conn)
+    consultas._identidades(q, publicacao)
+    raio = caminhos.inteiro("governanca", "raio_correspondencia_m")
+    visibilidade = consultas._visibilidade(publicacao)
+    # Resolva o alvo e os vizinhos com a mesma regra de visibilidade e alias da busca.
+    consultas._resolver_pontos(q, ["p.id=?", *visibilidade], [pid], publicacao, nome="solicitado")
+    q.definir("centro", """
+        SELECT p.id,pos.latitude,pos.longitude FROM solicitado s
+        JOIN PONTO_FISCALIZACAO p ON p.id=s.id LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
+    """)
+    q.incluir("centro", "SELECT * FROM centro", "id latitude longitude")
+    inferidos = consultas._incluir_calibracao(q)
+    lat, lon = "pos.latitude", "pos.longitude"
+    if inferidos:
+        lat, lon = "COALESCE(pos.latitude,inf.lat)", "COALESCE(pos.longitude,inf.lon)"
+    caixa, params = consultas._caixa_relativa(lat, lon, raio)
+    consultas._resolver_pontos(q, [caixa, *visibilidade], params, publicacao,
+                               inferidos=inferidos, com_centro=True)
+    distancia = consultas._distancia(lat, lon, "centro.latitude", "centro.longitude")
+    complemento = "LEFT JOIN inferidos inf ON inf.id=p.id" if inferidos else ""
+    q.definir("distancias", f"""
+        SELECT p.id,{distancia} AS distancia FROM resolvidos r
+        JOIN PONTO_FISCALIZACAO p ON p.id=r.id CROSS JOIN centro
+        LEFT JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id {complemento}
+        WHERE p.id<>centro.id
+    """)
+    q.definir("vizinhos", "SELECT * FROM distancias WHERE distancia<=? ORDER BY distancia,id LIMIT 20", [raio])
+    q.incluir("vizinhos", "SELECT * FROM vizinhos ORDER BY distancia,id", "id distancia")
+    q.definir("membros", """
+        SELECT DISTINCT p.id,COALESCE(m.entidade_id,p.id) AS membro
+        FROM (SELECT id FROM centro UNION SELECT id FROM vizinhos) p
+        LEFT JOIN mapa_ponto i ON i.entidade_id=p.id
+        LEFT JOIN mapa_ponto m ON m.canonico_id=i.canonico_id
+    """)
+    q.definir("fontes_locais", """
+        SELECT v.id,r.id AS registro,f.nome,ROW_NUMBER() OVER (
+            PARTITION BY v.id ORDER BY lower(f.nome),f.id,a.baixado_em DESC,r.id DESC) AS ordem
+        FROM (
+            SELECT m.id,v.registro_id FROM membros m JOIN VINCULO_REGISTRO_PONTO v ON v.ponto_id=m.membro
+            UNION SELECT m.id,v.registro_id FROM membros m JOIN INSTALACAO i ON i.ponto_id=m.membro
+            JOIN VINCULO_REGISTRO_EQUIPAMENTO v ON v.equipamento_id=i.equipamento_id AND v.decisao_id IS NULL
+        ) v JOIN REGISTRO_FONTE r ON r.id=v.registro_id
+        JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+        JOIN FONTE f ON f.id=rf.fonte_id
+    """)
+    q.incluir("fontes_locais", "SELECT DISTINCT id,nome FROM fontes_locais ORDER BY id,nome", "id nome")
+    q.incluir("amostra", "SELECT id,registro FROM fontes_locais WHERE ordem<=3 ORDER BY id,ordem", "id registro")
+    q.definir("alvos", "SELECT DISTINCT registro AS id FROM fontes_locais WHERE ordem<=3")
+    dedup.incluir_atributos(q)
+    linhas = q.executar()
+    if not linhas["centro"]:
+        _erro("Ponto nao encontrado.", 404)
+    centro = linhas["centro"][0]
+    identificador = f"P-{centro['id']}"
+    if centro["latitude"] is None or centro["longitude"] is None:
+        return {"ponto_id": identificador, "candidatos": [], "observacao": "Sem GPS: use a fila de deduplicacao por identidade de instrumento; nao inferir proximidade."}
+    atributos = dedup.montar_atributos(linhas)
+    fontes = agrupar(linhas["fontes_locais"], "id")
+    amostras = agrupar(linhas["amostra"], "id")
     candidatos = []
-    for vizinho in vizinhos:
-        if vizinho["id"] == ponto["id"]:
-            continue
-        outro = _ponto(conn, vizinho["id"])
-        registros = [r["registro_id"] for f in outro.get("dados_por_fonte", []) for r in f["registros"]][:3]
-        comparacoes = [dedup.pontuar(dedup.atributos_registro(conn, a), dedup.atributos_registro(conn, b))
-                       for a in origens for b in registros]
+    for vizinho in linhas["vizinhos"]:
+        comparacoes = [dedup.pontuar(atributos[a["registro"]], atributos[b["registro"]])
+                       for a in amostras[centro["id"]] for b in amostras[vizinho["id"]]]
         fortes = [c for c in comparacoes if not c["bloqueadores"]]
         melhor = max(fortes or comparacoes, key=lambda c: c["score"], default=None)
-        candidatos.append({"id": vizinho["id"], "distancia_metros": vizinho.get("distancia_metros"),
-                           "evidencia": melhor, "fontes": [f["nome"] for f in outro.get("dados_por_fonte", [])],
+        candidatos.append({"id": "P-%d" % vizinho["id"], "distancia_metros": round(vizinho["distancia"], 3),
+                           "evidencia": melhor, "fontes": [f["nome"] for f in fontes[vizinho["id"]]],
                            "encaminhamento": "revisar" if fortes else "inconclusivo_ou_contraditorio"})
     candidatos.sort(key=lambda c: (c["encaminhamento"] != "revisar", -(c["evidencia"] or {}).get("score", 0), c["id"]))
-    return {"ponto_id": ponto["id"], "candidatos": candidatos[:20],
+    return {"ponto_id": identificador, "candidatos": candidatos,
             "observacao": "Proximidade e indicio, nao identidade. Registros oficiais permanecem separados."}
 
 
@@ -309,9 +362,11 @@ def analisar(conn, dados, autor="local"):
         local = _diagnostico(conn, dados.get("execucao_id"))
         entrada, instrucao = local, 'Ordene as acoes por relevancia. Retorne {"ordem":["D1"]}, somente IDs recebidos.'
     else:
-        ponto = _ponto(conn, dados.get("ponto_id"))
-        local = (_correspondencias(conn, ponto) if tarefa == "correspondencias" else
-                 _auditoria(ponto) if tarefa == "auditoria" else resumo_local(ponto))
+        if tarefa == "correspondencias":
+            local = _correspondencias(conn, dados.get("ponto_id"))
+        else:
+            ponto = _ponto(conn, dados.get("ponto_id"))
+            local = _auditoria(ponto) if tarefa == "auditoria" else resumo_local(ponto)
         entrada = local
         instrucao = 'Priorize apenas os IDs de candidatos/fatos/achados recebidos. Retorne {"ordem":["ID"]}. Nao unifique registros nem produza fatos novos.'
     # Arquivos comunitarios brutos podem conter contatos; analisa-os apenas localmente.

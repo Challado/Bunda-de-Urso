@@ -33,32 +33,29 @@ DB_PADRAO = caminhos.banco()
 BASELINE_PADRAO = os.path.join(ROOT, "config", "cobertura_fontes.json")
 MINIMO_PADRAO = os.path.join(ROOT, "config", "cobertura_minima.json")
 
+# O vínculo de menor registro fornece uma única origem por ponto, mesmo
+# após consolidações. Agregue os vínculos antes de juntar os nomes.
 SQL_PONTOS = """
-SELECT p.id AS ponto_id,
-       p.municipio_id AS municipio_id,
-       p.posicao_id   AS posicao_id,
-       (SELECT f.nome
-          FROM VINCULO_REGISTRO_PONTO v
-          JOIN REGISTRO_FONTE r ON r.id = v.registro_id
-          JOIN ARTEFATO_COLETA a ON a.id = r.artefato_id
-          JOIN RECURSO_FONTE rf ON rf.id = a.recurso_id
-          JOIN FONTE f ON f.id = rf.fonte_id
-         WHERE v.ponto_id = p.id LIMIT 1) AS fonte
+WITH primeira AS (
+    SELECT ponto_id,MIN(registro_id) AS registro_id
+    FROM VINCULO_REGISTRO_PONTO GROUP BY ponto_id
+)
+SELECT COALESCE(NULLIF(f.nome,''),'(sem fonte)') AS fonte,COUNT(*) AS pontos,
+       COUNT(p.municipio_id) AS municipio,COUNT(p.posicao_id) AS posicao
 FROM PONTO_FISCALIZACAO p
+LEFT JOIN primeira v ON v.ponto_id=p.id
+LEFT JOIN REGISTRO_FONTE r ON r.id=v.registro_id
+LEFT JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+LEFT JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+LEFT JOIN FONTE f ON f.id=rf.fonte_id
+GROUP BY COALESCE(NULLIF(f.nome,''),'(sem fonte)') ORDER BY fonte
 """
 
 
 def medir(conn):
     """-> {fonte: {pontos, municipio, posicao, pct_municipio, pct_posicao}}."""
-    por = {}
-    for r in conn.execute(SQL_PONTOS):
-        fonte = r["fonte"] or "(sem fonte)"
-        d = por.setdefault(fonte, {"pontos": 0, "municipio": 0, "posicao": 0})
-        d["pontos"] += 1
-        if r["municipio_id"] is not None:
-            d["municipio"] += 1
-        if r["posicao_id"] is not None:
-            d["posicao"] += 1
+    por = {r["fonte"]: {k: r[k] for k in ("pontos", "municipio", "posicao")}
+           for r in conn.execute(SQL_PONTOS)}
     for d in por.values():
         n = d["pontos"] or 1
         d["pct_municipio"] = round(100.0 * d["municipio"] / n, 2)

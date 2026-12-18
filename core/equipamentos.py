@@ -146,7 +146,14 @@ def _compativeis(modelos, a, b):
     return bool((fa and fa == fb) or a["locais"] & b["locais"])
 
 
-def resolver(conn, fonte_id, registro_id, ponto_id, dados):
+def equipamento_resolvido(row, modelos, novo, com_modelo):
+    """Reutilize os modelos que já participaram da decisão de identidade."""
+    if com_modelo:
+        return row["id"], _complementado(modelos, row["modelo_id"], novo)
+    return row["id"]
+
+
+def resolver(conn, fonte_id, registro_id, ponto_id, dados, *, com_modelo=False):
     """Reaproveita apenas um candidato comprovado. Ambíguos ficam separados."""
     if not serie_valida(dados['numero_serie']):
         return None
@@ -175,12 +182,14 @@ def resolver(conn, fonte_id, registro_id, ponto_id, dados):
                     and dados["ano_fabricacao"] != c["ano_fabricacao"])):
             return None
         if (fabricante and fabricante == outro_fabricante) or local in c["locais"]:
-            elegiveis.append(c["id"])
-    return elegiveis[0] if len(elegiveis) == 1 else None
+            elegiveis.append(c)
+    if len(elegiveis) == 1:
+        return equipamento_resolvido(elegiveis[0], modelos, dados["modelo_id"], com_modelo)
+    return None
 
 
 def complementar_cadastro(conn, fonte_id, registro_id, ponto_id, identificador_id,
-                          dados, anterior, local):
+                          dados, anterior, local, *, com_modelo=False):
     """Refina um unico equipamento do mesmo codigo oficial e mesmo local.
 
     Opt-in do conector DNIT. Um cadastro sem serie nao e prova de um segundo
@@ -223,12 +232,12 @@ def complementar_cadastro(conn, fonte_id, registro_id, ponto_id, identificador_i
     # Republicacao mais pobre preserva a relacao instalada conhecida, inclusive
     # quando o Inmetro ja corroborou o instrumento em seu proprio ponto.
     if a and not b:
-        return row["id"] if row["oficial"] else None
+        return equipamento_resolvido(row, modelos, dados["modelo_id"], com_modelo) if row["oficial"] else None
     if any(o["fonte_id"] != fonte_id or o["decisao_id"] is not None for o in origens):
         return None
     if criterios["outros"] or (not a and criterios["laudos"]):
         return None
-    return row["id"]
+    return equipamento_resolvido(row, modelos, dados["modelo_id"], com_modelo)
 
 
 def reconciliar(conn):

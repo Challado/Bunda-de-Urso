@@ -163,9 +163,7 @@ class ColetorDERES(CadastroPublicado):
         valores = ", ".join("(?,?)" for _ in planos)
         with db.transacao(self.conn):
             municipios = {r["codigo_ibge"]: r for r in self.municipios().values()}
-            cadastrados = {r[0] for r in self.conn.execute(
-                "SELECT codigo_ibge FROM MUNICIPIO WHERE uf_sigla=?", (self.UF,))}
-            for codigo in sorted({codigo for codigo, _ in planos} - cadastrados):
+            for codigo in sorted({codigo for codigo, _ in planos}):
                 self.conn.execute("INSERT OR IGNORE INTO MUNICIPIO (codigo_ibge, uf_sigla, nome) VALUES (?,?,?)",
                                   (codigo, self.UF, municipios[codigo]["nome"]))
             atualizados = self.conn.execute(f"""

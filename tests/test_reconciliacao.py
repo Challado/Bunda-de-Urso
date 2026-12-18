@@ -140,6 +140,16 @@ class TestReconciliacao(BaseDedup):
         with self.assertRaisesRegex(ValueError, "autor"):
             dedup.decidir(self.con, self.candidato(), "unificar", "", "Prova", escopo="ponto")
 
+    def test_revisar_sem_escopo_nao_fixa_entidades(self):
+        self.preparar()
+        did = dedup.decidir(self.con, self.candidato(), "revisar", "revisor", "Checar evidência")
+        self.assertEqual(tuple(self.con.execute(
+            "SELECT decisao,escopo FROM DECISAO_DUPLICIDADE WHERE id=?", (did,)).fetchone()),
+            ("revisar", None))
+        for tipo in ("PONTO", "EQUIPAMENTO"):
+            self.assertEqual(db.scalar(self.con, f"SELECT count(*) FROM DECISAO_DUPLICIDADE_{tipo} "
+                                       "WHERE decisao_id=?", (did,)), 0)
+
     def test_nova_decisao_exige_reversao_da_anterior(self):
         self.preparar()
         self.unificar()

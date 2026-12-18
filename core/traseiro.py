@@ -171,15 +171,15 @@ def autenticar(environ):
         erro(503, "desativado", "TRASEIRO DE URSO desativado nesta instancia.")
 
 
-def _capacidades(conn,ident,doc):
+def _capacidades(conn,ident,doc,antigos):
     novos=set(doc['capacidades']['tipos_evento'])
-    antigos={r[0] for r in conn.execute('SELECT tipo FROM INTERCAMBIO_TIPO_INSTANCIA WHERE instancia_uuid=?',(ident,))}
     if novos!=antigos:
         conn.execute('DELETE FROM INTERCAMBIO_TIPO_INSTANCIA WHERE instancia_uuid=?',(ident,))
         conn.executemany('INSERT INTO INTERCAMBIO_TIPO_INSTANCIA(instancia_uuid,tipo) VALUES(?,?)',[(ident,t) for t in sorted(novos)])
         if novos-antigos:
             conn.execute('UPDATE TRASEIRO_INSTANCIA SET cursor_saida=0 WHERE uuid=?',(ident,))
-    conn.execute('UPDATE TRASEIRO_INSTANCIA SET aplicacao=? WHERE uuid=?',(doc['aplicacao'],ident))
+    return dict(conn.execute("UPDATE TRASEIRO_INSTANCIA SET aplicacao=? WHERE uuid=? RETURNING *",
+                             (doc["aplicacao"], ident)).fetchone())
 
 def tipos_par(conn,ident):
     return {r[0] for r in conn.execute('SELECT tipo FROM INTERCAMBIO_TIPO_INSTANCIA WHERE instancia_uuid=?',(ident,))}
@@ -199,39 +199,66 @@ def registrar_instancia(conn,doc):
         erro(422,'nome_invalido','Nome da instancia deve ter 1 a 120 caracteres.')
     if ident==local['uuid'] or endereco==local['api_url']:
         erro(409,'instancia_local','Nao cadastre a propria instancia como par.')
-    row=conn.execute('SELECT * FROM TRASEIRO_INSTANCIA WHERE uuid=? OR api_url=?',(ident,endereco)).fetchone()
-    if row is not None:
+    linhas = conn.execute("""
+        SELECT i.uuid,i.api_url,i.estado,t.tipo,c.total FROM (SELECT COUNT(*) AS total FROM TRASEIRO_INSTANCIA) c
+        LEFT JOIN TRASEIRO_INSTANCIA i ON i.uuid=? OR i.api_url=?
+        LEFT JOIN INTERCAMBIO_TIPO_INSTANCIA t ON t.instancia_uuid=i.uuid
+    """, (ident, endereco)).fetchall()
+    row = linhas[0]
+    if row["uuid"] is not None:
         if row['uuid']!=ident or row['api_url']!=endereco:
             erro(409,'identidade_conflitante','URL e UUID pertencem a outra identidade; revise o cadastro local.')
         if row['estado']=='bloqueado':
             erro(403,'instancia_bloqueada','Instancia bloqueada pelo administrador local.')
         conn.execute("UPDATE TRASEIRO_INSTANCIA SET nome=?,intervalo_segundos=?,lote=?,max_bytes=?,parada_anunciada=?,anuncio_id=?,pausa_inicio=?,pausa_fim=?,estado=CASE WHEN estado='pausado' AND ?=0 THEN 'ativo' ELSE estado END WHERE uuid=?",
             (nome.strip(),info['intervalo_segundos'],info['lote'],info['max_bytes'],int(info['parada_programada']),info['anuncio_id'],inicio,fim,int(info['parada_programada']),ident))
-        _capacidades(conn,ident,doc)
+        atual = _capacidades(conn, ident, doc, {r["tipo"] for r in linhas if r["tipo"]})
         conn.commit()
-        return dict(conn.execute('SELECT * FROM TRASEIRO_INSTANCIA WHERE uuid=?',(ident,)).fetchone())
-    if dbmod.scalar(conn,'SELECT COUNT(*) FROM TRASEIRO_INSTANCIA')>=numero('max_instancias'):
+        return atual
+    if row["total"] >= numero('max_instancias'):
         erro(429,'limite_instancias','Limite de instancias da rede atingido.')
     conn.execute('INSERT INTO TRASEIRO_INSTANCIA(uuid,api_url,nome,criado_em) VALUES(?,?,?,?)',(ident,endereco,nome.strip(),agora()))
     conn.execute('UPDATE TRASEIRO_INSTANCIA SET intervalo_segundos=?,lote=?,max_bytes=?,parada_anunciada=?,anuncio_id=?,pausa_inicio=?,pausa_fim=? WHERE uuid=?',
         (info['intervalo_segundos'],info['lote'],info['max_bytes'],int(info['parada_programada']),info['anuncio_id'],inicio,fim,ident))
-    _capacidades(conn,ident,doc)
+    atual = _capacidades(conn, ident, doc, set())
     conn.commit()
-    return dict(conn.execute('SELECT * FROM TRASEIRO_INSTANCIA WHERE uuid=?',(ident,)).fetchone())
+    return atual
 
-def instancias_publicas(conn,max_bytes=None):
-    saida=[]; tamanho=0
-    rows=conn.execute("SELECT * FROM TRASEIRO_INSTANCIA WHERE estado IN ('ativo','pausado') ORDER BY uuid LIMIT ?",(numero('max_instancias'),)).fetchall()
-    if rows:
-        offset=int(datetime.datetime.now(datetime.timezone.utc).timestamp())//max(1,numero('intervalo_segundos'))%len(rows)
-        rows=rows[offset:]+rows[:offset]
+
+def _incluir_instancias(q):
+    q.definir("pares", """SELECT * FROM TRASEIRO_INSTANCIA
+        WHERE estado IN ('ativo','pausado') ORDER BY uuid LIMIT ?""", [numero("max_instancias")])
+    turno = int(datetime.datetime.now(datetime.timezone.utc).timestamp()) // max(1, numero("intervalo_segundos"))
+    q.incluir("pares", """
+        SELECT * FROM (SELECT p.*,ROW_NUMBER() OVER (ORDER BY uuid) AS ordem,COUNT(*) OVER () AS n
+                       FROM pares p) lista
+        ORDER BY CASE WHEN ordem > (? % n) THEN 0 ELSE 1 END,ordem
+    """, "uuid nome api_url aplicacao intervalo_segundos lote max_bytes parada_anunciada pausa_inicio pausa_fim anuncio_id",
+        [turno])
+    q.incluir("capacidades", """SELECT instancia_uuid,tipo FROM INTERCAMBIO_TIPO_INSTANCIA
+              WHERE instancia_uuid IN (SELECT uuid FROM pares) ORDER BY instancia_uuid,tipo""", "instancia_uuid tipo")
+
+
+def instancias_publicas(conn, max_bytes=None):
+    from .leitura_sql import Leitura
+    q = Leitura(conn)
+    _incluir_instancias(q)
+    return _instancias(q.executar(), max_bytes)
+
+
+def _instancias(linhas, max_bytes):
+    from .leitura_sql import agrupar
+    tipos = agrupar(linhas["capacidades"], "instancia_uuid")
+    saida = []
+    tamanho = 0
+    rows = linhas["pares"]
     for row in rows:
         saida.append({k:row[k] for k in ('uuid','nome','api_url','aplicacao')})
         agora_=datetime.datetime.now(datetime.timezone.utc)
         segundos=lambda t:max(0,math.ceil((datetime.datetime.fromisoformat(t)-agora_).total_seconds())) if t else 0
         fim=segundos(row['pausa_fim'])
         ativa=bool(row['parada_anunciada'] and (not row['pausa_fim'] or fim>0))
-        saida[-1].update(protocolo=PROTOCOLO,capacidades={'tipos_evento':sorted(tipos_par(conn,row['uuid']))},configuracao={
+        saida[-1].update(protocolo=PROTOCOLO,capacidades={'tipos_evento':[r['tipo'] for r in tipos[row['uuid']]]},configuracao={
             **{k:row[k] for k in ('intervalo_segundos','lote','max_bytes')},
             'parada_programada':ativa,'parar_em_segundos':segundos(row['pausa_inicio']) if ativa else 0,
             'retornar_em_segundos':fim if ativa else 0,'anuncio_id':row['anuncio_id'] if ativa else None})
@@ -300,16 +327,61 @@ def validar_evento(doc):
 def _envelope(row):
     return {k:json.loads(row[k]) if k=='documento' else row[k] for k in ('uuid','origem','tipo','chave','revisao','acao','documento')}
 
-def _catalogar(conn,seq,doc):
-    tabela='TRASEIRO_CADASTRO' if doc['tipo']==TIPO_RADAR else 'TRASEIRO_FONTE'
-    antigo=conn.execute('SELECT c.*,e.revisao FROM '+tabela+' c LEFT JOIN TRASEIRO_EVENTO e ON e.seq=c.evento_id WHERE e.origem=? AND e.chave=?',(doc['origem'],doc['chave'])).fetchone()
-    if antigo is not None and antigo['revisao']>=doc['revisao']:
-        return
+def _chave(doc):
+    return doc["origem"], doc["tipo"], doc["chave"]
+
+
+def _estado_eventos(conn, docs):
+    """Pegue eventos conhecidos, revisões catalogadas e fila no mesmo snapshot."""
+    from .leitura_sql import Leitura
+    q = Leitura(conn)
+    campos = ("uuid", "origem", "tipo", "chave", "revisao")
+    entrada = [{k: doc.get(k) for k in campos} for doc in docs]
+    sql = ("SELECT * FROM json_to_recordset(CAST(? AS json)) AS t(uuid text,origem text,tipo text,chave text,revisao bigint)"
+           if q.postgres else "SELECT " + ",".join(f"json_extract(value,'$.{k}') AS {k}"
+                for k in campos) + " FROM json_each(?)")
+    q.definir("entrada", sql, [json_doc(entrada)])
+    # Só carregue o documento se for a revisão pedida, a última para
+    # publicação local ou a que ainda está em um dos dois catálogos.
+    q.definir("anteriores", """
+        SELECT e.seq FROM entrada i JOIN TRASEIRO_EVENTO e ON e.uuid=i.uuid
+        UNION SELECT e.seq FROM entrada i JOIN TRASEIRO_EVENTO e
+                ON e.origem=i.origem AND e.tipo=i.tipo AND e.chave=i.chave
+                LEFT JOIN TRASEIRO_CADASTRO c ON c.evento_id=e.seq
+                LEFT JOIN TRASEIRO_FONTE f ON f.evento_id=e.seq
+                WHERE c.id IS NOT NULL OR f.id IS NOT NULL OR e.revisao=i.revisao
+                   OR (i.revisao IS NULL AND e.revisao=(
+                       SELECT MAX(u.revisao) FROM TRASEIRO_EVENTO u
+                       WHERE u.origem=i.origem AND u.tipo=i.tipo AND u.chave=i.chave))
+    """)
+    q.incluir("eventos", """
+        SELECT e.*,COALESCE(c.id,f.id) AS catalogo,c.estado FROM anteriores a
+        JOIN TRASEIRO_EVENTO e ON e.seq=a.seq
+        LEFT JOIN TRASEIRO_CADASTRO c ON c.evento_id=e.seq
+        LEFT JOIN TRASEIRO_FONTE f ON f.evento_id=e.seq ORDER BY e.revisao
+    """, "seq uuid origem tipo chave revisao acao documento catalogo estado")
+    q.incluir("fila", "SELECT COUNT(*) AS n FROM TRASEIRO_CADASTRO WHERE estado='pendente'", "n")
+    linhas = q.executar()
+    catalogo = {_chave(r): r for r in linhas["eventos"] if r["catalogo"] is not None}
+    return linhas["eventos"], catalogo, linhas["fila"][0]["n"]
+
+
+def _catalogar(conn, seq, doc, catalogo):
+    radar = doc["tipo"] == TIPO_RADAR
+    tabela = "TRASEIRO_CADASTRO" if radar else "TRASEIRO_FONTE"
+    chave = _chave(doc)
+    antigo = catalogo.get(chave)
+    if antigo and antigo["revisao"] >= doc["revisao"]:
+        return 0
     if antigo is None:
-        conn.execute('INSERT INTO '+tabela+'(evento_id) VALUES(?)',(seq,))
+        ident = dbmod.inserir_id(conn, f"INSERT INTO {tabela}(evento_id) VALUES(?)", (seq,))
     else:
-        campo="estado='pendente'" if doc['tipo']==TIPO_RADAR else 'ativo=0'
-        conn.execute('UPDATE '+tabela+' SET evento_id=?, '+campo+' WHERE id=?',(seq,antigo['id']))
+        ident = antigo["catalogo"]
+        campo = "estado='pendente'" if radar else "ativo=0"
+        conn.execute(f"UPDATE {tabela} SET evento_id=?, {campo} WHERE id=?", (seq, ident))
+    catalogo[chave] = {"catalogo": ident, "revisao": doc["revisao"], "estado": "pendente" if radar else None}
+    return int(radar and (not antigo or antigo["estado"] != "pendente"))
+
 
 @gravacao
 def receber(conn,eventos,via):
@@ -318,19 +390,25 @@ def receber(conn,eventos,via):
     docs=[validar_evento(e) for e in eventos]; local=identidade(conn)['uuid']; novos=0
     conn.execute('SAVEPOINT traseiro_receber')
     try:
+        eventos_atuais, catalogo, pendentes = _estado_eventos(conn, docs)
+        uuids = {r["uuid"]: _envelope(r) for r in eventos_atuais}
+        revisoes = {(_chave(r), r["revisao"]): uuids[r["uuid"]] for r in eventos_atuais}
         for doc in docs:
-            existente=conn.execute('SELECT * FROM TRASEIRO_EVENTO WHERE uuid=? OR (origem=? AND tipo=? AND chave=? AND revisao=?)',(doc['uuid'],doc['origem'],doc['tipo'],doc['chave'],doc['revisao'])).fetchone()
+            chave = (_chave(doc), doc["revisao"])
+            existente = uuids.get(doc["uuid"]) or revisoes.get(chave)
             if existente is not None:
-                if _envelope(existente)!=doc:
+                if existente != doc:
                     erro(409,'evento_conflitante','Evento/revisao imutavel com conteudo divergente.')
                 continue
             if doc['origem']==local:
                 erro(409,'origem_local','Um par nao cria revisoes em nome desta instancia.')
-            if doc['tipo']==TIPO_RADAR and dbmod.scalar(conn,"SELECT COUNT(*) FROM TRASEIRO_CADASTRO WHERE estado='pendente'")>=numero('max_pendentes'):
+            if doc['tipo']==TIPO_RADAR and pendentes>=numero('max_pendentes'):
                 erro(429,'fila_cheia','Fila mesh cheia; o remetente deve tentar depois.')
             texto=json_doc(doc['documento'])
             seq=dbmod.insert(conn,'TRASEIRO_EVENTO',{**{k:doc[k] for k in ('uuid','origem','tipo','chave','revisao','acao')},'documento':texto,'recebido_via':via,'recebido_em':agora()})
-            _catalogar(conn,seq,doc); novos+=1
+            pendentes += _catalogar(conn, seq, doc, catalogo)
+            uuids[doc["uuid"]] = revisoes[chave] = doc
+            novos += 1
         conn.execute('RELEASE traseiro_receber'); conn.commit()
     except Exception:
         conn.execute('ROLLBACK TO traseiro_receber'); conn.execute('RELEASE traseiro_receber')
@@ -355,35 +433,61 @@ def publicar(conn,tipo,chave,documento,acao='publicar',catalogar=True, *, _orige
         conn.commit()
         return
     local=identidade(conn)['uuid']
-    anterior=conn.execute('SELECT * FROM TRASEIRO_EVENTO WHERE origem=? AND tipo=? AND chave=? ORDER BY revisao DESC LIMIT 1',(local,tipo,chave)).fetchone()
+    eventos, catalogo, pendentes = _estado_eventos(conn, [
+        {"uuid": "", "origem": local, "tipo": tipo, "chave": chave}])
+    anterior = eventos[-1] if eventos else None
     if anterior and anterior['acao']==acao and json.loads(anterior['documento'])==documento:
         return anterior['seq']
-    if catalogar and tipo==TIPO_RADAR and not dbmod.scalar(conn,'SELECT 1 FROM TRASEIRO_CADASTRO c JOIN TRASEIRO_EVENTO e ON e.seq=c.evento_id WHERE e.origem=? AND e.chave=?',(local,chave)) and dbmod.scalar(conn,"SELECT COUNT(*) FROM TRASEIRO_CADASTRO WHERE estado='pendente'")>=numero('max_pendentes'):
+    if catalogar and tipo == TIPO_RADAR and (local, tipo, chave) not in catalogo and pendentes >= numero('max_pendentes'):
         erro(429,'fila_cheia','Fila mesh cheia; coleta ensinada sera retomada depois.')
     doc=validar_evento({'uuid':str(uuid.uuid4()),'origem':local,'tipo':tipo,'chave':chave,'revisao':anterior['revisao']+1 if anterior else 1,'acao':acao,'documento':documento})
     texto=json_doc(documento)
     seq=dbmod.insert(conn,'TRASEIRO_EVENTO',{**{k:doc[k] for k in ('uuid','origem','tipo','chave','revisao','acao')},'documento':texto,'recebido_em':agora()})
     if catalogar:
-        _catalogar(conn,seq,doc)
+        _catalogar(conn, seq, doc, catalogo)
     conn.commit()
     return seq
 
-def pagina(conn,depois=0,limite=None,max_bytes=None,tipos=None):
+def pagina(conn,depois=0,limite=None,max_bytes=None,tipos=None, *, par=None, orcamento_catalogo=None):
     if type(depois) is not int or depois<0 or (limite is not None and (type(limite) is not int or limite<0)):
         erro(422,'cursor_invalido','Cursor e limite devem ser inteiros não negativos.')
     teto = numero('lote') if limite is None else min(numero('lote'), limite)
-    candidatos=conn.execute("""SELECT e.*, (SELECT MAX(seq) FROM TRASEIRO_EVENTO) AS ultimo
-        FROM TRASEIRO_EVENTO e WHERE e.seq>? ORDER BY e.seq""" + (" LIMIT ?" if teto else ""),
-        (depois,teto) if teto else (depois,))
-    rows=[]; tamanho=0
-    for row in candidatos:
-        n=len(json_doc(_envelope(row)).encode())+1
-        if tamanho+n>min(max_bytes or numero('max_bytes'),numero('max_bytes'))-8192:
-            if not rows:
+    from .leitura_sql import Leitura
+    q = Leitura(conn)
+    q.definir("lote_eventos", "SELECT * FROM TRASEIRO_EVENTO WHERE seq>? ORDER BY seq"
+              + (" LIMIT ?" if teto else ""), [depois, teto] if teto else [depois])
+    if par is not None:
+        q.definir("tipos", "SELECT tipo AS id FROM INTERCAMBIO_TIPO_INSTANCIA WHERE instancia_uuid=?", [par])
+    elif tipos is not None:
+        q.definir("tipos", *dbmod.entrada_ids(conn, tipos or [""]))
+    filtro = "WHERE tipo IN (SELECT id FROM tipos)" if par is not None or tipos is not None else ""
+    q.incluir("eventos", f"SELECT * FROM lote_eventos {filtro} ORDER BY seq",
+              "seq uuid origem tipo chave revisao acao documento")
+    # Um tipo não negociado também consome uma posição no cursor original.
+    q.incluir("controle", """SELECT MAX(seq) AS fim,(SELECT MAX(seq) FROM TRASEIRO_EVENTO) AS ultimo
+                              FROM lote_eventos""", "fim ultimo")
+    if orcamento_catalogo is not None:
+        _incluir_instancias(q)
+    linhas = q.executar()
+    controle = linhas["controle"][0]
+    cursor = controle["fim"] or depois
+    eventos, tamanho = [], 0
+    for row in linhas["eventos"]:
+        evento = _envelope(row)
+        n = len(json_doc(evento).encode()) + 1
+        if tamanho + n > min(max_bytes or numero("max_bytes"), numero("max_bytes")) - 8192:
+            if not eventos:
                 erro(413,'limite_remoto_pequeno','Um evento nao cabe no limite de bytes negociado.')
+            cursor = anterior
             break
-        rows.append(row); tamanho+=n
-    return {'eventos':[_envelope(r) for r in rows if tipos is None or r['tipo'] in tipos],'cursor':rows[-1]['seq'] if rows else depois,'mais':bool(rows and rows[-1]['seq'] < rows[-1]['ultimo'])}
+        eventos.append(evento)
+        tamanho += n
+        anterior = row["seq"]
+    resultado = {"eventos": eventos, "cursor": cursor, "mais": cursor < (controle["ultimo"] or 0)}
+    if orcamento_catalogo is not None:
+        resultado["instancias"] = _instancias(linhas, orcamento_catalogo)
+    return resultado
+
 
 def exportar_pontos(conn):
     from . import consultas

@@ -278,10 +278,12 @@ def seed_dominios(conn):
     catalogos = [("UF", "sigla", "nome", _domains.UFS)]
     catalogos.extend((tabela, "codigo", COLUNA_TEXTO_DOMINIO.get(tabela, "descricao"), itens)
                     for tabela, itens in _domains.DOMINIOS.items())
+    # Evite consumir a sequência de um domínio já cadastrado ao reaplicar.
+    sql = " UNION ALL ".join(f"SELECT '{tabela}', {chave} FROM {tabela}" for tabela, chave, _, _ in catalogos)
+    cadastrados = set(map(tuple, conn.execute(sql)))
     for tabela, chave, texto, itens in catalogos:
-        existentes = {linha[0] for linha in conn.execute(f"SELECT {chave} FROM {tabela}")}
         for codigo, descricao in itens:
-            if codigo not in existentes:
+            if (tabela, codigo) not in cadastrados:
                 conn.execute(f"INSERT INTO {tabela} ({chave}, {texto}) VALUES (?, ?) ON CONFLICT DO NOTHING",
                              (codigo, descricao))
     conn.commit()
@@ -467,14 +469,15 @@ def anonimizar_espelho_sqlite(conn):
 
     conn.create_function("anonimizar_payload", 1, anonimizar_payload, deterministic=True)
     with transacao(conn):
-        if tabela_existe(conn, "PAYLOAD_FONTE"):
+        tabelas = {r[0] for r in conn.execute("SELECT upper(name) FROM sqlite_master WHERE type='table'")}
+        if "PAYLOAD_FONTE" in tabelas:
             conn.execute("UPDATE PAYLOAD_FONTE AS p SET payload_original=anonimizar_payload(payload_original) WHERE "
                          + PAYLOAD_PRIVADO_ESPELHO.format(prefixo=""))
         for tabela in SEM_LINHAS_ESPELHO:
-            if tabela_existe(conn, tabela):
+            if tabela.upper() in tabelas:
                 conn.execute(f"DELETE FROM {tabela}")
         for tabela, campos in CAMPOS_PRIVADOS_ESPELHO.items():
-            if tabela_existe(conn, tabela):
+            if tabela.upper() in tabelas:
                 atribuicoes = ", ".join(f"{campo}={valor}" for campo, valor in campos.items())
                 conn.execute(f"UPDATE {tabela} SET {atribuicoes}")
         verificar_integridade(conn)
@@ -619,11 +622,12 @@ def inserir_documentos(conn, artefato_id, documentos):
             ("bigint", "integer", "text", "text", "text"),
             [(artefato_id, i, identificador, h, "documental")
              for i, (identificador, h, _) in enumerate(lote, inicio)])
-        gravados = conn.execute("""
-            SELECT r.identificador_na_fonte, r.hash_registro, p.payload_original
-            FROM REGISTRO_FONTE r JOIN PAYLOAD_FONTE p ON p.hash_registro=r.hash_registro
-            WHERE r.artefato_id=? AND r.numero_ordem>=? AND r.numero_ordem<?
-              AND r.status_validacao='documental' ORDER BY r.numero_ordem
-        """, (artefato_id, inicio, inicio + len(lote)))
-        if [tuple(r) for r in gravados] != lote:
-            raise ErroIntegridade("Os documentos gravados divergem dos registros da fonte.")
+    gravados = conn.execute("""
+        SELECT r.identificador_na_fonte, r.hash_registro, p.payload_original
+        FROM REGISTRO_FONTE r JOIN PAYLOAD_FONTE p ON p.hash_registro=r.hash_registro
+        WHERE r.artefato_id=? AND r.numero_ordem>=0 AND r.numero_ordem<?
+          AND r.status_validacao='documental' ORDER BY r.numero_ordem
+    """, (artefato_id, len(documentos)))
+    from itertools import zip_longest
+    if any(atual != esperado for atual, esperado in zip_longest(map(tuple, gravados), documentos)):
+        raise ErroIntegridade("Os documentos gravados divergem dos registros da fonte.")

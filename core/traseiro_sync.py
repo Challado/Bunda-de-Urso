@@ -126,7 +126,7 @@ def sincronizar_par(conn,par,local,api=None):
     conhecido=par is not None
     if conhecido:
         conn.execute('UPDATE TRASEIRO_INSTANCIA SET ultima_tentativa=? WHERE uuid=?',(tr.agora(),par['uuid'])); conn.commit()
-        lote=tr.pagina(conn,par['cursor_saida'],min(tr.numero('lote'),par['lote']),max_bytes=par['max_bytes'],tipos=tr.tipos_par(conn,par['uuid']))
+        lote=tr.pagina(conn,par['cursor_saida'],min(tr.numero('lote'),par['lote']),max_bytes=par['max_bytes'],par=par['uuid'])
     else:
         lote={'eventos':[],'cursor':0}
     resposta=requisitar(api,local,{'eventos':lote['eventos'],'depois':par['cursor_entrada'] if conhecido else 0,'limite':tr.numero('lote')})
@@ -153,12 +153,14 @@ def sincronizar_par(conn,par,local,api=None):
     pares=resposta.get('instancias',[])
     if not isinstance(pares,list) or len(pares)>tr.numero('max_instancias'):
         raise ValueError('Catalogo remoto invalido.')
+    conhecidos = {v for row in conn.execute("SELECT uuid,api_url FROM TRASEIRO_INSTANCIA") for v in row}
     for novo in pares:
         if isinstance(novo,dict) and novo.get('uuid')!=local['uuid']:
             try:
-                if dbmod.scalar(conn,'SELECT 1 FROM TRASEIRO_INSTANCIA WHERE uuid=? OR api_url=?',(novo.get('uuid'),novo.get('api_url'))):
-                    continue  # Limites/pausas de par conhecido so mudam em contato direto.
-                tr.registrar_instancia(conn,novo)
+                if str(novo.get("uuid")) in conhecidos or str(novo.get("api_url")) in conhecidos:
+                    continue  # Limites/pausas de par conhecido só mudam em contato direto.
+                descoberto = tr.registrar_instancia(conn, novo)
+                conhecidos.update((descoberto["uuid"], descoberto["api_url"]))
             except tr.gov.GovernancaError as exc:
                 atualizacoes.evento('traseiro.descoberta_recusada',codigo=exc.codigo)
     contato(conn,ident)
@@ -198,10 +200,32 @@ def coletar_fonte(conn,row):
     return recebidos
 
 
-def _vencida(texto,intervalo):
-    if not texto:
-        return True
-    return (datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(texto)).total_seconds()>=intervalo
+def _fontes_vencidas(conn):
+    if dbmod.e_postgres(conn):
+        intervalo = "CAST(CAST(e.documento AS json)->>'intervalo_segundos' AS INTEGER)"
+        ultima = "EXTRACT(EPOCH FROM CAST(NULLIF(f.ultima_tentativa,'') AS timestamptz))"
+    else:
+        intervalo = "json_extract(e.documento,'$.intervalo_segundos')"
+        ultima = "(julianday(f.ultima_tentativa) - 2440587.5)*86400"
+    return conn.execute(f"""
+        SELECT f.*,e.documento FROM TRASEIRO_FONTE f JOIN TRASEIRO_EVENTO e ON e.seq=f.evento_id
+        WHERE ativo=1 AND (NULLIF(f.ultima_tentativa,'') IS NULL OR ? - {ultima} >= COALESCE({intervalo},86400))
+        ORDER BY COALESCE(f.ultima_tentativa,''),f.id LIMIT ?
+    """, (datetime.datetime.now(datetime.timezone.utc).timestamp(), tr.numero("fontes_por_tick"))).fetchall()
+
+
+def _pares_vencidos(conn, vagas):
+    # As datas do protocolo são ISO-8601 UTC. Inativos respeitam também
+    # a janela de sondagem local, mesmo se o par aceitar contatos mais cedo.
+    ultima = ("EXTRACT(EPOCH FROM CAST(NULLIF(ultima_tentativa,'') AS timestamptz))"
+              if dbmod.e_postgres(conn) else "(julianday(ultima_tentativa) - 2440587.5)*86400")
+    return conn.execute(f"""
+        SELECT * FROM TRASEIRO_INSTANCIA WHERE estado IN ('ativo','inativo')
+          AND (NULLIF(ultima_tentativa,'') IS NULL OR ? - {ultima} >=
+            CASE WHEN estado='inativo' AND intervalo_segundos<? THEN ? ELSE intervalo_segundos END)
+        ORDER BY COALESCE(ultima_tentativa,''),uuid LIMIT ?
+    """, (datetime.datetime.now(datetime.timezone.utc).timestamp(), tr.numero("sondagem_segundos"),
+          tr.numero("sondagem_segundos"), vagas)).fetchall()
 
 
 @operacao_local
@@ -226,30 +250,26 @@ def executar(conn):
         with atualizacoes.acompanhar('traseiro') as registro:
             relatorio={'estado':'ok','exportados':tr.exportar_pontos(conn),'instancias':[],'fontes':[],'erros':[]}
             inativar_vencidas(conn)
+            conhecidos = {r[0] for r in conn.execute("SELECT api_url FROM TRASEIRO_INSTANCIA")}
             feitos=0
             for api in filter(None,(s.strip() for s in caminhos.valor('traseiro','pares')[0].split(','))):
                 if feitos>=tr.numero('pares_por_tick'):
                     break
                 try:
                     api=tr.url_publica(api,api=True)
-                    if api==local['api_url'] or dbmod.scalar(conn,'SELECT 1 FROM TRASEIRO_INSTANCIA WHERE api_url=?',(api,)):
+                    if api==local['api_url'] or api in conhecidos:
                         continue
                     feitos+=1
                     local=tr.identidade(conn)
                     if tr.pausada(local['configuracao']):
                         break
                     relatorio['instancias'].append(sincronizar_par(conn,None,local,api=api))
+                    conhecidos.add(api)
                 except Exception as exc:
                     relatorio['erros'].append({'etapa':'descoberta','url':api,'erro':str(exc)})
             inativar_vencidas(conn)
-            rows=conn.execute("SELECT * FROM TRASEIRO_INSTANCIA WHERE estado IN ('ativo','inativo') ORDER BY COALESCE(ultima_tentativa,''),uuid").fetchall()
+            rows = _pares_vencidos(conn, max(0, tr.numero('pares_por_tick') - feitos))
             for r in rows:
-                if feitos>=tr.numero('pares_por_tick'):
-                    break
-                intervalo=max(r['intervalo_segundos'],tr.numero('sondagem_segundos')) if r['estado']=='inativo' else r['intervalo_segundos']
-                # Mesmo --forcar respeita o intervalo anunciado pelo servidor.
-                if not _vencida(r['ultima_tentativa'],intervalo):
-                    continue
                 feitos+=1
                 try:
                     local=tr.identidade(conn)
@@ -259,14 +279,11 @@ def executar(conn):
                 except Exception as exc:
                     falha(conn,r['uuid'],exc)
                     relatorio['erros'].append({'etapa':'sincronizacao','instancia':r['uuid'],'erro':str(exc)})
-            fontes_feitas=0
-            for registro_fonte in conn.execute("SELECT f.*,e.documento FROM TRASEIRO_FONTE f LEFT JOIN TRASEIRO_EVENTO e ON e.seq=f.evento_id WHERE ativo=1 ORDER BY COALESCE(ultima_tentativa,''),f.id"):
-                if fontes_feitas>=tr.numero('fontes_por_tick') or tr.pausada(tr.identidade(conn)['configuracao']):
+            for registro_fonte in _fontes_vencidas(conn):
+                if tr.pausada(tr.identidade(conn)['configuracao']):
                     break
-                row=dict(registro_fonte); row['documento']=json.loads(row['documento'])
-                if not _vencida(row['ultima_tentativa'],row['documento'].get('intervalo_segundos',86400)):
-                    continue
-                fontes_feitas+=1
+                row = dict(registro_fonte)
+                row['documento'] = json.loads(row['documento'])
                 try:
                     relatorio['fontes'].append({'id':row['id'],'recebidos':coletar_fonte(conn,row)})
                 except Exception as exc:

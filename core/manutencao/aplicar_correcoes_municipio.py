@@ -64,12 +64,11 @@ def main(argv=None):
     except sqlite3.Error:                                   # pragma: no cover
         pass
     try:
-        antes = contar(conn, "SELECT COUNT(*) FROM PONTO_FISCALIZACAO "
-                             "WHERE municipio_id IS NOT NULL")
+        contagem = {}
         correcoes = corr.carregar_correcoes(args.csv)
-        est = corr.aplicar_correcoes(conn, correcoes, dry_run=args.dry_run)
-        depois = contar(conn, "SELECT COUNT(*) FROM PONTO_FISCALIZACAO "
-                              "WHERE municipio_id IS NOT NULL")
+        est = corr.aplicar_correcoes(conn, correcoes, dry_run=args.dry_run, contagem=contagem)
+        antes = contagem["antes"]
+        depois = antes if args.dry_run else contar(conn, "SELECT COUNT(municipio_id) FROM PONTO_FISCALIZACAO")
         via_uf = 0
         if not args.dry_run and not args.sem_via_uf:
             via_uf = corr.resolver_via_uf(conn)

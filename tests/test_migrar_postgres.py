@@ -171,6 +171,36 @@ class MigrarPostgresTest(unittest.TestCase):
             self.assertEqual([(p["id"], p["verificacao_status"]) for p in fila],
                              [(bundita["cadastros"][0]["id"], "nao_verificado")])
 
+    def test_auditoria_uma_leitura_no_postgres(self):
+        from psycopg.conninfo import conninfo_to_dict
+        from core import postgres_runtime
+        from tests.test_auditoria_sql import preparar, conferir
+
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        for quantidade in (2, 24):
+            with closing(db.connect_sqlite(":memory:")) as origem:
+                governanca.garantir_esquema(origem)
+                ids = preparar(origem, quantidade)
+                importar(origem, self.pg, self.esquema, recriar=quantidade > 2)
+            with closing(postgres_runtime.conectar(db.connect_postgres, leitura=True, opcoes=opcoes)) as conn:
+                def medir(funcao, args, kwargs):
+                    # Intercepte também chamadas via conn.cursor().execute(...).
+                    comandos = []
+                    executar = conn.cursor_factory.execute
+
+                    def contar(cursor, sql, params=None, **opcoes):
+                        comandos.append((sql, params))
+                        return executar(cursor, sql, params, **opcoes)
+
+                    with patch.object(conn.cursor_factory, "execute", contar):
+                        resultado = funcao(conn, *args, **kwargs)
+                    self.assertEqual(len(comandos), 1, [str(c[0])[:90] for c in comandos])
+                    sql, params = comandos[0]
+                    self.assertTrue(conn.execute("EXPLAIN " + sql, params).fetchall())
+                    return resultado
+
+                conferir(self, conn, ids, quantidade, medir)
+
     def test_detalhe_de_ponto_equipamentos_em_lote_no_postgres(self):
         from psycopg.conninfo import conninfo_to_dict
         from core import postgres_runtime
@@ -293,7 +323,16 @@ class MigrarPostgresTest(unittest.TestCase):
             self.assertGreater(len(totais), 90)
             self.assertEqual(totais["ponto_fiscalizacao"], 1)
             self.assertFalse(self.esquema_existe())
-            self.assertEqual(importar(c, self.pg, self.esquema), totais)
+            with patch.object(self.pg, "execute", wraps=self.pg.execute) as comandos:
+                self.assertEqual(importar(c, self.pg, self.esquema), totais)
+            instrucoes = [s if isinstance(s, str) else s.as_string(self.pg)
+                          for chamada in comandos.call_args_list for s in [chamada.args[0]]]
+            analises = [s for s in instrucoes if s.startswith("ANALYZE ")]
+            self.assertEqual(len(analises), 1)
+            self.assertLess(instrucoes.index(analises[0]), instrucoes.index(
+                "REFRESH MATERIALIZED VIEW COBERTURA_PONTO_PUBLICADA"))
+            for tabela in totais:
+                self.assertIn(self.tabela(tabela).as_string(self.pg), analises[0])
             with self.assertRaisesRegex(ErroMigracao, "já existe"):
                 importar(c, self.pg, self.esquema)
         sql = self.sql

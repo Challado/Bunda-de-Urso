@@ -234,6 +234,13 @@ class TestFilaDedup(BaseDedup):
             self.assertEqual(segunda["retornados"], 1)
             ids = [r["id"] for pagina in (primeira, segunda) for r in pagina["candidatos"]]
             self.assertEqual(len(set(ids)), 3)
+            todos = listar(destino, "ponto", limite=0)
+            self.assertEqual([r["id"] for r in todos["candidatos"]], ids)
+            resto = listar(destino, "ponto", limite=0, cursor=1)
+            self.assertEqual(resto["candidatos"], todos["candidatos"][1:])
+            vazia = listar(destino, "ponto", limite=1, cursor=len(ids)+1)
+            self.assertEqual(vazia["candidatos"], [])
+            self.assertEqual(vazia["total"], len(ids))
             self.assertEqual(listar(destino, "equipamento")["total"], 0)
             self.assertEqual(origem.read_bytes(), antes)
             with self.assertRaises(ValueError):

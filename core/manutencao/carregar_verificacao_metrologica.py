@@ -150,18 +150,42 @@ def extrair_verificacoes(payload, equipamento_id, registro_id):
     return linhas
 
 
-def carregar(conn, registros, aplicar=True):
+def _ler(conn, registros=None):
+    from core.leitura_sql import Leitura
+    q = Leitura(conn)
+    if registros is None:
+        q.definir("dados_inmetro", SQL_INMETRO)
+        q.incluir("registros", "SELECT * FROM dados_inmetro", "registro_id equipamento_id payload")
+        origem = "SELECT registro_id FROM dados_inmetro"
+    else:
+        q.definir("entrada", *dbmod.entrada_ids(conn, [r[0] for r in registros]))
+        origem = "SELECT id FROM entrada"
+    q.incluir("existentes", f"""
+        SELECT v.equipamento_id, v.registro_fonte_id, v.numero_certificado,
+               v.data_verificacao, v.validade_ate, r.codigo AS resultado, t.codigo AS tipo, v.observacoes
+        FROM VERIFICACAO_METROLOGICA v
+        LEFT JOIN RESULTADO_VERIFICACAO r ON r.id=v.resultado_id
+        LEFT JOIN TIPO_VERIFICACAO t ON t.id=v.tipo_verificacao_id
+        WHERE v.registro_fonte_id IN ({origem})
+    """, "equipamento_id registro_fonte_id numero_certificado data_verificacao validade_ate resultado tipo observacoes")
+    for nome, tabela in (("tipos", "TIPO_VERIFICACAO"), ("resultados", "RESULTADO_VERIFICACAO")):
+        q.incluir(nome, f"SELECT codigo,id FROM {tabela}", "codigo id")
+    q.incluir("total", "SELECT COUNT(*) AS n FROM VERIFICACAO_METROLOGICA", "n")
+    return q.executar()
+
+
+def carregar(conn, registros, aplicar=True, *, dados=None):
     """Insere as verificacoes (idempotente). ``registros`` = (registro_id,
     equipamento_id, payload). -> resumo."""
     def chave_linha(eid, rid, cert, data, validade, resultado, tipo, obs):
         return (eid, rid, cert or '', data or '', validade or '', resultado, tipo, obs or '')
 
-    existentes = {chave_linha(*row) for row in conn.execute(
-        "SELECT v.equipamento_id, v.registro_fonte_id, v.numero_certificado, "
-        "v.data_verificacao, v.validade_ate, r.codigo, t.codigo, v.observacoes "
-        "FROM VERIFICACAO_METROLOGICA v "
-        "LEFT JOIN RESULTADO_VERIFICACAO r ON r.id=v.resultado_id "
-        "LEFT JOIN TIPO_VERIFICACAO t ON t.id=v.tipo_verificacao_id")}
+    if dados is None:
+        registros = list(registros)
+        dados = _ler(conn, registros)
+    existentes = {chave_linha(*r.values()) for r in dados["existentes"]}
+    tipos = {r["codigo"]: r["id"] for r in dados["tipos"]}
+    resultados = {r["codigo"]: r["id"] for r in dados["resultados"]}
     res = {"registros": 0, "sem_equipamento": 0, "linhas": 0, "inseridas": 0,
            "duplicadas": 0, "por_resultado": {}}
     for registro_id, equipamento_id, payload in registros:
@@ -180,9 +204,8 @@ def carregar(conn, registros, aplicar=True):
             res["por_resultado"][linha["resultado"]] = \
                 res["por_resultado"].get(linha["resultado"], 0) + 1
             if aplicar:
-                tid = dbmod.domain_id(conn, "TIPO_VERIFICACAO", linha["tipo"])
-                rid = dbmod.domain_id(conn, "RESULTADO_VERIFICACAO",
-                                      linha["resultado"])
+                tid = tipos[linha["tipo"]]
+                rid = resultados[linha["resultado"]]
                 vid = dbmod.insert(conn, "VERIFICACAO_METROLOGICA", {
                     "equipamento_id": equipamento_id,
                     "tipo_verificacao_id": tid,
@@ -208,9 +231,8 @@ def carregar_do_banco(conn, aplicar=True):
     ``pos_coleta`` da agenda), para que instrumento novo nao entre sem o
     atestado. Idempotente (mesma chave de `carregar`); faz commit se aplica.
     """
-    registros = [(r["registro_id"], r["equipamento_id"], r["payload"])
-                 for r in conn.execute(SQL_INMETRO)]
-    res = carregar(conn, registros, aplicar=aplicar)
+    dados = _ler(conn)
+    res = carregar(conn, (r.values() for r in dados["registros"]), aplicar=aplicar, dados=dados)
     if aplicar:
         conn.commit()
     return res
@@ -238,15 +260,13 @@ def main(argv=None):
     if not dbmod.e_postgres(conn):
         conn.execute("PRAGMA foreign_keys = ON")
     try:
-        registros = [(r["registro_id"], r["equipamento_id"], r["payload"])
-                     for r in conn.execute(SQL_INMETRO)]
-        antes = conn.execute(
-            "SELECT COUNT(*) FROM VERIFICACAO_METROLOGICA").fetchone()[0]
-        res = carregar(conn, registros, aplicar=not args.dry_run)
+        dados = _ler(conn)
+        antes = dados["total"][0]["n"]
+        res = carregar(conn, (r.values() for r in dados["registros"]), aplicar=not args.dry_run, dados=dados)
+        depois = antes
         if not args.dry_run:
             conn.commit()
-        depois = conn.execute(
-            "SELECT COUNT(*) FROM VERIFICACAO_METROLOGICA").fetchone()[0]
+            depois = dbmod.scalar(conn, "SELECT COUNT(*) FROM VERIFICACAO_METROLOGICA")
     finally:
         conn.close()
 

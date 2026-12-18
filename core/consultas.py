@@ -6,6 +6,7 @@ Enriquecimentos usam LEFT JOIN: dado complementar ausente nao elimina o principa
 """
 import datetime
 import json
+import math
 import re
 from collections import defaultdict
 
@@ -93,12 +94,21 @@ def _filtros_extra(filtros, *, recortar_uf=False):
     return clauses, params
 
 
-def _distancia(lat, lon):
+def _distancia(lat, lon, origem_lat="?", origem_lon="?"):
     """Haversine em metros nos dois motores, incluindo o antimeridiano."""
     return f"""({2 * geo.EARTH_RADIUS_M} * asin(sqrt(
-        power(sin(radians({lat} - ?) / 2.0), 2) +
-        cos(radians(?)) * cos(radians({lat})) * power(sin(radians({lon} - ?) / 2.0), 2)
+        power(sin(radians({lat} - {origem_lat}) / 2.0), 2) +
+        cos(radians({origem_lat})) * cos(radians({lat})) * power(sin(radians({lon} - {origem_lon}) / 2.0), 2)
     )))"""
+
+
+def _caixa_relativa(lat, lon, raio):
+    """Expanda o centro de cada busca, inclusive na linha de mudança de data."""
+    delta = math.degrees(raio / geo.EARTH_RADIUS_M)
+    return f"""({lat} BETWEEN centro.latitude-? AND centro.latitude+?
+        AND (ABS(centro.latitude)+?>=90 OR
+            ABS({lon}-centro.longitude) * cos(radians(ABS(centro.latitude)+?))<=?
+            OR ABS({lon}-centro.longitude)>180))""", [delta] * 5
 
 
 def _incluir_calibracao(q):
@@ -1709,7 +1719,8 @@ def buscar_trafego(conn, limite=100, ponto_id=None, cursor=None, *, base=None):
 # Mesma projecao de /radares. Cobertura parcial: ausencia de resultado NAO
 # prova ausencia de fiscalizacao.
 ##-- BUNDITA DE URSO #{1} -- Busca cadastral tambem precisa consolidar antes de paginar. ##
-def _resolver_pontos(q, condicoes, params, publicacao, *, inferidos=False, auditar=False, uf=None):
+def _resolver_pontos(q, condicoes, params, publicacao, *, inferidos=False, auditar=False,
+                     uf=None, nome="resolvidos", com_centro=False):
     """Preserve marcações divergentes. Um alias equivalente segue a visibilidade do canônico."""
     igual = "IS NOT DISTINCT FROM" if q.postgres else "IS"
     visivel = re.sub(r"\bp\.", "alvo.", " AND ".join(_visibilidade(publicacao))) or "1=1"
@@ -1733,7 +1744,7 @@ def _resolver_pontos(q, condicoes, params, publicacao, *, inferidos=False, audit
             WHERE p.municipio_id IS NULL AND ({_UF_PUBLICADA_PONTO})=?
         """, (uf.upper(), uf.upper()))
         origem_pontos = "pontos_uf"
-    q.definir("resolvidos", f"""
+    q.definir(nome, f"""
         SELECT DISTINCT {origem} CASE
             WHEN alvo.id IS NULL OR NOT (
                 p.municipio_id {igual} alvo.municipio_id AND v.codigo {igual} va.codigo
@@ -1744,7 +1755,7 @@ def _resolver_pontos(q, condicoes, params, publicacao, *, inferidos=False, audit
                 THEN p.id
             WHEN {visivel} THEN alvo.id
         END AS id
-        FROM {origem_pontos} p
+        FROM {"centro CROSS JOIN " if com_centro else ""}{origem_pontos} p
         LEFT JOIN MUNICIPIO m ON m.codigo_ibge=p.municipio_id
         LEFT JOIN VIA v ON v.id=p.via_id
         LEFT JOIN SITUACAO_OPERACIONAL so ON so.id=p.situacao_operacional_id

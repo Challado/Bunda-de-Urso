@@ -34,8 +34,8 @@ metrológico, a comparação da série documental também usa o valor extraído
 na ingestão. Os dados brutos entram na explicação de uma divergência
 encontrada.
 
-A consulta espacial usa a caixa delimitadora no SQL e calcula a distância
-exata depois, antes da paginação. A consolidação canônica também ocorre
+A mesma instrução SQL filtra pela caixa delimitadora e calcula a distância
+exata antes da paginação. A consolidação canônica também ocorre
 antes de paginar quando há aliases. O painel de cobertura reconcilia os
 grupos e suas fontes antes de totalizar as UFs. No painel, o município
 confirmado de um membro precede a UF publicada, e a publicação mais recente
@@ -59,9 +59,11 @@ extração arbitrária de endereço a partir de observações nem conversão em 
 Um certificado sem documento/URL continua sem link; havendo URLs conflitantes,
 a lista de documentos é preservada e nenhum link único é escolhido.
 
-As coleções são consultadas separadamente pelo proprietário. Juntar faixas,
-verificações e documentos numa única consulta poderia multiplicar linhas e
-inflar contagens; a revisão mantém essas coleções independentes e ordenadas.
+A mesma instrução SQL devolve faixas, verificações e documentos em ramos
+independentes, com chaves e ordem próprias. `UNION ALL` preserva cada fato
+sem multiplicar faixas por documentos. A aplicação agrupa as linhas por
+proprietário e serializa a resposta. Consulte os
+[critérios de auditoria](AUDITORIA_SQL.md).
 
 Na consolidação explícita, endereço disponível em outro membro pode completar
 o endereço ausente, indicando sua origem. Endereços divergentes são mantidos

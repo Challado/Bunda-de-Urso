@@ -207,8 +207,9 @@ class ColetorBase(object):
                 campos[k] = contadores[k]
         sets = ", ".join("%s=?" % k for k in campos)
         if artefato_id is not None:
-            recurso = dbmod.scalar(self.conn, "SELECT recurso_id FROM EXECUCAO_COLETA WHERE id=?", (exec_id,))
-            if recurso != dbmod.scalar(self.conn, "SELECT recurso_id FROM ARTEFATO_COLETA WHERE id=?", (artefato_id,)):
+            if not dbmod.scalar(self.conn, """
+                SELECT 1 FROM EXECUCAO_COLETA e JOIN ARTEFATO_COLETA a ON a.recurso_id=e.recurso_id
+                WHERE e.id=? AND a.id=?""", (exec_id, artefato_id)):
                 raise ValueError("artefato pertence a outro recurso")
             self.conn.execute("INSERT INTO EXECUCAO_ARTEFATO (execucao_id, artefato_id) VALUES (?,?) "
                               "ON CONFLICT(execucao_id) DO UPDATE SET artefato_id=excluded.artefato_id",
@@ -225,11 +226,11 @@ class ColetorBase(object):
         }, fonte=diario.get("recurso_id", self.RECURSO["nome"]), historico="coleta-" + str(exec_id))
 
     # -- registro bruto ----------------------------------------------------
-    def registrar_registro(self, artefato_id, ordem, identificador, payload):
+    def registrar_registro(self, artefato_id, ordem, identificador, payload, *, novo=False):
         texto = payload if isinstance(payload, str) else json.dumps(
             payload, ensure_ascii=False, separators=(",", ":"))
         h = sha256_bytes(texto.encode("utf-8"))
-        row = dbmod.query_one(
+        row = None if novo else dbmod.query_one(
             self.conn, "SELECT id FROM REGISTRO_FONTE WHERE artefato_id=? AND numero_ordem=?",
             (artefato_id, ordem))
         if row is not None:
@@ -388,16 +389,20 @@ class ColetorBase(object):
             self.registrar_documentos(artefato_id, lote)
             documentos = len(lote)
             individuais = ()
+        existentes = {}
+        if individuais:
+            existentes = {r["numero_ordem"]: r for r in self.conn.execute("""
+                SELECT r.numero_ordem,r.id,
+                       EXISTS(SELECT 1 FROM VINCULO_REGISTRO_PONTO v WHERE v.registro_id=r.id)
+                       OR EXISTS(SELECT 1 FROM TRECHO_ELEGIVEL t WHERE t.registro_fonte_id=r.id)
+                       OR EXISTS(SELECT 1 FROM VINCULO_REGISTRO_TRECHO v WHERE v.registro_id=r.id) AS vinculado
+                FROM REGISTRO_FONTE r WHERE r.artefato_id=?
+            """, (artefato_id,))}
         for idx, raw in enumerate(individuais):
-            reg_id = self.registrar_registro(
-                artefato_id, idx, self.identificador(raw), raw)
-            # Coletas documentais não criam pontos ou trechos.
-            if self.MODO_COLETA != "documental" and dbmod.scalar(
-                    self.conn,
-                    "SELECT 1 FROM VINCULO_REGISTRO_PONTO WHERE registro_id=? "
-                    "UNION ALL SELECT 1 FROM TRECHO_ELEGIVEL WHERE registro_fonte_id=? "
-                    "UNION ALL SELECT 1 FROM VINCULO_REGISTRO_TRECHO WHERE registro_id=? LIMIT 1",
-                    (reg_id, reg_id, reg_id)) is not None:
+            anterior = existentes.get(idx)
+            reg_id = anterior["id"] if anterior else self.registrar_registro(
+                artefato_id, idx, self.identificador(raw), raw, novo=True)
+            if self.MODO_COLETA != "documental" and anterior and anterior["vinculado"]:
                 ignorados += 1
                 continue
             try:
@@ -424,17 +429,29 @@ class ColetorBase(object):
         # aponta para mais de um ponto de coletas anteriores.
         ambiguos = self._identidades_ambiguas(pendentes)
         from core import identidade_coleta
-        from core.identidade import VisaoCanonica
         if pendentes and dbmod.e_postgres(self.conn):
             self.conn.execute('SELECT pg_advisory_xact_lock(1919247471, ?)', (fonte_id,))
-        visao_coleta = VisaoCanonica(self.conn) if pendentes else None
+        chaves = {}
+        for idx, _, d in pendentes:
+            if d.get("tipo_registro") == "trecho_elegivel":
+                continue
+            nome = self.FONTE["nome"]
+            local = identidade_coleta.tem_identidade_local_inmetro(nome, d)
+            valor = identidade_coleta.chave(nome, registros[idx], d)
+            legado = identidade_coleta.chave(nome, registros[idx], d, legado=True) if local else None
+            chaves[idx] = valor, legado, local
+        valores = {v for valor, antigo, _ in chaves.values() for v in (valor, antigo) if v}
+        if pendentes:
+            referencias = identidade_coleta.referencias_ingestao(self.conn, fonte_id, valores)
+            municipios = referencias["municipios"]
+        historicos = []
         for idx, reg_id, d in pendentes:
             # um registro ruim nao pode derrubar a fonte inteira:
             # cada registro entra num savepoint proprio.
             self.conn.execute("SAVEPOINT reg")
             try:
                 if d.get("tipo_registro") == "trecho_elegivel":
-                    trecho = nz.inserir_trecho(self.conn, reg_id, d, fonte_id)
+                    trecho = nz.inserir_trecho(self.conn, reg_id, d, fonte_id, cadastro=municipios)
                     if trecho and trecho['trecho_criado']:
                         criados += 1
                     else:
@@ -445,25 +462,18 @@ class ColetorBase(object):
                                      "trecho": True})
                 else:
                     chave = _chave_identidade(d)
-                    local_inmetro = identidade_coleta.tem_identidade_local_inmetro(self.FONTE['nome'], d)
-                    valor = identidade_coleta.chave(self.FONTE['nome'], registros[idx], d)
-                    iid = None
+                    valor, legado, local_inmetro = chaves[idx]
                     if valor:
-                        pid, iid = identidade_coleta.ponto(self.conn, fonte_id, valor, visao_coleta)
-                        if pid is None and local_inmetro:
-                            anterior = identidade_coleta.chave(self.FONTE['nome'], registros[idx], d, legado=True)
-                            if anterior is not None:
-                                pid, _ = identidade_coleta.ponto(self.conn, fonte_id, anterior, visao_coleta)
+                        pid = identidade_coleta.ponto(referencias, valor)
+                        if pid is None and legado:
+                            pid = identidade_coleta.ponto(referencias, legado)
                         d['_ponto_recoleta_id'] = pid
                     res = nz.inserir_normalizado(
                         self.conn, reg_id, d, fonte_id,
                         reutilizar_identidade=(not local_inmetro and (chave is None or chave not in ambiguos)),
-                        execucao_id=exec_id, verificar_ao_criar=self.VERIFICAR_AO_CRIAR)
-                    if iid is not None:
-                        identidade_coleta.vincular(self.conn, iid, res['ponto_id'])
-                    if self.FONTE.get('natureza') == 'oficial':
-                        identidade_coleta.registrar_atualizacao(
-                            self.conn,res['ponto_id'],self.FONTE['nome'],reg_id,d)
+                        execucao_id=exec_id, verificar_ao_criar=self.VERIFICAR_AO_CRIAR, referencias=referencias)
+                    if valor:
+                        identidade_coleta.vincular(self.conn, (fonte_id, valor), res['ponto_id'])
                     if res.get("ponto_criado"):
                         criados += 1
                     else:
@@ -479,7 +489,18 @@ class ColetorBase(object):
                 rejeitados += 1
                 continue
             self.conn.execute("RELEASE reg")
+            # Só propague chaves que sobreviveram ao savepoint.
+            if idx in chaves:
+                if self.FONTE.get("natureza") == "oficial":
+                    historicos.append((res["ponto_id"], reg_id, identidade_coleta.snapshot(d)))
+                if valor:
+                    referencias["pontos"].setdefault(valor, res["ponto_id"])
+                codigo = str(d.get("municipio_ibge") or "").strip()
+                uf = str(d.get("uf") or "").strip().upper()
+                if codigo and codigo not in municipios.cidades and uf in municipios.ufs and d.get("municipio_nome"):
+                    municipios.adicionar(codigo, uf, d["municipio_nome"])
             self.conn.execute("UPDATE REGISTRO_FONTE SET status_validacao='ok' WHERE id=?", (reg_id,))
+        identidade_coleta.registrar_atualizacoes(self.conn, self.FONTE["nome"], historicos)
         snap_id = None
         versao = None
         status = ("erro" if registros and rejeitados == len(registros)

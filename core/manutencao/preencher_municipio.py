@@ -76,8 +76,12 @@ def uf_da_fonte(nome_fonte):
 
 def carregar_indice(conn):
     """Constroi { (uf, nome_norm): codigo } e { nome_norm: {ufs} }."""
+    return _indexar(conn.execute("SELECT codigo_ibge, uf_sigla, nome FROM MUNICIPIO"))
+
+
+def _indexar(municipios):
     idx, global_names = {}, {}
-    for r in conn.execute("SELECT codigo_ibge, uf_sigla, nome FROM MUNICIPIO"):
+    for r in municipios:
         cod, uf, nome = r["codigo_ibge"], r["uf_sigla"], r["nome"]
         nn = nz.normalizar_nome_texto(nome)
         idx[(uf, nn)] = cod
@@ -126,12 +130,31 @@ def resolver_via_uf(conn):
     return cur.rowcount
 
 
-def backfill(conn, aplicar=True):
-    idx, global_names = carregar_indice(conn)
+def ler_pendencias(conn, *, resumo=False):
+    from core.leitura_sql import Leitura
+    q = Leitura(conn)
+    q.incluir("municipios", "SELECT codigo_ibge, uf_sigla, nome FROM MUNICIPIO", "codigo_ibge uf_sigla nome")
+    q.incluir("pontos", SQL_PONTOS, "ponto_id fonte payload")
+    if resumo:
+        q.incluir("resumo", _RESUMO, "preenchidos municipios vinculos distintas vias")
+    return q.executar()
+
+
+_RESUMO = """
+    SELECT (SELECT COUNT(*) FROM PONTO_FISCALIZACAO WHERE municipio_id IS NOT NULL) AS preenchidos,
+           (SELECT COUNT(*) FROM MUNICIPIO) AS municipios,
+           COUNT(*) AS vinculos, COUNT(DISTINCT via_id) AS distintas, (SELECT COUNT(*) FROM VIA) AS vias
+    FROM VIA_UF
+"""
+
+
+def backfill(conn, aplicar=True, *, dados=None):
+    dados = dados or ler_pendencias(conn)
+    idx, global_names = _indexar(dados["municipios"])
     total = preenchidos = sem_match = sem_dado = 0
     por_fonte = {}
     atualizacoes = []
-    for r in conn.execute(SQL_PONTOS):
+    for r in dados["pontos"]:
         total += 1
         nome, uf = extrair_municipio_uf(r["payload"])
         if nome and not uf:
@@ -153,11 +176,6 @@ def backfill(conn, aplicar=True):
     return {"total": total, "preenchidos": preenchidos,
             "sem_match": sem_match, "sem_dado": sem_dado,
             "por_fonte": por_fonte}
-
-
-def contar(conn, tabela, cond=""):
-    return conn.execute(
-        "SELECT COUNT(*) FROM %s %s" % (tabela, cond)).fetchone()[0]
 
 
 @operacao_local
@@ -183,19 +201,17 @@ def main(argv=None):
     if not dbmod.e_postgres(conn):
         conn.execute("PRAGMA foreign_keys = ON")
     try:
-        p_antes = contar(conn, "PONTO_FISCALIZACAO",
-                         "WHERE municipio_id IS NOT NULL")
-        res = backfill(conn, aplicar=not args.dry_run)
-        p_depois = contar(conn, "PONTO_FISCALIZACAO",
-                          "WHERE municipio_id IS NOT NULL")
+        dados = ler_pendencias(conn, resumo=True)
+        resumo = dados["resumo"][0]
+        p_antes = resumo["preenchidos"]
+        res = backfill(conn, aplicar=not args.dry_run, dados=dados)
         via_uf = None
         if not args.dry_run:
             via_uf = resolver_via_uf(conn)
-        n_mun = contar(conn, "MUNICIPIO")
-        n_via_uf = contar(conn, "VIA_UF")
-        n_vias_uf = conn.execute(
-            "SELECT COUNT(DISTINCT via_id) FROM VIA_UF").fetchone()[0]
-        n_via = contar(conn, "VIA")
+            resumo = dbmod.query_one(conn, _RESUMO)
+        p_depois = resumo["preenchidos"]
+        n_mun, n_via_uf = resumo["municipios"], resumo["vinculos"]
+        n_vias_uf, n_via = resumo["distintas"], resumo["vias"]
     finally:
         conn.close()
 
