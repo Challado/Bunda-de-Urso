@@ -580,7 +580,11 @@ def _conn(*, leitura=False):
     path = config.DB_PATH
     if not dbmod.postgres_ativo() and not os.path.exists(path):
         return None
-    return dbmod.connect(path, leitura=leitura, timeout_ms=politica_acesso.timeout() * 1000)
+    prazo = politica_acesso.timeout()
+    controle = orcamento.ATUAL.get()
+    if controle and controle.bearer:
+        prazo = min(prazo, controle.bearer.timeout_consulta)
+    return dbmod.connect(path, leitura=leitura, timeout_ms=prazo * 1000)
 
 
 def _headers_radar(meta, status_code):
@@ -1236,6 +1240,11 @@ def _controle(rota, environ, params):
 
 def _recusa(exc):
     status, headers, corpo = _erro(exc.status, exc.codigo, str(exc))
+    if exc.codigo == "consulta_negada":
+        return status, headers, corpo
+    if exc.codigo == "bearer_invalido":
+        headers["WWW-Authenticate"] = 'Bearer realm="Radar Brasil", error="invalid_token"'
+        return status, headers, corpo
     headers["Retry-After"] = str(exc.espera)
     corpo["erro"].update(politica_url=politica_acesso.url_politica(), repetir_apos=exc.espera)
     return status, headers, corpo
@@ -1362,11 +1371,18 @@ def _atender(environ, stdin_bytes, params, formato, delimitador):
         except (ValueError, OSError) as exc:
             print(f"Política de consulta inválida: {type(exc).__name__}", file=sys.stderr)
             return _recusa(orcamento.Recusa(403, "politica_indisponivel", "Política de acesso indisponível."))
+        # Só encurte o prazo do CGI em curso. Jamais reinicie o relógio global.
+        if controle and controle.bearer and signal.getsignal(signal.SIGALRM) == _esgotar_prazo:
+            restante = signal.getitimer(signal.ITIMER_REAL)[0]
+            if restante > controle.bearer.timeout_consulta:
+                signal.setitimer(signal.ITIMER_REAL, controle.bearer.timeout_consulta)
         marcador = orcamento.ATUAL.set(controle)
         try:
             resposta = _consultar(caminho, rota, metodo, environ, stdin_bytes, params, formato, delimitador, equipe)
         finally:
             orcamento.ATUAL.reset(marcador)
+        if controle and controle.bearer:
+            resposta[1]["Cache-Control"] = "no-store"
         if controle and controle.cookie and resposta[0] == 200:
             resposta[1]["Set-Cookie"] = controle.cookie
             resposta[1]["Cache-Control"] = "no-store"

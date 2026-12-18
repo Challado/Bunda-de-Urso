@@ -62,6 +62,8 @@ def _configuracao_preparada(conf, perfil=None):
             for secao in padroes.sections():
                 for chave, valor in padroes.items(secao):
                     if secao != "sincronizacao" and chave in caminhos.SECOES.get(secao, ()) and (secao, chave) not in gravadas:
+                        if (secao, chave) == ("api", "bearer_leitura"):
+                            continue  # O segredo pertence somente ao radar.conf desta instalação.
                         faltantes[secao, chave] = valor
             motor = (faltantes.get(("dados", "motor")) or caminhos.motor_banco()).lower()
             faltantes = {par: valor for par, valor in faltantes.items()
@@ -106,7 +108,7 @@ def _pastas_operacionais(dirs):
     from .fila_cadastros import PASTAS
     fila = Path(caminhos.fila_cadastros(dirs["dados"]))
     pastas = (fila, *(fila / n for n in PASTAS), dirs["dados"], dirs["logs"], dirs["dados"] / "raw",
-              dirs["dados"] / "staging", dirs["dados"] / "calibracao")
+              dirs["dados"] / "staging", dirs["dados"] / "calibracao", dirs["dados"] / "chaves")
     if dirs["banco"] is not None:
         pastas += (dirs["banco"].parent,)
     return tuple(dict.fromkeys(pastas))
@@ -451,7 +453,8 @@ def _instalar_arquivos(origem, dirs, grupo, usuario_web, backup, origem_http=Non
             novo = _editar(texto, novas)
             if novo != texto:
                 conf.write_text(novo)
-                observacoes.extend("Opcao acrescentada do perfil: %s.%s = %s" % (*par, valor) for par, valor in novas.items())
+                observacoes.extend("Opcao acrescentada do perfil: %s.%s = %s" % (*par, valor)
+                                   for par, valor in novas.items() if par != ("api", "bearer_leitura"))
         # Migra parametros antigos de governanca sem substituir opcoes do .conf.
         antigo = backup / "item-00" / "config" / "governanca.json"
         existentes = auditoria.chaves_gravadas(conf.read_text())

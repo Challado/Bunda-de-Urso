@@ -584,6 +584,9 @@ def _aplicar(args, origem, conf, raiz, dados, banco, logs, home, conta, lab, ver
                     observacoes.append('Diretorio de logs ausente; criado com valor relativo logs.')
             segredos=novo_dados
             segredos.mkdir(parents=True,exist_ok=True)
+            if not (segredos / "chaves").exists():
+                (segredos / "chaves").mkdir(mode=0o770)
+                observacoes.append("Diretorio privado de chaves de leitura criado em dados/chaves.")
             from .assistente_ia import arquivo_chave
             token_original, chave_original = Path(caminhos.token_arquivo()), arquivo_chave()
             secretos=((token_original,novo_dados/'api_token'), (chave_original,novo_dados/'assistente_chave'))

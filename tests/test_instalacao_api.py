@@ -221,12 +221,12 @@ class TestInstalacaoAPI(unittest.TestCase):
         shutil.rmtree(regra.parent)
         shutil.rmtree(self.dados / "logs")
         self.dados.chmod(0o700)
-        for nome in ("raw", "staging", "calibracao"):
+        for nome in ("raw", "staging", "calibracao", "chaves"):
             shutil.rmtree(self.dados / nome)
         r = self.instalar(True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(regra.read_bytes(), esperado)
-        for pasta in (self.dados / "logs", self.dados / "raw", self.dados / "staging", self.dados / "calibracao"):
+        for pasta in (self.dados / "logs", self.dados / "raw", self.dados / "staging", self.dados / "calibracao", self.dados / "chaves"):
             self.assertEqual(pasta.stat().st_mode & 0o7777, 0o2770)
         self.assertIn("Regra do logrotate criada", r.stdout)
         self.assertIn("Diretorio criado", r.stdout)

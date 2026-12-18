@@ -116,6 +116,8 @@ def consultar(web=False):
             continue
         for chave in chaves:
             par = secao, chave
+            if par == ("api", "bearer_leitura"):
+                continue  # Credencial literal, inclusive na consulta administrativa local.
             valor, origem = caminhos.valor(secao, chave)
             itens.append({"secao": secao, "chave": chave,
                           "valor": valores.get(par, ""),
@@ -352,6 +354,8 @@ def salvar(dados, autor="local", web=False, *, auditar=True):
             _erro(422, "configuracao_externa", "O envio privado pertence ao servidor, fora das configuracoes do aplicativo.")
         if chave not in caminhos.SECOES.get(secao, ()):
             _erro(422, "chave_invalida", "Chave de configuracao desconhecida.")
+        if (secao, chave) == ("api", "bearer_leitura"):
+            _erro(403, "configuracao_local", "Edite a chave de leitura diretamente no radar.conf.")
         if web and (secao, chave) not in EDITAVEIS_WEB:
             _erro(403, "configuracao_local", "Caminhos, destinos e credenciais so podem ser alterados pela API local do servidor.")
         alteracoes[(secao, chave)] = valor

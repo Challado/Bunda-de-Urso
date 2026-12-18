@@ -1,5 +1,18 @@
 # Histórico de alterações
 
+## Aceite Bearer de leitura na API
+
+- Configure cada integração em `dados/chaves/<nome>.conf`. O instalador cria
+  a pasta privada. O [modelo](deploy/chave-leitura.conf.exemplo) exemplifica
+  restrições por período, origem, método, rota, formato, filtros, paginação,
+  tempo de consulta, frequência e orçamento. Cada chave tem contadores próprios.
+
+- Configure `bearer_leitura` diretamente na seção `[api]` da instalação.
+  A chave opcional dispensa cotas e bloqueios de consulta da aplicação.
+  Os cursores da integração continuam válidos quando o IP ou o agente muda.
+- Mantenha as chaves com cota e as permissões de gestão, escrita e rede
+  independentes. Oculte o segredo no painel e na consulta local de configuração.
+
 ## Normalize a triagem e unifique os IDs de tráfego
 
 - Revise as 108 tabelas e documente chaves e relacionamentos no

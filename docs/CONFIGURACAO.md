@@ -305,6 +305,120 @@ Em `[abuso]`, `cursor_publico_max` começa em 400 e `raio_publico_m` em 100000.
 O instalador migra as opções da política antiga e completa as novas.
 Chaves permitem paginação profunda, raio até 1.000 km e busca por UF inteira.
 
+### Uma chave Bearer por integração
+
+O instalador cria a pasta privada `chaves` em `[dados] dir`. Use um arquivo
+por integração, por exemplo `dados/chaves/minha-ia.conf`. O nome aceita de
+1 a 64 letras ASCII, números, hífen ou sublinhado. O cliente envia
+`Authorization: Bearer minha-ia.<segredo>` por HTTPS. Grave **o valor completo**
+depois de `bearer =`, incluindo o nome e o ponto. Gere o segredo com
+`openssl rand -hex 32`. Não use o exemplo literal como senha.
+
+A API consulta só o arquivo do nome fornecido. Ele deve ser um arquivo
+regular em UTF-8 de até 32 KiB, sem links simbólicos. Permita leitura somente
+ao operador e ao usuário da API. Mantenha a pasta e os backups fora do
+acesso HTTP. Não coloque as chaves no Git. Para revogar imediatamente,
+remova o arquivo, troque o segredo ou use `ativo = 0`. Prefira editar uma
+cópia privada e renomeá-la quando estiver pronta.
+
+O [modelo completo](../deploy/chave-leitura.conf.exemplo) limita uma
+integração à busca cadastral do Paraná, com 10 chamadas por minuto e
+500 por 24 horas. Para uma IA de confiança sem cotas nem bloqueios manuais
+de leitura, use este conjunto mínimo e preencha a chave.
+
+```ini
+[chave]
+bearer =
+sem_cota = 1
+ignorar_bloqueios = 1
+permitir_limite_zero = 1
+```
+
+#### Permissões e limites em [chave]
+
+Os campos, exceto `bearer`, são opcionais. Omita as opções que não usar.
+Separe listas com vírgulas. As restrições se aplicam em conjunto.
+
+| Opção | Comportamento |
+|---|---|
+| `ativo`, `inicio_em`, `expira_em` | Ativa por padrão. Início inclusivo e vencimento exclusivo em ISO 8601. Sem fuso, vale UTC. |
+| `redes`, `user_agent_regex` | IP, CIDR ou intervalo IP-IP e expressão regular para o User-Agent. Se definir ambos, o cliente deve atender aos dois. |
+| `rotas` | Categorias de consulta autorizadas. Por padrão, todas as leituras controladas. |
+| `metodos`, `formatos` | GET e POST por padrão. Aceita os formatos da API, com `edi` equivalente a `edifact`. Sem formato no pedido, vale JSON. |
+| `parametros` | Lista exclusiva de parâmetros que o cliente pode enviar, exceto `rota`. Inclua `formato`, `delimitador`, `limite`, `cursor` ou `depois` se forem necessários. |
+| `obrigatorios` | Filtros que precisam de valor. Uma rota que não os aplica recebe 403. |
+| `uf_inteira` | Com 0, exige município ou rodovia na busca cadastral e veda o detalhamento estadual. Padrão 1. |
+| `limite_max` | Teto da página entre 1 e 200, respeitado o teto global. Se o cliente omitir o limite, a API reduz o padrão ao teto da chave. |
+| `permitir_limite_zero` | Padrão 0. Com 1 autoriza explicitamente `limite=0`, sem teto de linhas, mantendo filtros e cotas. |
+| `raio_max_m` | De 1 a 1.000.000 m. Nas rotas geográficas exige coordenadas e considera o raio padrão de 1.000 m quando omitido. Para impedir buscas sem coordenadas, restrinja também `rotas`. |
+| `cursor_max` | Maior deslocamento inicial aceito, inclusive para `depois`. Zero permite só a página inicial. Se omitido, permite paginação profunda. |
+| `timeout_consulta` | De 1 a 60 segundos. Só pode reduzir o prazo global do CGI e do banco. |
+| `leituras_curta`, `leituras_longa` | Máximo de requisições nas respectivas janelas. Sem teto adicional de chamadas se omitido. |
+| `intervalo_s` | Espera mínima entre consultas, de 1 a 86.400 segundos. |
+| `sem_cota` | Padrão 0. Com 1 desativa cobranças. Não combine com contadores, intervalo ou ajustes de orçamento, exceto `cursor_ttl`. |
+| `ignorar_bloqueios` | Padrão 0. Com 1 dispensa os bloqueios manuais da aplicação, preservando as restrições da chave. |
+
+#### Rotas e filtros
+
+Em `[filtros]`, escreva uma linha por parâmetro. Com `uf = PR`, a API aplica PR
+se o cliente omitir a UF e recusa outro valor. Com `uf = PR,SC`, o cliente
+precisa escolher uma das duas. A comparação é literal. Vale o valor efetivo
+após combinar URL e corpo. O filtro é aplicado antes da consulta e da
+assinatura do cursor. Em rotas que não tratam o filtro, a consulta é negada,
+inclusive no detalhe de um ponto. Essas regras limitam a consulta feita com
+a chave. Elas não tornam privados os dados públicos acessíveis anonimamente.
+
+| Rota | Filtros que podem ser exigidos ou fixados |
+|---|---|
+| `/api/v1/radares/busca` | `uf`, `municipio_ibge`, `rodovia`, `tipo_radar`, `modalidade`, `incluir_inativos` |
+| `/api/v1/radares` | Os da busca, mais `lat`, `lon`, `raio`, `sentido`, `fiscalizacao_pontual`, `incluir_operacoes`, `incluir_trechos` |
+| `/api/v1/trechos` | `uf`, `municipio_ibge`, `rodovia`, `sentido`, `lat`, `lon`, `raio` |
+| `/api/v1/operacoes` | `uf`, `municipio_ibge`, `rodovia`, `modalidade`, `em`, `lat`, `lon`, `raio` |
+| `/api/v1/trafego` | `ponto_id` |
+| `/api/v1/atualizacoes` | `fonte`, `fonte_id`, `recurso`, `status` |
+| `/api/v1/status/estados/{uf}` | `uf` extraída do caminho |
+
+Também é possível liberar em `rotas` as categorias sem filtros obrigatórios
+`/api/v1/interface`, `/api/v1/status`, `/api/v1/status/estados`,
+`/api/v1/status/leituras`, `/api/v1/fontes`, `/api/v1/fontes/{id}`,
+`/api/v1/radares/{id}` (inclui o histórico) e `/api/v1/equipamentos/{id}`.
+Escreva os marcadores `{id}` e `{uf}` literalmente.
+
+#### Cotas em [abuso]
+
+Cada chave tem contadores próprios, mesmo se mudar de IP. A API conta uma
+leitura ao iniciar a consulta. O débito dos resultados consome pontos sem
+contar outra chamada. As janelas começam com a primeira consulta. Defina
+`janela_segundos` e `janela_longa_segundos` no arquivo da integração.
+Os demais custos, limites em pontos, prazos de bloqueio e validade do cursor
+herdam os valores de `[abuso]` do `radar.conf`. O modelo lista as opções
+que podem ser substituídas. O primeiro limite atingido prevalece.
+
+Uma chave inválida, revogada ou vencida recebe 401. Uma restrição de escopo
+ou perfil mal configurado impede a leitura com 403. Cota esgotada ou intervalo
+curto dá 429 com `Retry-After`. Reincidência pode suspender a chave com 403.
+A chave apresentada prevalece sobre IPs isentos e `X-Radar-Leitura`.
+Nenhum Bearer de leitura concede acesso administrativo ou de escrita.
+
+### Bearer de leitura sem cota
+
+Na seção `[api]` existente do `radar.conf` instalado, defina
+`bearer_leitura` com uma chave privada aleatória **sem ponto**. Use, por exemplo, a saída
+de `openssl rand -hex 32`. Cole somente o valor, sem o prefixo Bearer e sem
+calcular um hash. Vazio ou ausente desativa a credencial. O CGI lê a alteração
+na próxima requisição. Para revogar, apague o valor ou substitua-o.
+
+O cliente envia `Authorization: Bearer <chave>` por HTTPS. Nas consultas
+públicas controladas, a chave dispensa as cotas e os bloqueios da aplicação
+por IP, rede e agente. Autoriza busca por UF, raio ampliado e paginação
+profunda. Continuam valendo a validação de parâmetros, o tempo máximo e
+o prazo do cursor. Não habilita escrita, gestão, protocolos de terceiros
+ou intercâmbio. A chave fica em texto simples no arquivo local e nas cópias
+dele. Proteja ambos. O editor de configuração omite esse campo e o instalador
+não importa o segredo de um perfil.
+
+### Chaves anteriores via X-Radar-Leitura
+
 O arquivo `api.chaves_leitura_arquivo` fica dentro
 de `dados.dir` e contém um SHA-256 hexadecimal por linha. Emissão e revogação
 são manuais. Na sua instalação, gere um token aleatório para cada integração

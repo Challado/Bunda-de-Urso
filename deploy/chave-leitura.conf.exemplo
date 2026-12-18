@@ -1,0 +1,50 @@
+# Copie para dados/chaves/minha-ia.conf. Só linhas sem # estão ativas.
+# Coloque o nome do arquivo (sem .conf), ponto e o segredo aleatório.
+# Copie o valor completo para Authorization: Bearer <valor>.
+[chave]
+bearer =
+ativo = 1
+# inicio_em = 2027-01-01T00:00:00-03:00
+# expira_em = 2028-01-01T00:00:00-03:00
+# redes = 192.0.2.4,198.51.100.0/24,2001:db8::/32
+# user_agent_regex = ^MinhaIA/1$
+rotas = /api/v1/radares/busca
+metodos = GET,POST
+formatos = json,ndjson
+# parametros = uf,municipio_ibge,rodovia,limite,cursor,formato
+# obrigatorios = rodovia
+uf_inteira = 1
+limite_max = 50
+permitir_limite_zero = 0
+cursor_max = 500
+# raio_max_m = 2000
+timeout_consulta = 15
+ignorar_bloqueios = 0
+sem_cota = 0
+leituras_curta = 10
+leituras_longa = 500
+# intervalo_s = 2
+
+[filtros]
+# Um valor único é aplicado quando omitido. Com vários, o cliente deve escolher um.
+uf = PR
+# municipio_ibge = 4104808,4106902
+
+[abuso]
+janela_segundos = 60
+janela_longa_segundos = 86400
+# Opções omitidas herdam [abuso] do radar.conf.
+# chave_curta = 50000
+# chave_longa = 1000000
+# cursor_ttl = 300
+# pagina_grande_min = 150
+# custo_base = 10
+# resultados_por_ponto = 20
+# custo_pagina_grande = 12
+# custo_cursor = 15
+# custo_uf = 35
+# raio_por_ponto_m = 2000
+# bloqueio_1_s = 3600
+# bloqueio_2_s = 86400
+# bloqueio_3_s = 604800
+# repetir_apos_s = 60

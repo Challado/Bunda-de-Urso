@@ -75,6 +75,10 @@ proxies_confiaveis =
 limite_consulta = 200
 timeout_consulta = 60
 chaves_leitura_arquivo = chaves_leitura.sha256
+# Para perfis independentes use dados/chaves/<nome>.conf (chave-leitura.conf.exemplo).
+# Chave privada de leitura sem cota e sem ponto. Preencha apenas no radar.conf instalado.
+# Use somente o valor, sem o prefixo Bearer. Vazio desativa o acesso especial.
+bearer_leitura =
 
 [abuso]
 # As listas JSON podem ocupar várias linhas. Indente as continuações, inclusive ].

@@ -17,7 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from . import caminhos, geo, parametros_abuso, politica_acesso as politica
+from . import caminhos, chaves_leitura, geo, parametros_abuso, politica_acesso as politica
 
 ATUAL = ContextVar("orcamento_da_consulta", default=None)
 COOKIE = "radar_visita"
@@ -133,7 +133,6 @@ def _penalidades(estado, ponto, agente, cfg):
 
 class Controle:
     def __init__(self, rota, ambiente, endereco, params, limite):
-        self.cfg = cfg = parametros()
         self.categoria = politica.categoria_rota(rota)
         self.estado = self.categoria == "/api/v1/status/estados/{uf}"
         self.pasta = Path(caminhos.dentro_dados("abuso/orcamento", "controle de consultas"))
@@ -145,13 +144,28 @@ class Controle:
         prefixo = _prefixo(ip, 24 if ip.version == 4 else 64) if ip else self.ip
         agente = (ambiente.get("HTTP_USER_AGENT") or "")[:512]
         self.agente = _hash(_normalizar(agente))
-        self.chave = politica.chave_leitura_valida(ambiente)
+        try:
+            self.bearer = bearer = chaves_leitura.autorizar(
+                ambiente, ip, agente, self.categoria, rota, params, limite)
+        except chaves_leitura.Invalida:
+            raise Recusa(401, "bearer_invalido", "Chave de leitura inválida.") from None
+        except chaves_leitura.Negada:
+            raise Recusa(403, "consulta_negada", "A chave não autoriza esta consulta.") from None
+        self.cfg = cfg = parametros(bearer.orcamento if bearer else None)
         self.agente_exato = _hash(agente)
-        self.identidade = prefixo + "|" + self.agente_exato
         self.cookie = None
-        self.isento = bool(ip and any(ip in rede for rede in cfg["redes_isentas"]))
-        self.livre = self.isento or self.chave or politica.liberado(self.categoria, self.ip, agente)
-        self.ampla = self.isento or self.chave
+        if bearer:
+            self.identidade = bearer.identidade
+            self.livre = bearer.ignorar_bloqueios
+            self.ampla = True
+            if limite is not None:
+                limite = int(params.get("limite", limite))
+        else:
+            self.identidade = prefixo + "|" + self.agente_exato
+            isento = ip and any(ip in rede for rede in cfg["redes_isentas"])
+            chave = politica.chave_leitura_valida(ambiente)
+            self.ampla = isento or chave
+            self.livre = self.ampla or politica.liberado(self.categoria, self.ip, agente)
         self.campo = "depois" if self.estado else "cursor"
         filtros = {k: str(v) for k, v in params.items()
                    if k not in ("rota", self.campo, "limite", "formato", "delimitador")}
@@ -162,6 +176,8 @@ class Controle:
         if self.campo in params:
             self.offset, self.profundidade = self._ler_cursor(params[self.campo])
             params[self.campo] = str(self.offset)
+        if bearer and bearer.cursor_max is not None and self.profundidade > bearer.cursor_max:
+            raise Recusa(403, "consulta_negada", "A chave não autoriza esta profundidade de paginação.")
         if not self.livre:
             status = politica.bloqueio(self.categoria, self.ip, agente,
                                        float("inf") if limite == 0 else limite or 0, self.profundidade)
@@ -189,7 +205,10 @@ class Controle:
         if self.estado or (params.get("uf") and not (params.get("rodovia") or params.get("municipio_ibge"))):
             custo += cfg["custo_uf"]
         self.contas = []
-        if self.chave and not self.isento:
+        if bearer:
+            if not bearer.sem_cota:
+                self.contas.append(("chave", bearer.identidade, "chave"))
+        elif chave and not isento:
             self.contas.append(("chave", ambiente["HTTP_X_RADAR_LEITURA"].strip(), "chave"))
         elif not self.livre:
             perfil = self._perfil(ambiente, agente)
@@ -296,9 +315,9 @@ class Controle:
                     recusas.append((403, nome, custo, conta["bloqueio"] - agora))
                     continue
                 if conta.get("curta", 0) <= agora:
-                    conta.update(curta=agora + cfg["janela_segundos"], gasto=0, sinais={})
+                    conta.update(curta=agora + cfg["janela_segundos"], gasto=0, sinais={}, leituras=0)
                 if conta.get("longa", 0) <= agora:
-                    conta.update(longa=agora + cfg["janela_longa_segundos"], diario=0)
+                    conta.update(longa=agora + cfg["janela_longa_segundos"], diario=0, leituras_longas=0)
                 debito = custo
                 if inicio and (tipo == "ip" or (tipo == "rede" and valor.endswith("/64"))):
                     debito += _penalidades(conta["sinais"], self.ponto, self.agente_exato, cfg)
@@ -306,6 +325,19 @@ class Controle:
                 conta["diario"] += debito
                 espera = max(conta["curta"] if conta["gasto"] > cfg[perfil + "_curta"] else 0,
                              conta["longa"] if conta["diario"] > cfg[perfil + "_longa"] else 0)
+                if inicio and self.bearer:
+                    # O débito pelos resultados não conta como outra requisição.
+                    conta["leituras"] = conta.get("leituras", 0) + 1
+                    conta["leituras_longas"] = conta.get("leituras_longas", 0) + 1
+                    if self.bearer.leituras_curta and conta["leituras"] > self.bearer.leituras_curta:
+                        espera = max(espera, conta["curta"])
+                    if self.bearer.leituras_longa and conta["leituras_longas"] > self.bearer.leituras_longa:
+                        espera = max(espera, conta["longa"])
+                    if not espera and self.bearer.intervalo_s:
+                        if conta.get("proxima", 0) > agora:
+                            recusas.append((429, nome, debito, conta["proxima"] - agora))
+                        else:
+                            conta["proxima"] = agora + self.bearer.intervalo_s
                 if espera:
                     vezes = conta.get("vezes", 0) + 1 if conta.get("ultima", 0) > agora else 1
                     conta.update(vezes=vezes, ultima=agora + cfg["janela_longa_segundos"])
@@ -316,7 +348,8 @@ class Controle:
                         recusas.append((403, nome, debito, conta["bloqueio"] - agora))
                     else:
                         recusas.append((429, nome, debito, espera - agora))
-                conta["expira"] = max(conta["longa"], conta["curta"], conta.get("bloqueio", 0),
+                conta["expira"] = max(conta["longa"], conta["curta"], conta.get("proxima", 0),
+                                      conta.get("bloqueio", 0),
                                       conta.get("ultima", 0))
             for caminho, grupo in arquivos.items():
                 _gravar(caminho, json.dumps(grupo, separators=(",", ":")).encode())

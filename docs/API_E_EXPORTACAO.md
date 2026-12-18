@@ -135,7 +135,7 @@ Os IDs dependem da base consultada; os exemplos não reservam um ID específico.
 | `raio` | Inteiro em metros. Consulte `raio_publico_m` na interface. |
 | `formato` | `json`, `ndjson`, `xml`, `txt`, `dif`, `edi` ou `edifact`. Padrão `json`. |
 | `limite` | Use `0` para todos os resultados a partir do cursor. Valores positivos de 1 a 200 seguem o teto da instância. Padrão 100. |
-| `cursor` | Cursor devolvido na página anterior. Acima do limite público, exige `X-Radar-Leitura`. |
+| `cursor` | Cursor devolvido na página anterior. Acima do limite público, exige uma chave de leitura autorizada. |
 | `uf` | Sigla, por exemplo `GO`. |
 | `municipio_ibge` | Código IBGE do município, com 7 dígitos. |
 | `rodovia` | Código da via, por exemplo `GO-060` ou `BR-277`. |
@@ -386,6 +386,24 @@ Ao receber HTTP 429, interrompa os pedidos pelo número de segundos em
 `erro.codigo`, `erro.mensagem` e `erro.politica_url`.
 [Configuração do controle](CONFIGURACAO.md#política-de-acesso-da-instância-pública)
 
+## Leitura com Bearer na sua instância
+
+Se o operador configurou [o Bearer de leitura](CONFIGURACAO.md#uma-chave-bearer-por-integração),
+envie a chave diretamente no cabeçalho de cada consulta GET ou POST.
+Mantenha a chave fora da URL, do JavaScript público e do repositório.
+
+```sh
+curl -H "Authorization: Bearer $RADAR_BEARER" \
+  "$RADAR_API?rota=/api/v1/radares/busca&uf=PR&limite=1"
+```
+
+Nas consultas sujeitas à política de leitura, um Bearer inválido recebe 401.
+O operador pode definir rotas, filtros, formatos, prazos e cotas por chave.
+Use a credencial inteira, inclusive o prefixo de identificação quando houver
+(`minha-ia.<segredo>`). Uma consulta fora do escopo recebe 403. Respeite
+`Retry-After` ao receber 429. O Bearer de leitura não substitui credenciais
+de gestão, ingestão ou intercâmbio.
+
 ## Paginação e consultas sem teto
 
 `limite=0` mantém todos os resultados a partir do cursor e respeita os filtros.
@@ -396,14 +414,17 @@ atinge a consulta inteira. Exemplo de recorte permitido em baixo volume
 Na primeira consulta omita `cursor`. Depois envie o valor opaco de
 `resultado.proximo_cursor`, sem fazer aritmética. Em `status/estados/{uf}`
 use `proximo_depois` como `depois`. Mantenha a rota, os filtros, o prefixo
-de rede e o mesmo User-Agent. Valores numéricos, adulterados ou vencidos
+de rede e o mesmo User-Agent. Com Bearer de leitura, mantenha a mesma chave
+desde a primeira página e os mesmos filtros. Nesse caso, o IP e o User-Agent
+podem mudar se o perfil permitir. Valores numéricos, adulterados ou vencidos
 recebem HTTP 422. Reinicie a busca quando o cursor expirar (padrão de 5 minutos).
-Se `exige_chave` for verdadeiro, a próxima página exige `X-Radar-Leitura`.
+Se `exige_chave` for verdadeiro, use `X-Radar-Leitura` ou reinicie com um Bearer autorizado.
 O deslocamento público máximo inicial é 400 registros. Acima dele a API
 retorna HTTP 401 sem a chave. A chave não autoriza acesso à gestão.
 
 O exemplo abaixo exporta o cadastro de Goiás de uma instância própria.
-Preencha `RADAR_API` com o endereço completo da sua API.
+Preencha `RADAR_API` com o endereço completo da sua API e `RADAR_BEARER`
+com uma chave autorizada para o recorte e a paginação do exemplo.
 
 ```python
 import json
@@ -417,7 +438,7 @@ parametros = {"rota": "/api/v1/radares/busca", "uf": "GO", "limite": 200, "forma
 with open("goias.ndjson", "w", encoding="utf-8") as destino:
     while True:
         pedido = Request(api + "?" + urlencode(parametros),
-                         headers={"X-Radar-Leitura": os.environ["RADAR_CHAVE_LEITURA"]})
+                         headers={"Authorization": "Bearer " + os.environ["RADAR_BEARER"]})
         with urlopen(pedido, timeout=60) as resposta:
             pagina = json.load(resposta)
         if not pagina.get("sucesso"):

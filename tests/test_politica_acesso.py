@@ -97,6 +97,196 @@ class PoliticaAcessoTest(unittest.TestCase):
         self.assertEqual(self.req(HTTP_X_RADAR_LEITURA=chave, REMOTE_ADDR="203.0.113.5")[0], 429)
         self.assertEqual(self.req("/api/v1/status/coletores", HTTP_X_RADAR_LEITURA=chave)[0], 401)
 
+    def criar_perfil(self, regras="", nome="cliente"):
+        token = nome + "." + os.urandom(24).hex()
+        arquivo = self.raiz / "chaves" / (nome + ".conf")
+        arquivo.parent.mkdir(exist_ok=True)
+        arquivo.write_text(f"[chave]\nbearer = {token}\n" + regras)
+        return {"HTTP_AUTHORIZATION": "Bearer " + token}
+
+    def test_bearer_filtros_get_post_e_rotas_sem_suporte(self):
+        self.preparar(3)
+        auth = self.criar_perfil("parametros = uf,limite,formato\n[filtros]\nuf = PR\n")
+        resposta = self.req(**auth)
+        self.assertEqual(resposta[0], 200)
+        self.assertEqual(json.loads(resposta[2])["resultado"]["retornados"], 0)
+        self.assertEqual(self.req(query="uf=PR", **auth)[0], 200)
+        self.assertEqual(self.req("/api/v1/status/estados/PR", **auth)[0], 200)
+        with patch.object(nucleo, "_conn", side_effect=AssertionError("abriu banco")):
+            for rota, query in (("/api/v1/radares/busca", "uf=SP"), ("/api/v1/radares/busca", "uf="),
+                                ("/api/v1/radares/busca", "incluir_inativos=1"),
+                                ("/api/v1/status/estados/SC", "uf=PR"), ("/api/v1/radares/P-1", "uf=PR"),
+                                ("/api/v1/status/estados", ""), ("/api/v1/trafego", "uf=PR")):
+                self.assertEqual(self.req(rota, query, **auth)[0], 403, (rota, query))
+            for valor in ("SP", None, False, ["PR"]):
+                env = dict(REQUEST_METHOD="POST", CONTENT_TYPE="application/json",
+                           PATH_INFO="/api/v1/radares/busca", QUERY_STRING="uf=PR", **auth)
+                self.assertEqual(nucleo.handle_request(env, json.dumps({"uf": valor}).encode())[0], 403)
+        auth = self.criar_perfil("obrigatorios = rodovia\n[filtros]\nuf = PR,SC\n")
+        for query in ("uf=PR", "rodovia=BR-163", "uf=SP&rodovia=BR-163"):
+            self.assertEqual(self.req(query=query, **auth)[0], 403)
+        self.assertEqual(self.req(query="uf=SC&rodovia=BR-163", **auth)[0], 200)
+
+    def test_bearer_origem_metodo_formato_e_limite(self):
+        self.preparar(3)
+        auth = self.criar_perfil("""rotas = /api/v1/radares/busca
+metodos = GET
+redes = 192.0.2.3-192.0.2.7,2001:db8::/32
+user_agent_regex = ^MinhaIA$
+formatos = json,edifact
+limite_max = 1
+cursor_max = 0
+uf_inteira = 0
+""")
+        self.assertEqual(self.req(**auth)[0], 403)
+        auth["HTTP_USER_AGENT"] = "MinhaIA"
+        for extra in (dict(REMOTE_ADDR="127.0.0.1"), dict(metodo="POST"), dict(rota="/api/v1/status"),
+                      dict(query="limite=0"), dict(query="limite=2"), dict(query="formato=xml")):
+            self.assertEqual(self.req(**extra, **auth)[0], 403, extra)
+        self.assertEqual(self.req(query="uf=PR", **auth)[0], 403)
+        self.assertEqual(self.req(query="rodovia=BR-163&formato=edi", REMOTE_ADDR="2001:db8::2", **auth)[0], 200)
+        auth = self.criar_perfil("limite_max = 1\ncursor_max = 0\n")
+        pagina = json.loads(self.req(**auth)[2])["resultado"]
+        self.assertEqual(pagina["retornados"], 1)
+        self.assertEqual(self.req(query="cursor=" + pagina["proximo_cursor"], **auth)[0], 403)
+        auth = self.criar_perfil("raio_max_m = 500\npermitir_limite_zero = 1\n")
+        self.assertEqual(self.req(query="limite=0", **auth)[0], 200)
+        for query in ("lat=-23&lon=-50", "lat=-23&lon=-50&raio=501"):
+            self.assertEqual(self.req("/api/v1/radares", query, **auth)[0], 403)
+        self.assertEqual(self.req("/api/v1/radares", "lat=-23&lon=-50&raio=500", **auth)[0], 200)
+        self.assertEqual(self.req("/api/v1/trechos", **auth)[0], 403)
+
+    def test_bearer_prazo_da_consulta_so_pode_diminuir(self):
+        self.preparar()
+        self.gravar("[api]\ntimeout_consulta=12\n")
+        for pedido, efetivo in ((4, 4), (30, 12)):
+            auth = self.criar_perfil(f"timeout_consulta={pedido}\n")
+            with patch.object(db, "connect", wraps=db.connect) as conectar:
+                status, cabecalhos, _ = self.req(**auth)
+                self.assertEqual(status, 200)
+                self.assertEqual(cabecalhos["Cache-Control"], "no-store")
+                self.assertEqual(conectar.call_args.kwargs["timeout_ms"], efetivo * 1000)
+
+    def test_bearer_exemplo_instalado_e_requisicoes_concorrentes(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.preparar(1)
+        modelo = Path(__file__).resolve().parents[1] / "deploy/chave-leitura.conf.exemplo"
+        auth = self.criar_perfil(nome="minha-ia")
+        caminho = self.raiz / "chaves/minha-ia.conf"
+        token = auth["HTTP_AUTHORIZATION"].split()[1]
+        caminho.write_text(modelo.read_text().replace("bearer =", "bearer = " + token))
+        self.assertEqual(self.req(**auth)[0], 200)
+        self.assertEqual(self.req(query="uf=SP", **auth)[0], 403)
+        self.assertEqual(self.req(query="limite=0", **auth)[0], 403)
+        auth = self.criar_perfil("leituras_curta=1")
+        with ThreadPoolExecutor(2) as grupo:
+            respostas = list(grupo.map(lambda _: self.req(**auth)[0], range(2)))
+        self.assertEqual(sorted(respostas), [200, 429])
+
+    def test_bearer_validade_revogacao_erros_e_links(self):
+        self.preparar()
+        arquivo = self.raiz / "chaves/cliente.conf"
+        for regras in ("ativo=0", "inicio_em=2999-01-01", "expira_em=2001-01-01T00:00:01-03:00"):
+            self.assertEqual(self.req(**self.criar_perfil(regras))[0], 401)
+        for regras in ("limite_ma=5", "ativo=1\nativo=0", "rotas=/api/v1/gestao",
+                       "sem_cota=1\nleituras_curta=5", "[filtros]\nestado=PR", "[abuso]\nchave_curta=0"):
+            auth = self.criar_perfil(regras)
+            status, _, erro = self.req(**auth)
+            self.assertEqual(status, 403)
+            self.assertNotIn(auth["HTTP_AUTHORIZATION"].split()[1], str(erro))
+        self.assertEqual(self.req()[0], 200)
+        auth = self.criar_perfil()
+        self.assertEqual(self.req(**auth)[0], 200)
+        arquivo.rename(self.raiz / "antiga")
+        self.assertEqual(self.req(**auth)[0], 401)
+        arquivo.symlink_to(self.raiz / "antiga")
+        self.assertEqual(self.req(**auth)[0], 401)
+        for chave in ("cliente.errada", "../cliente.segredo", "/cliente.segredo"):
+            self.assertEqual(self.req(HTTP_AUTHORIZATION="Bearer " + chave)[0], 401)
+
+    def test_bearer_contas_por_chave_intervalo_e_bloqueios(self):
+        self.preparar(1)
+        self.gravar('[abuso]\nbloqueios = [{"user_agent_regex":"Robo"}]\n')
+        a = self.criar_perfil("leituras_curta=1\n", "a")
+        b = self.criar_perfil("leituras_longa=1\n", "b")
+        for auth in (a, b):
+            self.assertEqual(self.req(**auth)[0], 200)
+            self.assertEqual(self.req(REMOTE_ADDR="127.0.0.1", HTTP_X_RADAR_LEITURA="outra", **auth)[0], 429)
+        c = self.criar_perfil("intervalo_s=10\n")
+        with patch("core.orcamento.time.time", return_value=1000):
+            self.assertEqual(self.req(**c)[0], 200)
+            self.assertEqual(self.req(**c)[1]["Retry-After"], "10")
+        with patch("core.orcamento.time.time", return_value=1010):
+            self.assertEqual(self.req(**c)[0], 200)
+        self.assertEqual(self.req(**self.criar_perfil("[abuso]\nchave_curta=10\n"))[0], 429)
+        for regra, status in (("sem_cota=1", 403), ("ignorar_bloqueios=1", 200)):
+            self.assertEqual(self.req(HTTP_USER_AGENT="Robo", **self.criar_perfil(regra))[0], status)
+        for arquivo in self.raiz.rglob("*.json"):
+            self.assertNotIn(a["HTTP_AUTHORIZATION"].split()[1], arquivo.read_text())
+
+    def test_bearer_isenta_leitura_e_assina_cursor_para_a_ia(self):
+        self.preparar(3)
+        chave = os.urandom(32).hex()
+        self.gravar(f'[api]\nbearer_leitura = {chave}\n[abuso]\n'
+                    'bloqueios = [{"user_agent_regex":"Rob[o]"}]\n'
+                    'cursor_publico_max = 0\nchave_curta = 1\nip_curta = 1\n')
+        self.assertEqual(self.req(HTTP_USER_AGENT="Robo")[0], 403)
+        auth = dict(HTTP_AUTHORIZATION="Bearer " + chave)
+        for metodo in ("GET", "POST"):
+            status, _, corpo = self.req(query="limite=1", metodo=metodo, HTTP_USER_AGENT="Robo", **auth)
+            self.assertEqual(status, 200)
+            pagina = json.loads(corpo)["resultado"]
+            self.assertFalse(pagina.get("exige_chave"))
+            query = "limite=1&cursor=" + pagina["proximo_cursor"]
+            self.assertEqual(self.req(query=query, REMOTE_ADDR="203.0.113.1",
+                                      HTTP_USER_AGENT="Outra IA", **auth)[0], 200)
+            self.assertEqual(self.req(query=query)[0], 422)
+            self.assertEqual(self.req(query=query + "&uf=SP", **auth)[0], 422)
+            self.assertEqual(self.req(query="uf=SP&limite=0", **auth)[0], 200)
+            self.assertEqual(self.req(query="limite=201", **auth)[0], 422)
+        self.assertNotIn(chave, str(corpo))
+        self.gravar("[api]\nbearer_leitura = nova-chave-de-teste\n")
+        self.assertEqual(self.req(**auth)[0], 401)
+        self.assertEqual(self.req(query=query, HTTP_AUTHORIZATION="bearer nova-chave-de-teste")[0], 422)
+        self.assertEqual(self.req(HTTP_AUTHORIZATION="bearer nova-chave-de-teste")[0], 200)
+
+    def test_bearer_invalido_desabilitado_e_escopo(self):
+        self.preparar()
+        chave = os.urandom(32).hex()
+        auth = dict(HTTP_AUTHORIZATION="Bearer " + chave)
+        for texto in ("", "[api]\nbearer_leitura =\n"):
+            self.gravar(texto)
+            self.assertEqual(self.req(**auth)[0], 401)
+            self.assertEqual(self.req()[0], 200)
+        self.gravar(f"[api]\nbearer_leitura = {chave}\n")
+        for valor in ("Bearer", "Bearer incorreto", "Bearer " + chave + " extra", "Bearer ç"):
+            status, h, corpo = self.req(HTTP_AUTHORIZATION=valor)
+            self.assertEqual(status, 401)
+            self.assertIn("Bearer", h["WWW-Authenticate"])
+            self.assertNotIn(chave, str(corpo))
+        self.assertEqual(self.req(query="uf=SP&bearer_leitura=" + chave)[0], 422)
+        for rota in ("/api/v1/gestao", "/api/v1/gestao/tokens", "/api/v1/intercambio/identidade",
+                     "/api/v1/status/coletores", "/api/v1/radares/envios/xyz"):
+            with self.subTest(rota=rota):
+                self.assertEqual(self.req(rota, **auth)[0], 401)
+        status, _, _ = nucleo.handle_request(dict(REQUEST_METHOD="POST", PATH_INFO="/api/v1/radares",
+                                                  CONTENT_TYPE="application/json", **auth), b"[]")
+        self.assertEqual(status, 401)
+
+    def test_bearer_nao_aparece_no_editor_e_sobrevive_a_alteracoes(self):
+        chave = os.urandom(32).hex()
+        self.gravar(f"raiz = {self.raiz}\n[api]\nbearer_leitura = {chave}\n")
+        self.assertEqual(caminhos.problemas(), [])
+        for web in (False, True):
+            dados = configuracao.consultar(web=web)
+            self.assertNotIn(chave, str(dados))
+            with self.assertRaises(governanca.GovernancaError):
+                configuracao.salvar({"revisao": dados["revisao"],
+                                     "alteracoes": {"api.bearer_leitura": "outra"}}, web=web)
+        salvo = configuracao.salvar({"revisao": dados["revisao"], "alteracoes": {"api.max_body": "65536"}})
+        self.assertNotIn(chave, str(salvo))
+        self.assertEqual(caminhos.valor("api", "bearer_leitura")[0], chave)
+
     def test_liberacoes_e_bloqueios_com_regex_cidr_e_intervalo(self):
         self.gravar('''[abuso]
 bloqueios = [
