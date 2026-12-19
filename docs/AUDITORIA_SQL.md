@@ -5,30 +5,30 @@ A auditoria interna usou o commit `5561dd1`. A revisão das leituras públicas u
 solicitada deve sair de uma instrução parametrizada, inclusive quando o
 cliente pede todos os registros de uma UF ou quando a página está vazia.
 
-## Revisão 0031 no PostgreSQL
+## Migração 0032 e desempenho por motor
 
-O mapa publicado só é usado enquanto as revisões atual e publicada coincidem.
-A mesma instrução parametrizada escolhe o caminho e busca os membros. Para a
-projeção válida, o PostgreSQL encontra o canônico pelo índice único e recupera
-os membros por `(canonico_id, entidade_id)`. Quando as revisões divergem, a
-consulta percorre as decisões vigentes a partir dos candidatos filtrados.
-O painel também invalida a cobertura e passa a calculá-la ao vivo.
+O PostgreSQL voltou a percorrer as decisões vigentes e aplicadas por
+`LATERAL`, partindo dos IDs selecionados. A 0031 permanece no histórico.
+A 0032 remove seus 23 gatilhos, a função de invalidação e as quatro
+materializações de identidade. Após confirmar o snapshot, o coletor usa
+a mesma conexão para renovar apenas `COBERTURA_PONTO_PUBLICADA` com
+`REFRESH MATERIALIZED VIEW CONCURRENTLY`. O SQLite mantém o cálculo ao vivo.
 
-Após o commit da publicação, a mesma conexão inicia uma transação. Primeiro
-captura a revisão publicada, depois renova os mapas de pontos e equipamentos
-e a cobertura, sempre com `REFRESH MATERIALIZED VIEW CONCURRENTLY`. Se uma
-escrita for confirmada entre as etapas, a revisão capturada ficará diferente
-da atual e impedirá o uso dos mapas. Se a atualização falhar, o rollback
-preserva o conjunto anterior e a consulta continua conferindo a revisão.
-Nunca renove apenas a revisão publicada. O importador faz a carga inicial das
-quatro projeções na mesma ordem dentro da transação de importação.
+Um UPDATE sem linhas deixou de invalidar o painel. Na 0031, uma segunda
+conexão alterando outra linha atingia o limite de 400 ms no refresh da
+revisão. Após a 0032, essa escrita levou 2,5 ms em decisões e 8,1 ms em
+vínculos no ensaio local. O teste repete os dois casos com transações
+sobrepostas e compara o catálogo migrado com o da instalação nova.
 
-Uma transação de leitura já iniciada mantém sua fotografia. A decisão vale
-para a própria transação de escrita e para as leituras iniciadas após o
-commit. Escritas concorrentes que invalidam a revisão podem aguardar a
-liberação do marcador até o commit. Evite manter transações abertas.
-O papel de escrita precisa poder renovar as visões materializadas.
-O SQLite continua com o percurso ao vivo.
+A identidade reflete o commit na próxima leitura. Uma transação em
+isolamento repetível mantém sua fotografia. O painel considera o snapshot,
+as alterações e as datas de aplicação, reversão e decisão de manter separados.
+Uma data retroativa pode deixar a cobertura anterior válida até a próxima
+publicação. Se a renovação falhar, consulte `cobertura.atualizacao_erro`.
+
+[Plano SQLite](PLANO_SQLITE_0032.md) · [Plano PostgreSQL](PLANO_POSTGRES_0032.md)
+
+## Experimento anterior, substituído pela 0032
 
 ### Ensaio da 0031 contra `3579baf`
 
@@ -151,7 +151,7 @@ merece nova medição em ambiente isolado.
 As metas absolutas de CGI e de planejamento seguem em aberto. O plano de
 P-225 exige mais planejamento e a instrução passou de 38 para 46 kB com
 as recursões locais. O ganho medido veio da execução. A proposta de materialização dessa rodada foi aprovada posteriormente
-e implementada na migração 0031.
+e implementada na migração 0031. A migração 0032 a retirou.
 
 ## Escopo da revisão
 

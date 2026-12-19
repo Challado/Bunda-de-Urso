@@ -6,6 +6,52 @@ TIPOS_SQL = {
 }
 
 
+def _arestas_sqlite(tipo):
+    decisao, _, chave = TIPOS_SQL[tipo]
+    return f"""
+        JOIN {decisao} src ON src.{chave}=r.entidade_id
+        JOIN DECISAO_DUPLICIDADE_VIGENTE d ON d.id=src.decisao_id AND d.decisao='unificar'
+        JOIN DECISAO_DUPLICIDADE_APLICACAO ap ON ap.decisao_id=d.id
+        JOIN {decisao} dst ON dst.decisao_id=src.decisao_id AND dst.{chave}<>r.entidade_id
+        """
+
+
+def _sementes_aplicadas(tipo, ids, postgres):
+    tabela, _, chave = TIPOS_SQL[tipo]
+    return f"""
+        SELECT DISTINCT s.id FROM ({ids}) s
+        WHERE EXISTS (
+            SELECT 1 FROM {tabela} src
+            JOIN DECISAO_DUPLICIDADE_VIGENTE d ON d.id=src.decisao_id AND d.decisao='unificar'
+            JOIN DECISAO_DUPLICIDADE_APLICACAO ap ON ap.decisao_id=d.id
+            WHERE src.{chave}=s.id LIMIT 1 {"OFFSET 0" if postgres else ""}
+        )
+    """
+
+
+def membros_sqlite(tipo, ids, *, pagina=False, apenas_grupos=False):
+    """Expanda uma fronteira única, sem calcular o canônico de cada semente.
+
+    UNION encerra ciclos. Na página, o mesmo ponto pode ser principal e
+    alcançado por outro principal divergente. Preserve sua distância original.
+    """
+    _, _, chave = TIPOS_SQL[tipo]
+    if apenas_grupos:
+        ids = _sementes_aplicadas(tipo, ids, False)
+    colunas = ",principal,distancia" if pagina else ""
+    iniciais = ",id,distancia" if pagina else ""
+    vizinhos = ",NULL,NULL" if pagina else ""
+    agrupar = ",MAX(principal) AS principal,MAX(distancia) AS distancia" if pagina else ""
+    return f"""
+        WITH RECURSIVE membros(entidade_id{colunas}) AS (
+            SELECT id{iniciais} FROM ({ids})
+            UNION
+            SELECT dst.{chave}{vizinhos} FROM membros r {_arestas_sqlite(tipo)}
+        )
+        SELECT entidade_id AS id{agrupar} FROM membros {"GROUP BY entidade_id" if pagina else ""}
+    """
+
+
 def componentes(tipo, sementes, *, lateral=False, indexado=False):
     """CTEs recursivas. Cada semente só percorre as arestas que alcança."""
     decisao, vinculo, chave = TIPOS_SQL[tipo]
@@ -31,12 +77,7 @@ def componentes(tipo, sementes, *, lateral=False, indexado=False):
         # SQLite visita os índices da entidade e da decisão a partir do
         # vértice recursivo. Não construa arestas para todo o país.
         membros_decididos = ""
-        arestas = f"""
-        JOIN {decisao} src ON src.{chave}=r.entidade_id
-        JOIN DECISAO_DUPLICIDADE_VIGENTE d ON d.id=src.decisao_id AND d.decisao='unificar'
-        JOIN DECISAO_DUPLICIDADE_APLICACAO ap ON ap.decisao_id=d.id
-        JOIN {decisao} dst ON dst.decisao_id=src.decisao_id AND dst.{chave}<>r.entidade_id
-        """
+        arestas = _arestas_sqlite(tipo)
         alvo = f"dst.{chave}"
     if lateral:
         # Um recorte pequeno deve alcançar os índices do vértice e da decisão.
@@ -99,53 +140,13 @@ def componentes(tipo, sementes, *, lateral=False, indexado=False):
     """.strip()
 
 
-REVISAO_VIGENTE = """
-SELECT EXISTS (
-    SELECT 1 FROM REVISAO_IDENTIDADE r JOIN REVISAO_IDENTIDADE_PUBLICADA p
-      USING (id, transacao, instante)
-)
-"""
-
-
 def mapa_recortado(tipo, ids, *, postgres):
     """Mesma projeção da view para todos os componentes tocados pelas sementes.
 
     Uma entidade sem unificação aplicada não pertence ao mapa. Essa diferença
     importa na lista, que só expande o equipamento se ele estiver no mapa.
     """
-    if postgres:
-        # A mesma fotografia decide a origem e lê os membros. Mesmo um mapa
-        # publicado vazio é válido. Só expanda os grupos tocados pela leitura.
-        publicada = "IDENTIDADE_" + tipo.upper() + "_PUBLICADA"
-        atual = _mapa_atual(tipo, "SELECT id FROM recorte WHERE NOT (SELECT ok FROM vigente)", postgres)
-        return f"""
-            WITH recorte AS MATERIALIZED ({ids}),
-                 vigente AS MATERIALIZED ({REVISAO_VIGENTE} AS ok)
-            SELECT i.entidade_id,c.canonico_id FROM (
-                SELECT DISTINCT m.canonico_id FROM recorte r
-                CROSS JOIN LATERAL (SELECT canonico_id FROM {publicada}
-                                    WHERE entidade_id=r.id OFFSET 0) m
-                WHERE (SELECT ok FROM vigente)
-            ) c CROSS JOIN LATERAL (
-                SELECT entidade_id FROM {publicada}
-                WHERE canonico_id=c.canonico_id OFFSET 0
-            ) i
-            UNION ALL SELECT * FROM ({atual}) vivo
-        """
-    return _mapa_atual(tipo, ids, postgres)
-
-
-def _mapa_atual(tipo, ids, postgres):
-    tabela, _, chave = TIPOS_SQL[tipo]
-    sementes = f"""
-        SELECT DISTINCT s.id FROM ({ids}) s
-        WHERE EXISTS (
-            SELECT 1 FROM {tabela} src
-            JOIN DECISAO_DUPLICIDADE_VIGENTE d ON d.id=src.decisao_id AND d.decisao='unificar'
-            JOIN DECISAO_DUPLICIDADE_APLICACAO ap ON ap.decisao_id=d.id
-            WHERE src.{chave}=s.id LIMIT 1 {"OFFSET 0" if postgres else ""}
-        )
-    """
+    sementes = _sementes_aplicadas(tipo, ids, postgres)
     return f"""
         WITH RECURSIVE {componentes(tipo, sementes, lateral=postgres, indexado=True)}
         SELECT entidade_id,canonico_id FROM grupos_identidade

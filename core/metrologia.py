@@ -39,13 +39,13 @@ LEFT JOIN ORGANIZACAO fe ON fe.id = me.fabricante_id
 
 
 _NUMEROS_SQL = """
-        WITH alvos AS MATERIALIZED (SELECT id FROM EQUIPAMENTO WHERE id IN ({ids})),
+        WITH alvos_numero AS MATERIALIZED (SELECT id FROM EQUIPAMENTO WHERE id IN ({ids})),
         vinculos AS (
             SELECT v.equipamento_id, v.identificador_id FROM IDENTIFICADOR_EQUIPAMENTO v
-            JOIN alvos a ON a.id=v.equipamento_id
+            JOIN alvos_numero a ON a.id=v.equipamento_id
             UNION
             SELECT i.equipamento_id, ip.identificador_id FROM INSTALACAO i
-            JOIN alvos a ON a.id=i.equipamento_id
+            JOIN alvos_numero a ON a.id=i.equipamento_id
             JOIN IDENTIFICADOR_PONTO ip ON ip.ponto_id=i.ponto_id
         )
         SELECT v.equipamento_id, ie.valor FROM vinculos v
@@ -207,44 +207,58 @@ def incluir_correspondencias(q, pid, clausulas):
                       WHERE v.ponto_id=p.id AND v.decisao_id IS NULL)
     """, [pid])
     q.incluir("origem", "SELECT id,situacao FROM origem", "id situacao")
-    q.definir("originais", """
+    # No SQLite a origem tem no máximo uma linha. Fixe esse lado externo
+    # para buscar instalações, marcos e registros pelos respectivos índices.
+    juncao = "JOIN" if q.postgres else "CROSS JOIN"
+    q.definir("originais", f"""
         SELECT DISTINCT e.id,e.numero_serie,e.tipo_radar_id,e.modelo_id
-        FROM origem o JOIN INSTALACAO i ON i.ponto_id=o.id JOIN EQUIPAMENTO e ON e.id=i.equipamento_id
+        FROM origem o {juncao} INSTALACAO i ON i.ponto_id=o.id {juncao} EQUIPAMENTO e ON e.id=i.equipamento_id
     """)
     q.incluir("originais", "SELECT * FROM originais", "id numero_serie tipo_radar_id modelo_id")
-    q.definir("velocidades", """
-        SELECT DISTINCT l.velocidade_kmh FROM LIMITE_VELOCIDADE l
-        LEFT JOIN FAIXA_FISCALIZACAO f ON f.id=l.faixa_id JOIN origem o ON o.id=COALESCE(l.ponto_id,f.ponto_id)
-    """)
+    if q.postgres:
+        velocidades = """
+            SELECT DISTINCT l.velocidade_kmh FROM LIMITE_VELOCIDADE l
+            LEFT JOIN FAIXA_FISCALIZACAO f ON f.id=l.faixa_id
+            JOIN origem o ON o.id=COALESCE(l.ponto_id,f.ponto_id)
+        """
+    else:
+        velocidades = """
+            SELECT l.velocidade_kmh FROM origem o CROSS JOIN LIMITE_VELOCIDADE l ON l.ponto_id=o.id
+            UNION
+            SELECT l.velocidade_kmh FROM origem o CROSS JOIN FAIXA_FISCALIZACAO f ON f.ponto_id=o.id
+            CROSS JOIN LIMITE_VELOCIDADE l ON l.faixa_id=f.id WHERE l.ponto_id IS NULL
+        """
+    q.definir("velocidades", velocidades)
     q.incluir("velocidades", "SELECT * FROM velocidades", "velocidade_kmh")
-    q.definir("marcos", """
-        SELECT p.id,s.codigo AS situacao FROM PONTO_FISCALIZACAO p
-        JOIN origem o ON p.municipio_id=o.municipio_id AND p.via_id=o.via_id AND p.km=o.km AND p.id<>o.id
+    q.definir("marcos", f"""
+        SELECT p.id,s.codigo AS situacao FROM origem o
+        {juncao} PONTO_FISCALIZACAO p ON p.municipio_id=o.municipio_id
+            AND p.via_id=o.via_id AND p.km=o.km AND p.id<>o.id
         LEFT JOIN SITUACAO_OPERACIONAL s ON s.id=p.situacao_operacional_id WHERE 1=1
     """ + cond)
-    q.definir("locais", """
+    q.definir("locais", f"""
         SELECT DISTINCT p.id AS ponto_id,e.id AS equipamento_id,e.numero_serie,e.modelo_id,
                e.tipo_radar_id,r.id AS registro_id
-        FROM marcos p JOIN INSTALACAO i ON i.ponto_id=p.id
-        JOIN EQUIPAMENTO e ON e.id=i.equipamento_id
-        JOIN VINCULO_REGISTRO_EQUIPAMENTO ve ON ve.equipamento_id=e.id AND ve.decisao_id IS NULL
-        JOIN REGISTRO_FONTE r ON r.id=ve.registro_id JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
-        JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id JOIN FONTE f ON f.id=rf.fonte_id
-        JOIN REGISTRO_FONTE_OFICIAL ofi ON ofi.registro_id=r.id
+        FROM marcos p {juncao} INSTALACAO i ON i.ponto_id=p.id
+        {juncao} EQUIPAMENTO e ON e.id=i.equipamento_id
+        {juncao} VINCULO_REGISTRO_EQUIPAMENTO ve ON ve.equipamento_id=e.id AND ve.decisao_id IS NULL
+        {juncao} REGISTRO_FONTE r ON r.id=ve.registro_id {juncao} ARTEFATO_COLETA a ON a.id=r.artefato_id
+        {juncao} RECURSO_FONTE rf ON rf.id=a.recurso_id {juncao} FONTE f ON f.id=rf.fonte_id
+        {juncao} REGISTRO_FONTE_OFICIAL ofi ON ofi.registro_id=r.id
         WHERE f.nome LIKE 'INMETRO%' AND (SELECT count(*) FROM velocidades)=1
           AND EXISTS (SELECT 1 FROM VELOCIDADE_NOMINAL_INSTRUMENTO v
-                      JOIN velocidades l ON l.velocidade_kmh=v.velocidade_kmh WHERE v.registro_id=r.id)
+                      {juncao} velocidades l ON l.velocidade_kmh=v.velocidade_kmh WHERE v.registro_id=r.id)
     """)
     q.incluir("locais", "SELECT * FROM locais ORDER BY ponto_id,equipamento_id,registro_id",
               "ponto_id equipamento_id numero_serie modelo_id tipo_radar_id registro_id")
-    q.definir("outras", """
+    q.definir("outras", f"""
         SELECT DISTINCT p.id AS ponto_id,p.situacao,r.id,pf.payload_original,f.nome,pf.serie_cadastral
-        FROM marcos p JOIN VINCULO_REGISTRO_PONTO vp ON vp.ponto_id=p.id AND vp.decisao_id IS NULL
-        JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
-        JOIN PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
-        JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
-        JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id JOIN FONTE f ON f.id=rf.fonte_id
-        JOIN REGISTRO_FONTE_OFICIAL ofi ON ofi.registro_id=r.id
+        FROM marcos p {juncao} VINCULO_REGISTRO_PONTO vp ON vp.ponto_id=p.id AND vp.decisao_id IS NULL
+        {juncao} REGISTRO_FONTE r ON r.id=vp.registro_id
+        {juncao} PAYLOAD_FONTE pf ON pf.hash_registro=r.hash_registro
+        {juncao} ARTEFATO_COLETA a ON a.id=r.artefato_id
+        {juncao} RECURSO_FONTE rf ON rf.id=a.recurso_id {juncao} FONTE f ON f.id=rf.fonte_id
+        {juncao} REGISTRO_FONTE_OFICIAL ofi ON ofi.registro_id=r.id
         WHERE pf.serie_cadastral IN (SELECT upper(trim(numero_serie)) FROM locais)
     """)
     q.incluir("outras", "SELECT * FROM outras ORDER BY id", "ponto_id situacao id payload_original nome serie_cadastral")

@@ -171,7 +171,7 @@ class MigrarPostgresTest(unittest.TestCase):
             self.assertEqual([(p["id"], p["verificacao_status"]) for p in fila],
                              [(bundita["cadastros"][0]["id"], "nao_verificado")])
 
-    def _identidade_publicada(self):
+    def _base_com_cobertura(self):
         from psycopg.conninfo import conninfo_to_dict
         from core import postgres_runtime
         from tests.test_equipamentos_lote import cadastrar_ponto_agrupado
@@ -189,12 +189,12 @@ class MigrarPostgresTest(unittest.TestCase):
         return escrita, opcoes
 
     @patch("web.nucleo._idade_segundos", new=lambda valor: 10 if valor else None)
-    def test_revisao_identidade_ativa_reverte_e_preserva_fotografia(self):
-        from core import identidade_sql, painel_status, postgres_runtime
+    def test_identidade_ao_vivo_ativa_reverte_e_preserva_fotografia(self):
+        from core import cobertura_sql, identidade_sql, painel_status, postgres_runtime
         from tests.test_equipamentos_lote import corpo_detalhe
 
-        escrita, opcoes = self._identidade_publicada()
-        vigente = identidade_sql.REVISAO_VIGENTE
+        escrita, opcoes = self._base_com_cobertura()
+        vigente = cobertura_sql.PUBLICACAO_VIGENTE
 
         def conferir(con, tipo, esperado):
             recorte = identidade_sql.mapa_recortado(tipo, "SELECT CAST(? AS bigint) AS id", postgres=True)
@@ -211,9 +211,7 @@ class MigrarPostgresTest(unittest.TestCase):
         original = corpo_detalhe(escrita, "radares", "P-2")
         total = painel_status.cobertura(escrita)["totais"]["total"]
         escrita.commit()
-        # A aplicação e a reversão usam datas anteriores ao último REFRESH.
-        # A revisão deve reconhecer inclusive uma escrita ainda sem commit.
-        reverter = "UPDATE DECISAO_DUPLICIDADE SET revertida_em='2026-01-01' WHERE id=1"
+        reverter = "UPDATE DECISAO_DUPLICIDADE SET revertida_em=clock_timestamp() WHERE id=1"
         escrita.execute(reverter)
         self.assertFalse(db.scalar(escrita, vigente))
         conferir(escrita, "ponto", {2: 2, 3: 2})
@@ -240,7 +238,7 @@ class MigrarPostgresTest(unittest.TestCase):
         self.assertTrue(db.scalar(escrita, vigente))
         conferir(escrita, "equipamento", {})
         escrita.execute("""INSERT INTO DECISAO_DUPLICIDADE_APLICACAO(decisao_id,aplicada_em)
-                           VALUES (1,'2026-01-01')""")
+                           VALUES (1,clock_timestamp())""")
         escrita.commit()
         self.assertFalse(db.scalar(escrita, vigente))
         conferir(escrita, "equipamento", {1: 1, 2: 1})
@@ -251,55 +249,93 @@ class MigrarPostgresTest(unittest.TestCase):
         conferir(escrita, "ponto", {1: 2, 2: 2, 3: 2})
         escrita.execute("INSERT INTO VINCULO_REGISTRO_PONTO(registro_id,ponto_id) VALUES (1,1)")
         escrita.commit()
-        self.assertFalse(db.scalar(escrita, vigente))
         conferir(escrita, "ponto", {1: 1, 2: 1, 3: 1})
 
-    def test_falha_e_decisao_durante_refresh_nao_validam_projecao_antiga(self):
-        from core import identidade_sql, postgres_runtime
+    def test_0032_falha_na_renovacao_da_cobertura_preserva_decisao(self):
+        from core import cobertura_sql, identidade_sql
 
-        conn, opcoes = self._identidade_publicada()
-        vigente = identidade_sql.REVISAO_VIGENTE
-        mapa = identidade_sql.mapa_recortado("equipamento", "SELECT CAST(2 AS bigint) AS id", postgres=True)
+        conn, _ = self._base_com_cobertura()
         executar = conn.execute
-        comando = "REFRESH MATERIALIZED VIEW CONCURRENTLY IDENTIDADE_EQUIPAMENTO_PUBLICADA"
-
-        with closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as outra:
-            def intercalar(sql, *args, **kwargs):
-                resultado = executar(sql, *args, **kwargs)
-                if sql == comando:
-                    outra.execute("DELETE FROM DECISAO_DUPLICIDADE_EQUIPAMENTO WHERE decisao_id=1")
-                    outra.commit()
-                return resultado
-
-            with patch.object(conn, "execute", side_effect=intercalar):
-                db.confirmar_publicacao(conn, True)
-        self.assertFalse(db.scalar(conn, vigente))
-        self.assertEqual(list(conn.execute(mapa)), [])
+        renovacoes = []
 
         def falhar(sql, *args, **kwargs):
-            if sql == comando:
+            if sql.startswith("REFRESH "):
+                renovacoes.append(sql)
                 raise RuntimeError("interrupção de teste")
             return executar(sql, *args, **kwargs)
 
+        conn.execute("UPDATE DECISAO_DUPLICIDADE SET revertida_em=clock_timestamp() WHERE id=1")
         with patch("core.atualizacoes.evento") as evento, patch.object(conn, "execute", side_effect=falhar):
             db.confirmar_publicacao(conn, True)
             evento.assert_called_once()
-        self.assertFalse(db.scalar(conn, vigente))
+        self.assertEqual(renovacoes, ["REFRESH MATERIALIZED VIEW CONCURRENTLY COBERTURA_PONTO_PUBLICADA"])
+        self.assertFalse(db.scalar(conn, cobertura_sql.PUBLICACAO_VIGENTE))
+        mapa = identidade_sql.mapa_recortado("equipamento", "SELECT CAST(2 AS bigint) AS id", postgres=True)
         self.assertEqual(list(conn.execute(mapa)), [])
         db.confirmar_publicacao(conn, True)
-        self.assertTrue(db.scalar(conn, vigente))
+        self.assertTrue(db.scalar(conn, cobertura_sql.PUBLICACAO_VIGENTE))
         self.assertEqual(list(conn.execute(mapa)), [])
+
+    def test_0032_nao_serializa_escritas_em_linhas_distintas(self):
+        from core import cobertura_sql, postgres_runtime
+
+        primeira, opcoes = self._base_com_cobertura()
+        primeira.execute("UPDATE VINCULO_REGISTRO_PONTO SET ponto_id=ponto_id WHERE 1=0")
+        self.assertTrue(db.scalar(primeira, cobertura_sql.PUBLICACAO_VIGENTE))
+        primeira.commit()
+        with closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as segunda:
+            for sql in (
+                "UPDATE DECISAO_DUPLICIDADE SET fundamentacao=fundamentacao WHERE id=?",
+                "UPDATE VINCULO_REGISTRO_PONTO SET ponto_id=ponto_id WHERE ponto_id=?",
+            ):
+                with self.subTest(sql=sql):
+                    try:
+                        segunda.execute("SET LOCAL lock_timeout='400ms'")
+                        self.assertEqual(primeira.execute(sql, (1,)).rowcount, 1)
+                        self.assertEqual(segunda.execute(sql, (2,)).rowcount, 1)
+                    finally:
+                        segunda.rollback()
+                        primeira.rollback()
+
+    def test_0032_catalogo_igual_ao_de_instalacao_nova(self):
+        conn, _ = self._base_com_cobertura()
+
+        def catalogo():
+            return list(conn.execute("""
+                SELECT relkind::text, relname, CASE WHEN relkind IN ('v','m')
+                    THEN pg_get_viewdef(oid) END FROM pg_class WHERE relnamespace=current_schema()::regnamespace
+                UNION ALL SELECT 'trigger', t.tgname, pg_get_triggerdef(t.oid)
+                    FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+                    WHERE NOT t.tgisinternal AND c.relnamespace=current_schema()::regnamespace
+                UNION ALL SELECT 'funcao', proname, pg_get_functiondef(oid)
+                    FROM pg_proc WHERE pronamespace=current_schema()::regnamespace
+                ORDER BY 1,2,3
+            """))
+
+        novo = catalogo()
+        self.assertEqual([n for k, n, _ in novo if k == 'm'], ['cobertura_ponto_publicada'])
+        self.assertFalse(any(n == 'invalidar_identidade' or
+                             (k == 'trigger' and n.startswith('identidade_')) for k, n, _ in novo))
+        pasta = Path(__file__).resolve().parents[1] / "sql" / "migracoes"
+        conn.execute((pasta / "0031_identidade_publicada.postgres.sql").read_text(encoding="utf-8"))
+        conn.execute("DELETE FROM MIGRACAO_GOVERNANCA WHERE versao='0032'")
+        conn.commit()
+        self.assertEqual(sum(k == 'trigger' and n.startswith('identidade_') for k, n, _ in catalogo()), 23)
+        governanca.atualizar_esquema_postgres(conn)
+        governanca.atualizar_esquema_postgres(conn)
+        self.assertEqual(catalogo(), novo)
 
     def test_auditoria_uma_leitura_no_postgres(self):
         from psycopg.conninfo import conninfo_to_dict
         from core import postgres_runtime
-        from tests.test_auditoria_sql import preparar, conferir
+        from tests.test_auditoria_sql import preparar, conferir, linhas_publicas
 
         opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
         for quantidade in (2, 24):
             with closing(db.connect_sqlite(":memory:")) as origem:
                 governanca.garantir_esquema(origem)
                 ids = preparar(origem, quantidade)
+                esperadas = linhas_publicas(origem)
                 importar(origem, self.pg, self.esquema, recriar=quantidade > 2)
             with closing(postgres_runtime.conectar(db.connect_postgres, leitura=True, opcoes=opcoes)) as conn:
                 def medir(funcao, args, kwargs):
@@ -319,6 +355,7 @@ class MigrarPostgresTest(unittest.TestCase):
                     return resultado
 
                 conferir(self, conn, ids, quantidade, medir)
+                self.assertEqual(linhas_publicas(conn), esperadas)
 
     def test_detalhe_de_ponto_equipamentos_em_lote_no_postgres(self):
         from psycopg.conninfo import conninfo_to_dict

@@ -1,12 +1,14 @@
 """Cenários de leitura executados nos dois motores, pelo driver da aplicação."""
 from collections import defaultdict
 import json
+import re
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from coletor.fontes import normalizacao as nz
 from core import consultas, identidade_sql, painel_status
 from core import assistencia, correcoes_municipio, cruzamentos, db, dedup, governanca, identidade_coleta, traseiro, traseiro_sync
+from core.leitura_sql import Leitura
 from core.manutencao import (
     auditar_coleta, auditar_deduplicacao, auditar_geografia_municipios, carregar_verificacao_metrologica,
     casar_municipios_fuzzy, corrigir_coordenadas_brasil, espelho_dados,
@@ -15,6 +17,35 @@ from core.manutencao import (
 )
 from tests.test_equipamentos_lote import cadastrar_ponto_agrupado
 from tests.test_dedup import BaseDedup
+
+
+def caminhos_sqlite(leitura):
+    """Some cada citação, inclusive as repetidas, em ordem de definição.
+
+    As CTEs de Leitura formam um DAG. Recursões locais de identidade
+    não são novas citações da CTE externa que contém o percurso.
+    """
+    pesos = {}
+
+    def custo(sql):
+        referencias = re.findall(r"\b\w+\b", sql.lower())
+        return sum(pesos.get(nome, 0) for nome in referencias)
+
+    for definicao in leitura.ctes:
+        nome = definicao.split()[0].lower()
+        pesos[nome] = 1 + custo(definicao)
+    return sum(custo(sql) for _, sql, _ in leitura.ramos)
+
+
+def linhas_publicas(conn):
+    """Compare a ordem dos registros e vínculos nos dois drivers."""
+    ponto = consultas.buscar_ponto_por_id(conn, 1)
+    equipamento = consultas.buscar_equipamento_por_id(conn, 1)
+    pagina, meta = consultas.buscar_cadastral(conn, limite=0)
+    raio, _ = consultas.buscar_pontos(conn, -20.1, -44.1, 2000)
+    return (ponto["id"], [e["id"] for e in ponto["equipamentos"]],
+            equipamento["id"], equipamento["instalacoes"],
+            [p["id"] for p in pagina], meta, [p["id"] for p in raio])
 
 
 def preparar(conn, quantidade):
@@ -148,6 +179,37 @@ def conferir(caso, conn, ids, quantidade, medir):
 
 
 class TestAuditoriaSQL(unittest.TestCase):
+    def test_caminhos_das_leituras_sqlite(self):
+        conn = db.connect_sqlite(":memory:")
+        self.addCleanup(conn.close)
+        governanca.garantir_esquema(conn)
+        preparar(conn, 2)
+        executar = Leitura.executar
+        custos = {}
+
+        def medir(nome, funcao, *args, **kwargs):
+            def espionar(q):
+                custos[nome] = caminhos_sqlite(q)
+                return executar(q)
+
+            with patch.object(Leitura, "executar", espionar):
+                funcao(conn, *args, base={}, **kwargs)
+            self.assertGreater(custos[nome], 0, nome)
+            self.assertLessEqual(custos[nome], 900, nome)
+
+        medir("ponto", consultas.buscar_ponto_por_id, 1)
+        medir("equipamento", consultas.buscar_equipamento_por_id, 1)
+        medir("busca", consultas.buscar_cadastral, limite=0)
+        medir("uf", consultas.buscar_cadastral, {"uf": "MG"}, limite=200)
+        medir("municipio", consultas.buscar_cadastral, {"uf": "MG", "municipio_ibge": "3106200"})
+        from tests.test_georesolver_mapa import CALIB
+        for calibracao in ({}, CALIB):
+            with patch.object(consultas.georesolver, "calibracao", return_value=calibracao):
+                for nome, filtros in (("raio", {}), ("pontual", {"fiscalizacao_pontual": True}),
+                                      ("nao_pontual", {"fiscalizacao_pontual": False})):
+                    medir(nome, consultas.buscar_pontos, -20.1, -44.1, 3000, filtros, incluir_trechos=True)
+                    self.assertLessEqual(custos[nome], custos["raio"], nome)
+
     def test_leituras_sqlite(self):
         for quantidade in (2, 24):
             conn = db.connect_sqlite(":memory:")

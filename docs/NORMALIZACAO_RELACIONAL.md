@@ -5,28 +5,20 @@ arquivos ou criar FKs não demonstra, por si só, essas formas normais. Esta
 revisão corrige dependências redundantes identificadas no núcleo da coleta e
 corrige, separadamente, a resolução de identidade na escrita.
 
-## Projeções de identidade na migração 0031
+## Identidade e cobertura após a 0032
 
-As 107 tabelas canônicas e suas dependências não mudaram. O SQLite mantém
-as visões comuns da 0026. No PostgreSQL, `IDENTIDADE_PONTO_PUBLICADA` e
-`IDENTIDADE_EQUIPAMENTO_PUBLICADA` são visões materializadas daquelas mesmas
-regras. Em cada uma, a chave `entidade_id` determina `canonico_id`.
-Um canônico pode ter vários membros. O índice reverso começa pelo canônico.
+A 0032 retira do PostgreSQL os mapas e os dois marcadores materializados
+da 0031. Cada decisão, sua aplicação e os vínculos permanecem nas relações
+de origem. Nenhuma chave candidata ou dependência funcional de tabela
+mudou. Em cada recorte, a entidade determina um único canônico na fotografia
+da consulta. O percurso considera apenas unificações vigentes e aplicadas.
+O menor ID com fonte oficial tem preferência, seguido pelo menor ID do grupo.
 
-`REVISAO_IDENTIDADE` e `REVISAO_IDENTIDADE_PUBLICADA` são visões materializadas
-de uma linha cada. A chave constante `id = 1` determina a transação e o
-instante da revisão. A primeira indica uma escrita que pode afetar o grafo.
-A segunda registra a revisão capturada antes de renovar os dois mapas e a
-cobertura. A comparação usa igualdade, sem ordenar transações pela data.
-A transação distingue escritas com a mesma data. O instante diferencia
-renovações da mesma transação durante a manutenção.
-
-As relações de decisão, aplicação e participação continuam determinando o
-grafo. Um vínculo original e a cadeia até a natureza da fonte determinam
-a preferência oficial. As FKs impedem apagar um ancestral em uso. Os
-gatilhos acompanham alterações dessas referências e dos fatos do grafo.
-Apenas o marcador da revisão muda na escrita. O coletor atualiza os mapas
-após a publicação. Veja a [auditoria](AUDITORIA_SQL.md).
+A única materialização é `COBERTURA_PONTO_PUBLICADA`, com chave `id`.
+Após o commit do snapshot, o coletor a renova na mesma conexão. O painel
+compara as datas de aplicação, reversão e decisão de manter separados
+com `gerada_em`. Uma data retroativa pode não invalidar o painel até a
+próxima publicação. A identidade consultada diretamente continua ao vivo.
 
 ## Revisão integral na migração 0030
 

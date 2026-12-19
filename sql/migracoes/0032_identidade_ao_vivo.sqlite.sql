@@ -1,0 +1,1 @@
+-- A identidade no SQLite sempre foi calculada ao vivo. Nenhum objeto a remover.

@@ -11,7 +11,7 @@ import re
 from collections import defaultdict
 
 from . import db as dbmod
-from . import geo
+from . import geo, identidade_sql
 from .leitura_sql import Leitura, agrupar
 from . import georesolver
 
@@ -141,6 +141,37 @@ def _incluir_calibracao(q):
     return True
 
 
+def _pagina_raio(q, raio, pontual, limite, offset):
+    """Filtre o grupo antes da paginação. Os totais usam todos os elegíveis."""
+    elegiveis, argumentos = "distancia<=?", [raio]
+    origem = "membros_raio m"
+    if q.postgres:
+        q.definir("membros_raio", """
+            SELECT d.id, COALESCE(m.entidade_id,d.id) AS membro FROM distancias d
+            LEFT JOIN mapa_ponto i ON i.entidade_id=d.id
+            LEFT JOIN mapa_ponto m ON m.canonico_id=i.canonico_id WHERE d.distancia<=?
+        """, [raio])
+    if pontual is not None:
+        operador = "=" if pontual else "<>"
+        if q.postgres:
+            prefixo, membro, argumentos = "id IN (SELECT m.id FROM membros_raio m", "m.membro", []
+            origem = "pagina_total d JOIN membros_raio m ON m.id=d.id"
+        else:
+            # Semente correlacionada. Uma segunda referência a distancias
+            # repetiria a expansão de toda a raiz em cada ramo da página.
+            membros = identidade_sql.membros_sqlite("ponto", "SELECT d.id AS id")
+            prefixo, membro = f"distancia<=? AND EXISTS (SELECT 1 FROM ({membros}) m", "m.id"
+        elegiveis = f"""{prefixo}
+            JOIN REGIME_FISCALIZACAO r ON r.ponto_id={membro}
+            JOIN MODALIDADE_FISCALIZACAO f ON f.id=r.modalidade_id
+            WHERE f.codigo<>'desconhecida' AND f.codigo {operador} 'pontual')"""
+    q.pagina(f"SELECT * FROM distancias d WHERE {elegiveis}", argumentos, "distancia,id", limite, offset)
+    if not q.postgres:
+        membros = identidade_sql.membros_sqlite("ponto", "SELECT id FROM pagina_total")
+        q.definir("membros_raio", f"SELECT id AS membro FROM ({membros})")
+    return origem
+
+
 def buscar_pontos(conn, lat, lon, raio, filtros=None, limite=100, cursor=None, *,
                   base=None, incluir_trechos=False):
     filtros = filtros or {}
@@ -169,24 +200,9 @@ def buscar_pontos(conn, lat, lon, raio, filtros=None, limite=100, cursor=None, *
         LEFT JOIN QUALIDADE_POSICAO qp ON qp.id=pos.qualidade_posicao_id
         {complemento}
     """, [lat, lat, lon])
-    q.definir("membros_raio", """
-        SELECT d.id, COALESCE(m.entidade_id,d.id) AS membro FROM distancias d
-        LEFT JOIN mapa_ponto i ON i.entidade_id=d.id
-        LEFT JOIN mapa_ponto m ON m.canonico_id=i.canonico_id WHERE d.distancia<=?
-    """, [raio])
     pontual = filtros.get("fiscalizacao_pontual")
-    elegiveis, argumentos = "distancia<=?", [raio]
-    origem = "membros_raio m"
-    if pontual is not None:
-        operador = "=" if pontual else "<>"
-        argumentos = []
-        origem = "pagina_total d JOIN membros_raio m ON m.id=d.id"
-        elegiveis = f"""id IN (SELECT m.id FROM membros_raio m
-            JOIN REGIME_FISCALIZACAO r ON r.ponto_id=m.membro
-            JOIN MODALIDADE_FISCALIZACAO f ON f.id=r.modalidade_id
-            WHERE f.codigo<>'desconhecida' AND f.codigo {operador} 'pontual')"""
     offset = _offset_cursor(cursor)
-    q.pagina(f"SELECT * FROM distancias WHERE {elegiveis}", argumentos, "distancia,id", limite, offset)
+    origem = _pagina_raio(q, raio, pontual, limite, offset)
     q.definir("equipamentos_raio", f"""
         SELECT DISTINCT COALESCE(l.equipamento_id,i.equipamento_id) AS id
         FROM {origem} JOIN INSTALACAO i ON i.ponto_id=m.membro
@@ -1804,7 +1820,8 @@ def buscar_cadastral(conn, filtros=None, limite=100, cursor=None, *, base=None):
     _resolver_pontos(q, clauses + _visibilidade(publicacao), params, publicacao, uf=uf)
     q.pagina("SELECT id, NULL AS distancia FROM resolvidos WHERE id IS NOT NULL",
              [], "id", limite, offset)
-    _incluir_pontos(q, publicacao, filtros.get("incluir_operacoes", True))
+    _incluir_pontos(q, publicacao, filtros.get("incluir_operacoes", True),
+                    pagina_curta=q.postgres and 0 < (limite or 0) <= 200)
     linhas = _ler(q, base)
     total = linhas["pagina_contagem"][0]["n"]
     visao = _Identidades(linhas)
@@ -1823,18 +1840,27 @@ def _visibilidade(publicacao):
     return [*VISIBILIDADE_BASE, VISIBILIDADE_CORRESPONDENCIA] if publicacao else []
 
 
-def _incluir_anexos(q, tipo, ids):
-    q.incluir("doc_" + tipo, _documentos_sql(tipo).format(ids=ids),
+def _recortar(modelo, ids, pagina_curta):
+    # Na busca curta do PostgreSQL, IN estimava milhares de membros e
+    # preferia varrer as tabelas filhas. O array nasce e morre na instrução.
+    # Na exportação sem teto preserve o semijoin, inclusive para grandes UFs.
+    if pagina_curta:
+        modelo = modelo.replace(" IN ({ids})", " = ANY(ARRAY({ids}))")
+    return modelo.format(ids=ids)
+
+
+def _incluir_anexos(q, tipo, ids, pagina_curta=False):
+    q.incluir("doc_" + tipo, _recortar(_documentos_sql(tipo), ids, pagina_curta),
               "entidade_id documento_id tipo codigo_documento titulo url data_emissao validade_ate "
               "orgao_emissor hash_conteudo descricao")
     if tipo in _VINCULOS_IDENTIFICADOR:
-        q.incluir("ident_" + tipo, _identificadores_sql(tipo).format(ids=ids),
+        q.incluir("ident_" + tipo, _recortar(_identificadores_sql(tipo), ids, pagina_curta),
                   "entidade_id valor tipo fonte vigencia_inicio vigencia_fim")
 
 
-def _incluir_fontes(q, tipo, ids):
+def _incluir_fontes(q, tipo, ids, pagina_curta=False):
     origem = _FONTES_PONTOS if tipo == "ponto" else _FONTES_REGISTROS
-    q.incluir("fonte_" + tipo, (origem + _FONTES_SQL).format(ids=ids),
+    q.incluir("fonte_" + tipo, _recortar(origem + _FONTES_SQL, ids, pagina_curta),
               "alvo_id id recurso_id nome esfera organizacao url_institucional url_recurso "
               "status_integracao artefato_id hash_sha256 baixado_em iniciada_em")
 
@@ -1907,15 +1933,22 @@ def _identidades(q, publicacao):
 
 
 def _mapa(q, tipo, ids, nome):
-    from .identidade_sql import mapa_recortado
-    q.definir(nome, mapa_recortado(tipo, ids, postgres=q.postgres))
+    q.definir(nome, identidade_sql.mapa_recortado(tipo, ids, postgres=q.postgres))
 
 
 def _incluir_mapa(q, tipo, ids, *, anterior=False, separacoes=True):
     # Instalações e verificações podem citar pontos e instrumentos de fora
     # da página. Complete apenas esses componentes na própria instrução.
     mapa = "mapa_" + tipo
-    if anterior:
+    if not q.postgres:
+        if tipo == "ponto" and separacoes:
+            q.definir("pontos_referidos", ids)
+            ids = "SELECT id FROM pontos_referidos"
+        # Um único consumidor para cada recorte. A semente inclui também
+        # os destinos externos de instalações e verificações.
+        _mapa(q, tipo, ids, "saida_" + tipo)
+        sql = f"SELECT * FROM saida_{tipo}"
+    elif anterior:
         _mapa(q, tipo, f"{ids} EXCEPT SELECT entidade_id FROM {mapa}", "extras_" + tipo)
         sql = f"""SELECT * FROM {mapa} WHERE canonico_id IN (
             SELECT canonico_id FROM {mapa} WHERE entidade_id IN ({ids})
@@ -1926,33 +1959,44 @@ def _incluir_mapa(q, tipo, ids, *, anterior=False, separacoes=True):
     q.incluir(mapa, sql + " ORDER BY entidade_id", "entidade_id canonico_id")
     if not separacoes:
         return
+    if not q.postgres:
+        q.incluir("sep_" + tipo, f"""SELECT entidade_a,entidade_b FROM SEPARACAO_{tipo} s
+            WHERE EXISTS (SELECT 1 FROM ({ids}) alvo WHERE alvo.id IN (s.entidade_a,s.entidade_b))""",
+                  "entidade_a entidade_b")
+        return
     q.incluir("sep_" + tipo, f"""SELECT entidade_a,entidade_b FROM SEPARACAO_{tipo}
         WHERE entidade_a IN ({ids}) OR entidade_b IN ({ids})""", "entidade_a entidade_b")
 
 
 def _incluir_instrumentos(q, pedidos, publicacao, *, completos, pontos="SELECT ponto_id AS id FROM eq_inst",
-                          com_pagina=False, raio=False):
+                          com_pagina=False, raio=False, pagina_curta=False):
     from . import metrologia
     q.definir("pedidos", pedidos)
     q.incluir("legados", "SELECT * FROM legados WHERE alias_id IN (SELECT id FROM pedidos)", "alias_id equipamento_id")
-    sementes = ("SELECT id FROM equipamentos_raio" if raio else """
-        SELECT COALESCE(l.equipamento_id,p.id) AS id FROM pedidos p
-        LEFT JOIN legados l ON l.alias_id=p.id""")
-    _mapa(q, "equipamento", sementes, "mapa_equipamento")
-    q.definir("instrumentos", """
-        SELECT DISTINCT COALESCE(m.canonico_id,l.equipamento_id,p.id) AS id
-        FROM pedidos p LEFT JOIN legados l ON l.alias_id=p.id
-        LEFT JOIN mapa_equipamento m ON m.entidade_id=COALESCE(l.equipamento_id,p.id)
-        """ + ("" if completos else "WHERE m.entidade_id IS NOT NULL"))
-    q.definir("membros_eq", """
-        SELECT DISTINCT COALESCE(m.entidade_id,i.id) AS id FROM instrumentos i
-        LEFT JOIN mapa_equipamento m ON m.canonico_id=i.id
-    """)
+    sementes = """SELECT COALESCE(l.equipamento_id,p.id) AS id FROM pedidos p
+        LEFT JOIN legados l ON l.alias_id=p.id"""
+    if not q.postgres:
+        if raio:
+            _mapa(q, "equipamento", "SELECT id FROM equipamentos_raio", "mapa_equipamento")
+        q.definir("membros_eq", identidade_sql.membros_sqlite("equipamento", sementes, apenas_grupos=not completos))
+    else:
+        if raio:
+            sementes = "SELECT id FROM equipamentos_raio"
+        _mapa(q, "equipamento", sementes, "mapa_equipamento")
+        q.definir("instrumentos", """
+            SELECT DISTINCT COALESCE(m.canonico_id,l.equipamento_id,p.id) AS id
+            FROM pedidos p LEFT JOIN legados l ON l.alias_id=p.id
+            LEFT JOIN mapa_equipamento m ON m.entidade_id=COALESCE(l.equipamento_id,p.id)
+            """ + ("" if completos else "WHERE m.entidade_id IS NOT NULL"))
+        q.definir("membros_eq", """
+            SELECT DISTINCT COALESCE(m.entidade_id,i.id) AS id FROM instrumentos i
+            LEFT JOIN mapa_equipamento m ON m.canonico_id=i.id
+        """)
     ids = "SELECT id FROM membros_eq"
-    q.incluir("eq", _EQUIP_SQL.format(ids=ids),
+    q.incluir("eq", _recortar(_EQUIP_SQL, ids, pagina_curta),
               "equipamento_id numero_serie ano_fabricacao observacoes tipo_radar nome_modelo "
               "registro_aprovacao portaria_aprovacao tecnologia_medicao fabricante")
-    q.definir("eq_inst", _EQ_INSTALACOES.format(ids=ids))
+    q.definir("eq_inst", _recortar(_EQ_INSTALACOES, ids, pagina_curta))
     q.incluir("eq_inst", "SELECT * FROM eq_inst ORDER BY id", "equipamento_id id ponto_id inicio_em fim_em "
               "data_inicio_autuacao data_inicio_educativo situacao funcao")
     q.incluir("eq_fx", _EQ_FAIXAS.format(ids="SELECT id FROM eq_inst"), "instalacao_id faixa_id")
@@ -1961,7 +2005,7 @@ def _incluir_instrumentos(q, pedidos, publicacao, *, completos, pontos="SELECT p
     q.incluir("ver", "SELECT * FROM verificacoes ORDER BY id",
               "equipamento_id id tipo data_verificacao validade_ate resultado numero_certificado "
               "norma_aplicada observacoes registro_fonte_id orgao")
-    _incluir_anexos(q, "equipamento", ids)
+    _incluir_anexos(q, "equipamento", ids, pagina_curta)
     _incluir_anexos(q, "verificacao", "SELECT id FROM verificacoes")
     _incluir_fontes(q, "verificacao", "SELECT registro_fonte_id FROM verificacoes")
     _incluir_mapa(q, "equipamento", todos, anterior=True)
@@ -1984,18 +2028,19 @@ def _formatar_instrumentos(linhas, visao):
             for eid in equipamentos if visao.canonico("equipamento", eid) == eid}
 
 
-def _incluir_pontos(q, publicacao, operacoes, *, detalhe=False, raio=False):
+def _incluir_pontos(q, publicacao, operacoes, *, detalhe=False, raio=False, pagina_curta=False):
     ordem = "a.distancia,a.principal" if raio else "a.principal"
-    # A página já tem a posição e a distância de cada principal. Acrescente
-    # apenas os membros ausentes, sem procurar cada ponto na página inteira.
-    q.definir("alvos", """
-        SELECT id,id AS principal,distancia FROM pagina
-        UNION ALL
-        SELECT entidade_id,NULL,NULL FROM mapa_ponto
-        WHERE canonico_id IN (SELECT canonico_id FROM mapa_ponto
-                              WHERE entidade_id IN (SELECT id FROM pagina))
-          AND entidade_id NOT IN (SELECT id FROM pagina)
-    """)
+    if not q.postgres:
+        q.definir("alvos", identidade_sql.membros_sqlite("ponto", "SELECT id,distancia FROM pagina", pagina=True))
+    else:
+        q.definir("alvos", """
+            SELECT id,id AS principal,distancia FROM pagina
+            UNION ALL
+            SELECT entidade_id,NULL,NULL FROM mapa_ponto
+            WHERE canonico_id IN (SELECT canonico_id FROM mapa_ponto
+                                  WHERE entidade_id IN (SELECT id FROM pagina))
+              AND entidade_id NOT IN (SELECT id FROM pagina)
+        """)
     ids = "SELECT id FROM alvos"
     gov = "procedencia verificacao_status removido_em motivo_remocao" if publicacao else ""
     projecao = _PONTO_SQL.replace("SELECT p.id", "SELECT a.principal, a.distancia, "
@@ -2004,24 +2049,26 @@ def _incluir_pontos(q, publicacao, operacoes, *, detalhe=False, raio=False):
               "data_inativacao posicao_id latitude longitude precisao_metros metodo_obtencao registro_posicao "
               "qualidade codigo_ibge municipio uf via_codigo via_nome via_tipo situacao_operacional endereco_id "
               "logradouro endereco_numero bairro complemento cep ponto_referencia " + gov)
-    q.incluir("faixas", _FAIXAS_SQL.format(ids=ids), "ponto_id id numero_faixa sentido_original sentido")
-    q.incluir("limites", _LIMITES_SQL.format(ids=ids),
+    q.incluir("faixas", _recortar(_FAIXAS_SQL, ids, pagina_curta), "ponto_id id numero_faixa sentido_original sentido")
+    q.incluir("limites", _recortar(_LIMITES_SQL, ids, pagina_curta),
               "ponto_id id faixa_id velocidade_kmh vigencia_inicio vigencia_fim registro_fonte_id categoria")
-    q.incluir("regimes", _REGIMES_SQL.format(ids=ids), "ponto_id id inicio_em fim_em modalidade tipo_medicao situacao")
-    q.incluir("equipamentos", _INSTALACOES_SQL.format(ids=ids),
+    q.incluir("regimes", _recortar(_REGIMES_SQL, ids, pagina_curta), "ponto_id id inicio_em fim_em modalidade tipo_medicao situacao")
+    q.incluir("equipamentos", _recortar(_INSTALACOES_SQL, ids, pagina_curta),
               "ponto_id id numero_serie ano_fabricacao tipo_radar nome_modelo fabricante instalacao_id inicio_em fim_em")
-    q.incluir("organizacoes", _ORGANIZACOES_SQL.format(ids=ids), "ponto_id id nome papel inicio_em fim_em")
-    _incluir_anexos(q, "ponto", ids)
-    _incluir_fontes(q, "ponto", ids)
+    q.incluir("organizacoes", _recortar(_ORGANIZACOES_SQL, ids, pagina_curta), "ponto_id id nome papel inicio_em fim_em")
+    _incluir_anexos(q, "ponto", ids, pagina_curta)
+    _incluir_fontes(q, "ponto", ids, pagina_curta)
     if operacoes:
-        _incluir_operacoes(q, _OPERACAO_SQL + " WHERE o.ponto_id IN (" + ids + ")", "operacao_id")
-    pedidos = "SELECT DISTINCT equipamento_id AS id FROM INSTALACAO WHERE ponto_id IN (" + ids + ")"
+        filtro = _recortar(" WHERE o.ponto_id IN ({ids})", ids, pagina_curta)
+        _incluir_operacoes(q, _OPERACAO_SQL + filtro, "operacao_id")
+    pedidos = _recortar("SELECT DISTINCT equipamento_id AS id FROM INSTALACAO WHERE ponto_id IN ({ids})",
+                        ids, pagina_curta)
     pontos = "SELECT ponto_id AS id FROM eq_inst UNION SELECT id FROM alvos"
     if detalhe:
         pedidos += " UNION SELECT equipamento_id FROM locais"
         pontos += " UNION SELECT ponto_id FROM locais"
     _incluir_instrumentos(q, pedidos, publicacao, completos=detalhe, pontos=pontos,
-                          com_pagina=True, raio=raio)
+                          com_pagina=True, raio=raio, pagina_curta=pagina_curta)
 
 
 def _formatar_pontos(linhas, visao, instrumentos):

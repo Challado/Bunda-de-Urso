@@ -1,5 +1,22 @@
 # Histórico de alterações
 
+## Retire a revisão de identidade e reduza o custo das consultas
+
+- A 0032 remove os 23 gatilhos que serializavam alterações em linhas
+  independentes, a função de invalidação e quatro visões materializadas do
+  PostgreSQL. A identidade vem das decisões vigentes. Só a cobertura do
+  painel continua materializada. No SQLite a migração apenas registra a versão.
+- Substitua os testes da revisão removida por verificações de concorrência,
+  catálogo, aplicação, reversão, rollback e falha na renovação da cobertura.
+  O teste do catálogo exige exatamente a materialização que permaneceu.
+- No SQLite, expanda os membros a partir de uma única página, filtre a
+  modalidade no grupo e consulte o local do instrumento pelos índices.
+  No PostgreSQL, use os IDs da página curta para consultar as relações
+  da busca cadastral. Preserve a exportação sem teto.
+- Confira no CI o custo de expansão das CTEs, a ordem dos registros nos
+  dois motores e o limite de uma instrução por leitura. Veja o
+  [ensaio por motor](docs/AUDITORIA_SQL.md).
+
 ## Materialize as identidades sem atrasar decisões
 
 - Instale a migração 0031 nos dois motores. O PostgreSQL passa a consultar

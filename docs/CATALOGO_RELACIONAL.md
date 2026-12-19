@@ -1,9 +1,9 @@
 # Catálogo relacional do Radar Brasil
 
-Revisão da migração 0030. As 108 tabelas da 0029 estão cobertas abaixo.
+Catálogo após a migração 0032. As 108 tabelas da 0029 estão cobertas abaixo.
 A antiga tabela OBSERVACAO_TRAFEGO_SEM_LOCAL foi incorporada em
 OBSERVACAO_TRAFEGO. Restam 107 tabelas de aplicação, 19 visões comuns e
-cinco visões materializadas exclusivas do PostgreSQL desde a 0031. A tabela interna
+uma visão materializada exclusiva do PostgreSQL. A tabela interna
 sqlite_sequence não faz parte do modelo.
 
 ## Como conferir no DBeaver
@@ -175,10 +175,6 @@ multiplique essa linha deve documentar sua própria granularidade.
 | `EXECUCAO_COLETA_DETALHE` | id | Execução com artefato confirmado, se houver. |
 | `IDENTIDADE_EQUIPAMENTO` | entidade_id | Instrumento no componente de identidade e seu canônico. |
 | `IDENTIDADE_EQUIPAMENTO_PUBLICA` | entidade_id | Resolução do ID, incluindo endereços históricos sem duplicar o ID atual. |
-| `IDENTIDADE_EQUIPAMENTO_PUBLICADA` | entidade_id | Canônico do equipamento na revisão publicada (PostgreSQL). |
-| `IDENTIDADE_PONTO_PUBLICADA` | entidade_id | Canônico do ponto na revisão publicada (PostgreSQL). |
-| `REVISAO_IDENTIDADE` | id | Revisão transacional das dependências de identidade, uma linha (PostgreSQL). |
-| `REVISAO_IDENTIDADE_PUBLICADA` | id | Revisão incorporada nas projeções, uma linha (PostgreSQL). |
 | `IDENTIDADE_PONTO` | entidade_id | Ponto no componente de identidade e seu canônico. |
 | `OBSERVACAO_TRAFEGO_LOCAL` | id | Medição única. O ponto pode vir da faixa ou estar ausente no arquivo legado. |
 | `REGISTRO_FONTE_DETALHE` | id | Linha publicada e documento por hash. |
