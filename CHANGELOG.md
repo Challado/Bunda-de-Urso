@@ -1,5 +1,18 @@
 # Histórico de alterações
 
+## Materialize as identidades sem atrasar decisões
+
+- Instale a migração 0031 nos dois motores. O PostgreSQL passa a consultar
+  os mapas publicados de pontos e equipamentos por índice. A consulta ao
+  vivo continua disponível para revisões divergentes e para o SQLite.
+- Atualize a revisão de identidade na mesma transação das decisões e dos
+  vínculos. A cobertura compara revisões inclusive para datas retroativas.
+  O coletor renova as projeções em conjunto após o commit do snapshot.
+- Confira reversão, reaplicação, rollback, troca da preferência oficial,
+  falha de atualização e decisão concorrente com PostgreSQL real. O teste
+  do catálogo passa a verificar as quatro novas visões exclusivas desse
+  motor e mantém a comparação de todas as relações comuns.
+
 ## Recorte as identidades nas consultas públicas
 
 - Resolva apenas os componentes dos candidatos da busca, do raio, do

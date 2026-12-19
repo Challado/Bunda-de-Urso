@@ -5,6 +5,29 @@ arquivos ou criar FKs não demonstra, por si só, essas formas normais. Esta
 revisão corrige dependências redundantes identificadas no núcleo da coleta e
 corrige, separadamente, a resolução de identidade na escrita.
 
+## Projeções de identidade na migração 0031
+
+As 107 tabelas canônicas e suas dependências não mudaram. O SQLite mantém
+as visões comuns da 0026. No PostgreSQL, `IDENTIDADE_PONTO_PUBLICADA` e
+`IDENTIDADE_EQUIPAMENTO_PUBLICADA` são visões materializadas daquelas mesmas
+regras. Em cada uma, a chave `entidade_id` determina `canonico_id`.
+Um canônico pode ter vários membros. O índice reverso começa pelo canônico.
+
+`REVISAO_IDENTIDADE` e `REVISAO_IDENTIDADE_PUBLICADA` são visões materializadas
+de uma linha cada. A chave constante `id = 1` determina a transação e o
+instante da revisão. A primeira indica uma escrita que pode afetar o grafo.
+A segunda registra a revisão capturada antes de renovar os dois mapas e a
+cobertura. A comparação usa igualdade, sem ordenar transações pela data.
+A transação distingue escritas com a mesma data. O instante diferencia
+renovações da mesma transação durante a manutenção.
+
+As relações de decisão, aplicação e participação continuam determinando o
+grafo. Um vínculo original e a cadeia até a natureza da fonte determinam
+a preferência oficial. As FKs impedem apagar um ancestral em uso. Os
+gatilhos acompanham alterações dessas referências e dos fatos do grafo.
+Apenas o marcador da revisão muda na escrita. O coletor atualiza os mapas
+após a publicação. Veja a [auditoria](AUDITORIA_SQL.md).
+
 ## Revisão integral na migração 0030
 
 O [catálogo relacional](CATALOGO_RELACIONAL.md) registra a granularidade,

@@ -99,12 +99,43 @@ def componentes(tipo, sementes, *, lateral=False, indexado=False):
     """.strip()
 
 
+REVISAO_VIGENTE = """
+SELECT EXISTS (
+    SELECT 1 FROM REVISAO_IDENTIDADE r JOIN REVISAO_IDENTIDADE_PUBLICADA p
+      USING (id, transacao, instante)
+)
+"""
+
+
 def mapa_recortado(tipo, ids, *, postgres):
     """Mesma projeção da view para todos os componentes tocados pelas sementes.
 
     Uma entidade sem unificação aplicada não pertence ao mapa. Essa diferença
     importa na lista, que só expande o equipamento se ele estiver no mapa.
     """
+    if postgres:
+        # A mesma fotografia decide a origem e lê os membros. Mesmo um mapa
+        # publicado vazio é válido. Só expanda os grupos tocados pela leitura.
+        publicada = "IDENTIDADE_" + tipo.upper() + "_PUBLICADA"
+        atual = _mapa_atual(tipo, "SELECT id FROM recorte WHERE NOT (SELECT ok FROM vigente)", postgres)
+        return f"""
+            WITH recorte AS MATERIALIZED ({ids}),
+                 vigente AS MATERIALIZED ({REVISAO_VIGENTE} AS ok)
+            SELECT i.entidade_id,c.canonico_id FROM (
+                SELECT DISTINCT m.canonico_id FROM recorte r
+                CROSS JOIN LATERAL (SELECT canonico_id FROM {publicada}
+                                    WHERE entidade_id=r.id OFFSET 0) m
+                WHERE (SELECT ok FROM vigente)
+            ) c CROSS JOIN LATERAL (
+                SELECT entidade_id FROM {publicada}
+                WHERE canonico_id=c.canonico_id OFFSET 0
+            ) i
+            UNION ALL SELECT * FROM ({atual}) vivo
+        """
+    return _mapa_atual(tipo, ids, postgres)
+
+
+def _mapa_atual(tipo, ids, postgres):
     tabela, _, chave = TIPOS_SQL[tipo]
     sementes = f"""
         SELECT DISTINCT s.id FROM ({ids}) s

@@ -259,6 +259,9 @@ def importar(origem, destino, esquema, simular=False, progresso=None, *, recriar
         # o primeiro REFRESH pode repetir varreduras para cada ponto.
         tabelas = sql.SQL(", ").join(sql.Identifier(esquema, t) for t in ordem)
         destino.execute(sql.SQL("ANALYZE {}").format(tabelas))
+        destino.execute("REFRESH MATERIALIZED VIEW REVISAO_IDENTIDADE_PUBLICADA")
+        destino.execute("REFRESH MATERIALIZED VIEW IDENTIDADE_PONTO_PUBLICADA")
+        destino.execute("REFRESH MATERIALIZED VIEW IDENTIDADE_EQUIPAMENTO_PUBLICADA")
         destino.execute("REFRESH MATERIALIZED VIEW COBERTURA_PONTO_PUBLICADA")
     return totais
 

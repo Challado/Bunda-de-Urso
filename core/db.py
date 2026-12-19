@@ -55,7 +55,7 @@ def operacao_atomica(conn):
                 conn.execute("BEGIN IMMEDIATE")
             yield
         if conn in publicacoes:
-            _atualizar_cobertura_publicada(conn)
+            _atualizar_projecoes_publicadas(conn)
     finally:
         _PUBLICACOES.reset(pendentes)
         _ATOMICA.reset(token)
@@ -68,18 +68,23 @@ def confirmar_publicacao(conn, publicada):
     if confirmacao_pendente(conn):
         _PUBLICACOES.get().add(conn)
     else:
-        _atualizar_cobertura_publicada(conn)
+        _atualizar_projecoes_publicadas(conn)
 
 
-def _atualizar_cobertura_publicada(conn):
+def _atualizar_projecoes_publicadas(conn):
     from .atualizacoes import evento
 
     try:
         with transacao(conn):
+            # Capture a revisão antes dos dados. Se uma decisão for confirmada
+            # durante a atualização, a próxima leitura usará a origem ao vivo.
+            conn.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY REVISAO_IDENTIDADE_PUBLICADA")
+            conn.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY IDENTIDADE_PONTO_PUBLICADA")
+            conn.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY IDENTIDADE_EQUIPAMENTO_PUBLICADA")
             conn.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY COBERTURA_PONTO_PUBLICADA")
     except Exception as exc:
-        # A publicação já está confirmada. O painel volta à view comum até
-        # que a próxima publicação consiga atualizar a materialização.
+        # A publicação já está confirmada. A consulta continua
+        # usando as regras ao vivo se as revisões não coincidirem.
         evento("cobertura.atualizacao_erro", erro=str(exc))
 
 

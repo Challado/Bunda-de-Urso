@@ -1,5 +1,7 @@
 """Consultas relacionais de território e cobertura."""
 
+from .identidade_sql import REVISAO_VIGENTE
+
 # Mesma precedência de _UF_PUBLICADA_PONTO: UF declarada no documento vem
 # antes da abrangência do recurso. Entre registros equivalentes vence o menor ID.
 _REGISTROS_TERRITORIAIS = """
@@ -299,18 +301,15 @@ FROM COBERTURA_PONTO_PUBLICADA WHERE id=canonico_id AND (SELECT ok FROM vigencia
 """
 
 
-PUBLICACAO_VIGENTE = """
+# A revisão cobre aplicações e reversões inclusive com datas retroativas.
+PUBLICACAO_VIGENTE = f"""
 SELECT EXISTS (
     SELECT 1 FROM (SELECT snapshot_id, alteracao_id, gerada_em, valida_ate
                    FROM COBERTURA_PONTO_PUBLICADA LIMIT 1) m
-    WHERE m.snapshot_id=(SELECT id FROM SNAPSHOT_PUBLICADO WHERE status='publicado'
+    WHERE ({REVISAO_VIGENTE}) AND m.snapshot_id=(SELECT id FROM SNAPSHOT_PUBLICADO WHERE status='publicado'
                          ORDER BY publicado_em DESC, id DESC LIMIT 1)
       AND (m.valida_ate IS NULL OR m.valida_ate > CURRENT_TIMESTAMP)
       AND m.alteracao_id IS NOT DISTINCT FROM (SELECT MAX(id) FROM RADAR_ALTERACAO)
-      AND NOT EXISTS (SELECT 1 FROM DECISAO_DUPLICIDADE d
-                      WHERE d.revertida_em > m.gerada_em OR
-                           (d.decisao='manter_separados' AND d.decidida_em > m.gerada_em))
-      AND NOT EXISTS (SELECT 1 FROM DECISAO_DUPLICIDADE_APLICACAO a WHERE a.aplicada_em > m.gerada_em)
       AND NOT EXISTS (SELECT 1 FROM CORRESPONDENCIA_PONTO c
                       WHERE c.resolvido_em > TO_CHAR(m.gerada_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"+00:00"'))
 )

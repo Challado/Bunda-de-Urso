@@ -1,0 +1,2 @@
+-- O SQLite continua usando as visões comuns da 0026 e o recorte recursivo.
+-- A projeção persistente e a revisão transacional só existem no PostgreSQL.

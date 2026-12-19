@@ -1,9 +1,92 @@
-# Auditoria das consultas de 18/12/2026
+# Auditoria das consultas
 
 A auditoria interna usou o commit `5561dd1`. A revisão das leituras públicas usa `c62256c`. A regra do
 [AGENTS.md](../AGENTS.md) vale para qualquer leitor. A informação completa
 solicitada deve sair de uma instrução parametrizada, inclusive quando o
 cliente pede todos os registros de uma UF ou quando a página está vazia.
+
+## Revisão 0031 no PostgreSQL
+
+O mapa publicado só é usado enquanto as revisões atual e publicada coincidem.
+A mesma instrução parametrizada escolhe o caminho e busca os membros. Para a
+projeção válida, o PostgreSQL encontra o canônico pelo índice único e recupera
+os membros por `(canonico_id, entidade_id)`. Quando as revisões divergem, a
+consulta percorre as decisões vigentes a partir dos candidatos filtrados.
+O painel também invalida a cobertura e passa a calculá-la ao vivo.
+
+Após o commit da publicação, a mesma conexão inicia uma transação. Primeiro
+captura a revisão publicada, depois renova os mapas de pontos e equipamentos
+e a cobertura, sempre com `REFRESH MATERIALIZED VIEW CONCURRENTLY`. Se uma
+escrita for confirmada entre as etapas, a revisão capturada ficará diferente
+da atual e impedirá o uso dos mapas. Se a atualização falhar, o rollback
+preserva o conjunto anterior e a consulta continua conferindo a revisão.
+Nunca renove apenas a revisão publicada. O importador faz a carga inicial das
+quatro projeções na mesma ordem dentro da transação de importação.
+
+Uma transação de leitura já iniciada mantém sua fotografia. A decisão vale
+para a própria transação de escrita e para as leituras iniciadas após o
+commit. Escritas concorrentes que invalidam a revisão podem aguardar a
+liberação do marcador até o commit. Evite manter transações abertas.
+O papel de escrita precisa poder renovar as visões materializadas.
+O SQLite continua com o percurso ao vivo.
+
+### Ensaio da 0031 contra `3579baf`
+
+Usei a mesma cópia do ensaio anterior, com 50.251 pontos, 50.251 equipamentos
+e 5.575 decisões aplicadas. PostgreSQL 16 com JIT desligado, Python 3.13,
+um comando parametrizado por leitura e relógio civil fixo. As colunas CGI
+mostram a mediana de nove chamadas por revisão para cada rota pequena e
+três para SP. Alternei as versões. Plano e execução são medianas de três
+`EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` fora do cronômetro CGI. Todos os
+tempos estão em ms. A máquina é compartilhada e parte das chamadas ocorreu
+durante ensaios do SQLite.
+
+| Rota | CGI antes | CGI depois | Plano antes | Plano depois | Execução antes | Execução depois |
+|---|---:|---:|---:|---:|---:|---:|
+| Raio vazio | 261,0 | 271,8 | 40,9 | 41,3 | 6,1 | 9,3 |
+| P-225 | 362,9 | 345,5 | 112,7 | 73,5 | 12,6 | 7,7 |
+| P-14 | 435,7 | 421,8 | 72,4 | 74,0 | 32,0 | 10,7 |
+| Raio BH | 393,1 | 430,4 | 41,4 | 39,5 | 44,4 | 27,2 |
+| Busca BH | 522,7 | 653,3 | 38,2 | 39,6 | 135,7 | 139,6 |
+| BR-040 | 327,3 | 301,4 | 39,5 | 60,5 | 6,5 | 9,8 |
+| Estados | 228,5 | 257,7 | 8,1 | 6,9 | 33,7 | 26,3 |
+| MG | 339,4 | 321,5 | 12,5 | 12,0 | 105,5 | 74,6 |
+| SP sem teto | 4437,0 | 4204,3 | 44,3 | 38,5 | 1089,0 | 868,2 |
+| E-225 | 228,1 | 220,1 | 22,5 | 18,8 | 3,7 | 2,9 |
+| Histórico | 178,3 | 183,4 | 2,4 | 2,4 | 0,3 | 0,2 |
+
+Em P-14 os blocos acessados em cache caíram de 49.973 para 5.413.
+Na busca de BH, de 96.326 para 53.862. O plano consultou os índices de
+entidade e de canônico. Houve ganho em SP sem teto, nos detalhes e na
+execução do raio de BH. A medição CGI piorou na busca e no raio de BH,
+no raio vazio, no histórico e no resumo de estados. O planejamento das
+rotas de pontos ainda supera 20 ms. As metas de latência permanecem abertas.
+
+Com a revisão divergente, a busca de BH voltou ao percurso ao vivo
+(96.339 acessos a blocos). Em uma atualização após o commit, os dois
+mapas levaram 392 ms no total e a cobertura, 1.974 ms. Esse custo fica
+no coletor. O SQLite preservou o SQL e os planos anteriores.
+
+### Controle sem suítes concorrentes
+
+Repeti as cinco rotas que pioraram no primeiro ensaio. Foram nove pares
+alternados por rota com instrumentação adicional de abertura, leitura e
+serialização. Medianas CGI em ms no PostgreSQL 16.
+
+| Rota | Antes | Depois |
+|---|---:|---:|
+| Busca BH | 562,1 | 489,5 |
+| Raio BH | 406,8 | 375,6 |
+| Estados | 234,5 | 254,4 |
+| Raio vazio | 272,6 | 290,0 |
+| Histórico | 178,3 | 192,9 |
+
+A piora de BH não se repetiu. A etapa de busca e agrupamento no driver
+passou de 299,1 para 239,3 ms. Persistiram aumentos de 15 a 20 ms no raio
+vazio, no resumo nacional e no histórico. O custo de conferir a vigência
+e planejar as duas opções pesa em consultas pequenas. No histórico, a
+conexão passou de 95,2 a 106,7 ms, enquanto o plano executou em menos de
+1 ms. Os tempos incluem a variação do ambiente.
 
 ## Leituras públicas pequenas
 
@@ -67,9 +150,8 @@ merece nova medição em ambiente isolado.
 
 As metas absolutas de CGI e de planejamento seguem em aberto. O plano de
 P-225 exige mais planejamento e a instrução passou de 38 para 46 kB com
-as recursões locais. O ganho medido veio da execução. Uma eventual visão
-materializada de identidade no PostgreSQL depende de autorização explícita
-e de uma política para decisões tomadas entre publicações. Nenhuma foi criada.
+as recursões locais. O ganho medido veio da execução. A proposta de materialização dessa rodada foi aprovada posteriormente
+e implementada na migração 0031.
 
 ## Escopo da revisão
 

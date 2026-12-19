@@ -171,6 +171,125 @@ class MigrarPostgresTest(unittest.TestCase):
             self.assertEqual([(p["id"], p["verificacao_status"]) for p in fila],
                              [(bundita["cadastros"][0]["id"], "nao_verificado")])
 
+    def _identidade_publicada(self):
+        from psycopg.conninfo import conninfo_to_dict
+        from core import postgres_runtime
+        from tests.test_equipamentos_lote import cadastrar_ponto_agrupado
+
+        with closing(db.connect_sqlite(":memory:")) as origem:
+            governanca.garantir_esquema(origem)
+            cadastrar_ponto_agrupado(origem, 3)
+            origem.execute("""INSERT INTO SNAPSHOT_PUBLICADO(id,publicado_em,status,identificador_versao)
+                              VALUES (1,'2026-01-01','publicado','inicial')""")
+            origem.commit()
+            importar(origem, self.pg, self.esquema)
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        escrita = postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)
+        self.addCleanup(escrita.close)
+        return escrita, opcoes
+
+    @patch("web.nucleo._idade_segundos", new=lambda valor: 10 if valor else None)
+    def test_revisao_identidade_ativa_reverte_e_preserva_fotografia(self):
+        from core import identidade_sql, painel_status, postgres_runtime
+        from tests.test_equipamentos_lote import corpo_detalhe
+
+        escrita, opcoes = self._identidade_publicada()
+        vigente = identidade_sql.REVISAO_VIGENTE
+
+        def conferir(con, tipo, esperado):
+            recorte = identidade_sql.mapa_recortado(tipo, "SELECT CAST(? AS bigint) AS id", postgres=True)
+            self.assertEqual(dict(con.execute(recorte, (2,))), esperado)
+
+        self.assertTrue(db.scalar(escrita, vigente))
+        conferir(escrita, "ponto", {1: 1, 2: 1, 3: 1})
+        conferir(escrita, "equipamento", {1: 1, 2: 1})
+        escrita.execute("DELETE FROM DECISAO_DUPLICIDADE_APLICACAO WHERE decisao_id=-1")
+        escrita.execute("UPDATE FONTE SET natureza_id=natureza_id")
+        escrita.execute("""INSERT INTO VINCULO_REGISTRO_PONTO(registro_id,ponto_id)
+                           VALUES (1,1) ON CONFLICT DO NOTHING""")
+        self.assertTrue(db.scalar(escrita, vigente))
+        original = corpo_detalhe(escrita, "radares", "P-2")
+        total = painel_status.cobertura(escrita)["totais"]["total"]
+        escrita.commit()
+        # A aplicação e a reversão usam datas anteriores ao último REFRESH.
+        # A revisão deve reconhecer inclusive uma escrita ainda sem commit.
+        reverter = "UPDATE DECISAO_DUPLICIDADE SET revertida_em='2026-01-01' WHERE id=1"
+        escrita.execute(reverter)
+        self.assertFalse(db.scalar(escrita, vigente))
+        conferir(escrita, "ponto", {2: 2, 3: 2})
+        conferir(escrita, "equipamento", {})
+        escrita.rollback()
+        self.assertTrue(db.scalar(escrita, vigente))
+        with closing(postgres_runtime.conectar(db.connect_postgres, leitura=True, opcoes=opcoes)) as anterior:
+            self.assertTrue(db.scalar(anterior, vigente))
+            escrita.execute(reverter)
+            escrita.commit()
+            conferir(anterior, "ponto", {1: 1, 2: 1, 3: 1})
+        with closing(postgres_runtime.conectar(db.connect_postgres, leitura=True, opcoes=opcoes)) as nova:
+            self.assertFalse(db.scalar(nova, vigente))
+            conferir(nova, "ponto", {2: 2, 3: 2})
+            conferir(nova, "equipamento", {})
+            self.assertNotEqual(corpo_detalhe(nova, "radares", "P-2"), original)
+            self.assertEqual(painel_status.cobertura(nova)["totais"]["total"], total + 1)
+        db.confirmar_publicacao(escrita, True)
+        self.assertTrue(db.scalar(escrita, vigente))
+        conferir(escrita, "ponto", {2: 2, 3: 2})
+        escrita.execute("UPDATE DECISAO_DUPLICIDADE SET revertida_em=NULL WHERE id=1")
+        escrita.execute("DELETE FROM DECISAO_DUPLICIDADE_APLICACAO WHERE decisao_id=1")
+        db.confirmar_publicacao(escrita, True)
+        self.assertTrue(db.scalar(escrita, vigente))
+        conferir(escrita, "equipamento", {})
+        escrita.execute("""INSERT INTO DECISAO_DUPLICIDADE_APLICACAO(decisao_id,aplicada_em)
+                           VALUES (1,'2026-01-01')""")
+        escrita.commit()
+        self.assertFalse(db.scalar(escrita, vigente))
+        conferir(escrita, "equipamento", {1: 1, 2: 1})
+        self.assertEqual(corpo_detalhe(escrita, "radares", "P-2"), original)
+        self.assertEqual(painel_status.cobertura(escrita)["totais"]["total"], total)
+        escrita.execute("DELETE FROM VINCULO_REGISTRO_PONTO WHERE ponto_id=1")
+        db.confirmar_publicacao(escrita, True)
+        conferir(escrita, "ponto", {1: 2, 2: 2, 3: 2})
+        escrita.execute("INSERT INTO VINCULO_REGISTRO_PONTO(registro_id,ponto_id) VALUES (1,1)")
+        escrita.commit()
+        self.assertFalse(db.scalar(escrita, vigente))
+        conferir(escrita, "ponto", {1: 1, 2: 1, 3: 1})
+
+    def test_falha_e_decisao_durante_refresh_nao_validam_projecao_antiga(self):
+        from core import identidade_sql, postgres_runtime
+
+        conn, opcoes = self._identidade_publicada()
+        vigente = identidade_sql.REVISAO_VIGENTE
+        mapa = identidade_sql.mapa_recortado("equipamento", "SELECT CAST(2 AS bigint) AS id", postgres=True)
+        executar = conn.execute
+        comando = "REFRESH MATERIALIZED VIEW CONCURRENTLY IDENTIDADE_EQUIPAMENTO_PUBLICADA"
+
+        with closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as outra:
+            def intercalar(sql, *args, **kwargs):
+                resultado = executar(sql, *args, **kwargs)
+                if sql == comando:
+                    outra.execute("DELETE FROM DECISAO_DUPLICIDADE_EQUIPAMENTO WHERE decisao_id=1")
+                    outra.commit()
+                return resultado
+
+            with patch.object(conn, "execute", side_effect=intercalar):
+                db.confirmar_publicacao(conn, True)
+        self.assertFalse(db.scalar(conn, vigente))
+        self.assertEqual(list(conn.execute(mapa)), [])
+
+        def falhar(sql, *args, **kwargs):
+            if sql == comando:
+                raise RuntimeError("interrupção de teste")
+            return executar(sql, *args, **kwargs)
+
+        with patch("core.atualizacoes.evento") as evento, patch.object(conn, "execute", side_effect=falhar):
+            db.confirmar_publicacao(conn, True)
+            evento.assert_called_once()
+        self.assertFalse(db.scalar(conn, vigente))
+        self.assertEqual(list(conn.execute(mapa)), [])
+        db.confirmar_publicacao(conn, True)
+        self.assertTrue(db.scalar(conn, vigente))
+        self.assertEqual(list(conn.execute(mapa)), [])
+
     def test_auditoria_uma_leitura_no_postgres(self):
         from psycopg.conninfo import conninfo_to_dict
         from core import postgres_runtime

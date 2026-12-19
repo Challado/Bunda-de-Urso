@@ -65,6 +65,11 @@ def conferir_migracao(teste, con):
     teste.assertEqual(db.scalar(con, "SELECT MIN(id) FROM IDENTIFICADOR_EQUIPAMENTO"), 1)
 
 
+MATERIALIZADAS = {"COBERTURA_PONTO_PUBLICADA", "IDENTIDADE_PONTO_PUBLICADA",
+                 "IDENTIDADE_EQUIPAMENTO_PUBLICADA", "REVISAO_IDENTIDADE",
+                 "REVISAO_IDENTIDADE_PUBLICADA"}
+
+
 def conferir_visoes(teste, con):
     doc = Path(__file__).resolve().parents[1] / "docs" / "CATALOGO_RELACIONAL.md"
     chaves = dict(re.findall(r"^\| `(\w+)` \| ([a-z_, ]+) \| ", doc.read_text(encoding="utf-8"), re.M))
@@ -77,7 +82,8 @@ def conferir_visoes(teste, con):
         for nome, chave in chaves.items():
             teste.assertIn(f"Chave lógica ({chave})", visoes[nome])
     else:
-        chaves.pop("COBERTURA_PONTO_PUBLICADA")
+        for nome in MATERIALIZADAS:
+            chaves.pop(nome)
     for nome, chave in chaves.items():
         with teste.subTest(visao=nome):
             nulo = " OR ".join(c + " IS NULL" for c in chave.split(", "))
@@ -118,7 +124,7 @@ class TestChaves(test_dedup.BaseDedup):
         doc = (raiz / "docs" / "CATALOGO_RELACIONAL.md").read_text(encoding="utf-8")
         objetos = list(self.con.execute("""SELECT name,type FROM sqlite_master
             WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%'"""))
-        self.assertEqual({r[0] for r in objetos} | {"COBERTURA_PONTO_PUBLICADA"},
+        self.assertEqual({r[0] for r in objetos} | MATERIALIZADAS,
                          {s.split('`')[1] for s in doc.splitlines() if s.startswith('| `')})
         for nome, tipo in objetos:
             with self.subTest(nome=nome):
