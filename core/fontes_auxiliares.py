@@ -110,8 +110,22 @@ def _ingerir(uf, pontos, bruto):
         for (ponto_id,) in ids:
             cruzamentos.cruzar(conn, ponto_id, {"rotulo": "MapaRadar"}, auditar=False)
         conn.commit()
-        return {"estado": resultado["status"], **{campo: resultado[campo] for campo in
-                ("criados", "atualizados", "rejeitados", "ignorados")}}
+        saida = {"estado": resultado["status"], **{campo: resultado[campo] for campo in
+                 ("criados", "atualizados", "rejeitados", "ignorados")}}
+        # A coleta e as sugestões já estão gravadas. Uma falha no desempate
+        # não desfaz a leitura da UF; fica registrada para o operador.
+        try:
+            desempate = cruzamentos.desempatar(conn, [ponto_id for (ponto_id,) in ids])
+            # O desempate muda o que é público depois do snapshot da coleta.
+            db.confirmar_publicacao(conn, bool(desempate["unidos"]))
+            saida["desempatados"] = desempate["unidos"]
+        except Exception as exc:
+            conn.rollback()
+            # O resultado da leitura é público. O detalhe fica no registro interno.
+            saida["desempate_erro"] = "Falha no desempate automático."
+            atualizacoes.registrar("auxiliares.erro", {"uf": uf, "estado": "erro", "etapa": "desempate",
+                                                      "erro": str(exc)})
+        return saida
 
 
 def _coletar(arquivo_estado, estado, inicio):

@@ -58,7 +58,9 @@ completa as opções ausentes sem sobrescrever as existentes.
 públicos de consulta e os endereços da política de uso, do guia de
 desenvolvedores. O rodapé dá acesso ao guia de integração.
 A rota consulta a configuração sem abrir o banco. Se falhar, a home usa
-50% e 180 pixels. Imagens, CSS e JavaScript ficam em `resources/`.
+50% e 180 pixels. A consulta do mapa pede páginas do tamanho publicado em
+`limite_consulta`, para reduzir as idas ao servidor; sem esse valor, usa a
+página padrão da API. Imagens, CSS e JavaScript ficam em `resources/`.
 
 ## Configuração manual do servidor web
 

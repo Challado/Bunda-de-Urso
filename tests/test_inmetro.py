@@ -130,10 +130,12 @@ class TestNormalizacao(unittest.TestCase):
         self.assertEqual(c.normalizar(0, {"NumeroSerie": "x",
                                           "TipoMedidor": "Estático ou Portátil"}
                                       )["tipo_radar"], "portatil")
-        # 'Estático' isolado NAO e afirmado como fixo nem portatil
-        self.assertEqual(c.normalizar(0, {"NumeroSerie": "x",
-                                          "TipoMedidor": "Estático"}
-                                      )["tipo_radar"], "desconhecido")
+        # 'Estático' opera parado, sem local de instalação: conta como portátil.
+        for texto in ("Estático", "ESTATICO", " estático "):
+            self.assertEqual(c.normalizar(0, {"NumeroSerie": "x", "TipoMedidor": texto})["tipo_radar"],
+                             "portatil")
+        self.assertEqual(c.normalizar(0, {"NumeroSerie": "x", "TipoMedidor": ""})["tipo_radar"],
+                         "desconhecido")
 
     def test_observacoes_preservam_local_e_certificado(self):
         d = self.coletor.normalizar(0, self.por_serial["FLICD0426A01117"])

@@ -42,6 +42,18 @@ async function main() {
   assert.equal(ctx.renders.at(-1).meta.proximo_cursor, null);
   assert.deepEqual(ctx.avisos, [2005]);
 
+  // Com o limite publicado pela instalação, todas as páginas pedem o mesmo tamanho.
+  const maiores = [];
+  const amplo = contexto(async url => {
+    maiores.push(url);
+    const cursor = Number(new URL(url, "https://exemplo.invalid").searchParams.get("cursor") || 0);
+    return resposta(ids.slice(cursor, cursor + 200), cursor + 200 < 450 ? String(cursor + 200) : null, 450, 2000);
+  });
+  amplo.limitePagina = 200;
+  await amplo.consultar(-23.55, -46.63, 200000);
+  assert.equal(maiores.length, 3);
+  assert.ok(maiores.every(url => new URL(url, "https://exemplo.invalid").searchParams.get("limite") === "200"));
+
   let chamadasPublicas = 0;
   const limitado = contexto(async () => { chamadasPublicas++; return resposta(["A"], "201", 500, 200); });
   const recorte = await limitado.carregarPaginas("/api?", () => {}, new AbortController().signal);

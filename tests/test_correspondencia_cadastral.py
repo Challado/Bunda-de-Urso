@@ -99,6 +99,19 @@ class TestCorrespondenciaCadastral(apoio.BaseDedup):
         self.assertEqual(self.contar('EQUIPAMENTO'),3)
         self.assertEqual(self.con.execute('PRAGMA foreign_key_check').fetchall(),[])
 
+    def test_reparo_reclassifica_estatico_do_inmetro_como_portatil(self):
+        raw=copy.deepcopy(self.raw['inmetro']); raw['TipoMedidor']='Estático'
+        rid=self.registro(self.artefato(self.recurso(self.fontes['inmetro'])),raw)
+        d=self.adaptadores['inmetro'].normalizar(0,raw)
+        self.assertEqual(d['tipo_radar'],'portatil')
+        d['tipo_radar']='desconhecido'   # como as leituras anteriores gravaram
+        eid=inserir_normalizado(self.con,rid,d,fonte_id=self.fontes['inmetro'])['equipamento_id']
+        tipo=lambda:self.con.execute("""SELECT t.codigo FROM EQUIPAMENTO e
+            JOIN TIPO_RADAR t ON t.id=e.tipo_radar_id WHERE e.id=?""",(eid,)).fetchone()[0]
+        self.assertEqual(tipo(),'desconhecido')
+        self.assertGreater(reparar(self.con)['campos_completados'],0)
+        self.assertEqual(tipo(),'portatil')
+
     def test_divergencia_prf_fica_visivel_sem_sobrescrever_antt(self):
         self.par()
         self.observar('prf')

@@ -211,7 +211,9 @@
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19, attribution: "&copy; OpenStreetMap"
   }).addTo(map);
-  if(window.RadarLayout)window.RadarLayout.iniciar({mapa:map, api:API, tetoRaio:function(teto){
+  if(window.RadarLayout)window.RadarLayout.iniciar({mapa:map, api:API, limitePagina:function(limite){
+    if (Number.isInteger(limite) && limite > 0) limitePagina = limite;
+  }, tetoRaio:function(teto){
     if (!Number.isInteger(teto) || teto < 200) return;
     ESCALA = ESCALA.filter(function(r){return r < teto;}).concat([teto]);
     var anterior=elRaio.max;
@@ -484,6 +486,9 @@
   var consultaAtual = null;
   var numeroConsulta = 0;
   var ultimoAviso = null;
+  // Cada ida ao servidor tem custo fixo alto. A consulta pede a maior página
+  // que a instalação informa em /api/v1/interface, em vez do padrão menor.
+  var limitePagina = null;
 
   function carregarPaginas(url, aoReceber, signal){
     var pontos = [], ids = new Set(), cursores = new Set();
@@ -543,7 +548,8 @@
     enquadrar(lat, lon, raio);
     var url = API + "?rota=" + encodeURIComponent("/api/v1/radares") +
       "&lat=" + encodeURIComponent(lat) + "&lon=" + encodeURIComponent(lon) +
-      "&raio=" + encodeURIComponent(raio) + "&formato=json";
+      "&raio=" + encodeURIComponent(raio) + "&formato=json" +
+      (limitePagina ? "&limite=" + limitePagina : "");
     return carregarPaginas(url, function(res, pontos){
       if (numero !== numeroConsulta) return;
       render(res, pontos);

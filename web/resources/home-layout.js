@@ -79,6 +79,7 @@
       .then(function(doc){
         if(!doc.sucesso||!doc.resultado)return;
         if(opcoes.tetoRaio)opcoes.tetoRaio(doc.resultado.raio_publico_m);
+        if(opcoes.limitePagina)opcoes.limitePagina(doc.resultado.limite_consulta);
         var limites={mapa_min_percentual:[10,90],mapa_min_altura_px:[120,600]};
         Object.keys(limites).forEach(function(chave){
           var valor=Number(doc.resultado[chave]);

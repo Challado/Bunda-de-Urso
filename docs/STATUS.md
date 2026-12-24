@@ -7,7 +7,9 @@ rodapé. [Painel de status](https://servidor3.lucas.inf.br/openclaw/radar/status
 A tabela numera de 1 a 27 todos os estados e o DF, por nome, inclusive sem
 cadastros. Conta **pontos únicos publicados**, não linhas recebidas, faixas,
 instrumentos ou total presumido de radares existentes no estado. Inclui
-inativos e exclui pontos atendidos apenas por radares portáteis. Também exclui
+inativos e exclui pontos atendidos apenas por radares portáteis. O tipo
+"Estático" do Inmetro, medidor de tripé ou viatura sem local de instalação,
+é lido como portátil. Também exclui
 removidos, desabilitados e registros ocultados por decisões
 de governança. Unificações aplicadas contam uma vez; reversões voltam a separar.
 GPS, município e correspondência no Inmetro não são pré-requisitos da contagem.

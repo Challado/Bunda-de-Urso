@@ -1,5 +1,36 @@
 # Histórico de alterações
 
+## Desempate do MapaRadar, "Estático" como portátil e páginas maiores no mapa
+
+Três decisões do responsável de 24/12/2026.
+
+- **Desempate do MapaRadar.** A sugestão entre um ponto só do MapaRadar e
+  um ponto oficial passa a ser resolvida sozinha, a favor do oficial, quando
+  o par está a até 30 m, isolado em 150 m dos dois lados, com posição
+  publicada pelo órgão, mesmo município e mesmo tipo. O ponto do MapaRadar é
+  desabilitado, não removido, e "Verificar" o devolve ao mapa. A regra roda
+  ao fim de cada leitura do MapaRadar e pela ferramenta
+  `desempatar_maparadar`, que simula por padrão. Veja
+  [CRUZAMENTOS.md](docs/CRUZAMENTOS.md).
+- **Ensaio.** Com os 16.963 marcadores do retrato de 18/12/2026 numa cópia
+  da base de laboratório, a regra resolveu 1.288 pares no SQLite e 1.287 no
+  PostgreSQL; a diferença vem de uma unificação que só existe numa das
+  bases. Um cálculo independente, fora do SQL, deu os mesmos pares.
+- **Teste alterado.** `test_maparadar_publica_sem_vistoria_e_sem_sobrescrever_oficial`
+  punha o marcador sobre o ponto oficial e esperava os dois visíveis. Esse
+  é agora o caso que a regra resolve. O marcador do teste foi para 60 m e
+  78 m do oficial, onde a sugestão continua pendente, e o que o teste
+  conferia segue conferido.
+- **"Estático" do Inmetro.** O leitor passa a classificá-lo como portátil,
+  e não mais como desconhecido: continua na base e no detalhe, fora da
+  contagem de pontos. O reparo que a instalação já executa reclassifica os
+  equipamentos gravados como desconhecido. O teste que afirmava
+  "desconhecido" para esse tipo foi atualizado.
+- **Página do mapa.** A consulta da home pede páginas do tamanho publicado
+  em `limite_consulta`, em vez do padrão de 100, para reduzir as idas ao
+  servidor. Sem esse valor, nada muda. O teste que exige a consulta sem
+  `limite` continua valendo para esse caso.
+
 ## Informe a revisão instalada e alivie a partida de cada consulta
 
 - `/health/live` passa a informar `versao_api` e `revisao`, o commit que o

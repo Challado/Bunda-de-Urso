@@ -160,6 +160,174 @@ def _aplicar(conn, ponto_id, dados, candidatos, ctx, ip, auditar=True):
     return resultado
 
 
+# ---------------------------------------------------------------------------
+# Desempate entre o MapaRadar e o cadastro oficial
+# ---------------------------------------------------------------------------
+# Regra aprovada pelo responsável em 24/12/2026. Proximidade continua sem
+# provar identidade: a sugestão só é resolvida sozinha quando o par está
+# isolado dos dois lados e os demais dados conferem. O resto fica para
+# revisão humana, e uma decisão já tomada nunca é reaberta.
+DESEMPATE_RAIO_M = 30
+DESEMPATE_ISOLAMENTO_M = 150
+DESEMPATE_ROTULO = "Desempate automático"
+DESEMPATE_FONTE = "MapaRadar"
+_FONTES_DO_PONTO = """
+    SELECT 1 FROM VINCULO_REGISTRO_PONTO vp
+    JOIN REGISTRO_FONTE r ON r.id=vp.registro_id
+    JOIN ARTEFATO_COLETA a ON a.id=r.artefato_id
+    JOIN RECURSO_FONTE rf ON rf.id=a.recurso_id
+    JOIN FONTE f ON f.id=rf.fonte_id
+    WHERE vp.ponto_id=p.id AND vp.decisao_id IS NULL
+"""
+_ATIVO = "{0}.removido_em IS NULL AND COALESCE({0}.verificacao_status,'')<>'desabilitado'"
+_TIPOS_DO_PONTO = """
+    JOIN INSTALACAO i ON i.ponto_id={ponto}
+    JOIN EQUIPAMENTO eq ON eq.id=i.equipamento_id
+    JOIN TIPO_RADAR tr ON tr.id=eq.tipo_radar_id
+"""
+
+
+def _ler_desempate(conn, ids):
+    """Leia de uma vez os pares candidatos e tudo que a regra confere."""
+    q = Leitura(conn)
+    q.definir("entrada", *db.entrada_ids(conn, ids))
+    q.definir("centros", f"""
+        SELECT p.id, pos.latitude, pos.longitude, p.municipio_id
+        FROM entrada e JOIN PONTO_FISCALIZACAO p ON p.id=e.id
+        JOIN POSICAO_GEOGRAFICA pos ON pos.id=p.posicao_id
+        WHERE p.procedencia='colaborativo' AND {_ATIVO.format("p")}
+          AND EXISTS ({_FONTES_DO_PONTO} AND f.nome=?)
+          AND NOT EXISTS ({_FONTES_DO_PONTO} AND f.nome<>?)
+    """, [DESEMPATE_FONTE, DESEMPATE_FONTE])
+    incluir_pares(q, DESEMPATE_ISOLAMENTO_M)
+    # Registros unificados do mesmo radar oficial contam como um só vizinho.
+    q.definir("identidade", "SELECT entidade_id, canonico_id FROM IDENTIDADE_PONTO")
+    q.definir("vizinhos", """
+        SELECT pr.origem, pr.oficial, pr.distancia, COALESCE(i.canonico_id, pr.oficial) AS canonico
+        FROM pares pr LEFT JOIN identidade i ON i.entidade_id=pr.oficial
+    """)
+    q.definir("escolhidos", """
+        SELECT v.origem, v.oficial, v.distancia, v.canonico FROM vizinhos v
+        WHERE v.distancia<=?
+          AND (SELECT COUNT(DISTINCT o.canonico) FROM vizinhos o WHERE o.origem=v.origem)=1
+          AND NOT EXISTS (SELECT 1 FROM vizinhos o WHERE o.origem=v.origem
+                          AND (o.distancia<v.distancia OR (o.distancia=v.distancia AND o.oficial<v.oficial)))
+    """, [DESEMPATE_RAIO_M])
+    caixa, params = consultas._caixa_relativa("pos.latitude", "pos.longitude", DESEMPATE_ISOLAMENTO_M)
+    distancia = consultas._distancia("pos.latitude", "pos.longitude", "centro.latitude", "centro.longitude")
+    q.definir("concorrentes", f"""
+        SELECT centro.origem, COUNT(DISTINCT c.id) AS n
+        FROM (SELECT e.origem, po.latitude, po.longitude FROM escolhidos e
+              JOIN PONTO_FISCALIZACAO o ON o.id=e.oficial
+              JOIN POSICAO_GEOGRAFICA po ON po.id=o.posicao_id) centro
+        JOIN POSICAO_GEOGRAFICA pos ON {caixa}
+        JOIN PONTO_FISCALIZACAO c ON c.posicao_id=pos.id
+        WHERE c.procedencia='colaborativo' AND {_ATIVO.format("c")} AND {distancia}<=?
+        GROUP BY centro.origem
+    """, [*params, DESEMPATE_ISOLAMENTO_M])
+    q.incluir("alvos", """
+        SELECT c.id, (SELECT COUNT(DISTINCT v.canonico) FROM vizinhos v WHERE v.origem=c.id) AS oficiais,
+               (SELECT MIN(v.distancia) FROM vizinhos v WHERE v.origem=c.id) AS menor
+        FROM centros c ORDER BY c.id
+    """, "id oficiais menor")
+    q.incluir("pares", """
+        SELECT e.origem, e.oficial, e.distancia, c.municipio_id AS municipio_origem,
+               o.municipio_id AS municipio_oficial, qp.codigo AS qualidade,
+               COALESCE(k.n,0) AS concorrentes, cp.id AS correspondencia_id
+        FROM escolhidos e JOIN centros c ON c.id=e.origem
+        JOIN PONTO_FISCALIZACAO o ON o.id=e.oficial
+        JOIN POSICAO_GEOGRAFICA po ON po.id=o.posicao_id
+        JOIN QUALIDADE_POSICAO qp ON qp.id=po.qualidade_posicao_id
+        LEFT JOIN concorrentes k ON k.origem=e.origem
+        LEFT JOIN CORRESPONDENCIA_PONTO cp ON cp.ponto_colaborativo_id=e.origem
+             AND cp.ponto_oficial_id=e.oficial AND cp.resolvido_em IS NULL
+        ORDER BY e.origem
+    """, "origem oficial distancia municipio_origem municipio_oficial qualidade concorrentes correspondencia_id")
+    q.incluir("tipos", f"""
+        SELECT DISTINCT e.origem, 'origem' AS lado, tr.codigo
+        FROM escolhidos e {_TIPOS_DO_PONTO.format(ponto="e.origem")}
+        UNION
+        SELECT DISTINCT m.origem, 'oficial', tr.codigo
+        FROM (SELECT e.origem, e.oficial AS ponto_id FROM escolhidos e
+              UNION SELECT e.origem, i.entidade_id FROM escolhidos e
+              JOIN identidade i ON i.canonico_id=e.canonico) m
+        {_TIPOS_DO_PONTO.format(ponto="m.ponto_id")}
+    """, "origem lado codigo")
+    return q.executar()
+
+
+def _avaliar_desempate(par, tipos):
+    """Devolva None se o par passa em todos os critérios, ou o que impediu."""
+    if par["correspondencia_id"] is None:
+        return "sem_sugestao_pendente"
+    if par["concorrentes"] != 1:
+        return "oficial_com_outra_contribuicao"
+    if par["qualidade"] != "oficial":
+        return "posicao_oficial_nao_publicada"
+    if not par["municipio_origem"] or par["municipio_origem"] != par["municipio_oficial"]:
+        return "municipio_diferente"
+    if not tipos[par["origem"], "origem"] & tipos[par["origem"], "oficial"]:
+        return "tipo_diferente"
+    return None
+
+
+def desempatar(conn, ids, *, aplicar=True):
+    """Resolva a favor do oficial as sugestões do MapaRadar que a regra cobre.
+
+    O ponto do MapaRadar é desabilitado, não removido: "Verificar", no painel
+    de gestão, devolve-o à consulta pública e a decisão não é refeita.
+    """
+    from collections import Counter, defaultdict
+
+    resumo = {"avaliados": 0, "unidos": 0, "motivos": {}, "pares": []}
+    ids = list(ids)
+    if not ids:
+        return resumo
+    linhas = _ler_desempate(conn, ids)
+    tipos = defaultdict(set)
+    for r in linhas["tipos"]:
+        tipos[r["origem"], r["lado"]].add(r["codigo"])
+    motivos = Counter()
+    escolhidos = {r["origem"] for r in linhas["pares"]}
+    for alvo in linhas["alvos"]:
+        resumo["avaliados"] += 1
+        if alvo["id"] in escolhidos:
+            continue
+        if not alvo["oficiais"]:
+            motivos["sem_oficial_no_isolamento"] += 1
+        elif alvo["oficiais"] > 1:
+            motivos["mais_de_um_oficial"] += 1
+        else:
+            motivos["oficial_alem_do_raio"] += 1
+    agora = gov._agora()
+    for par in linhas["pares"]:
+        impedimento = _avaliar_desempate(par, tipos)
+        if impedimento:
+            motivos[impedimento] += 1
+            continue
+        distancia = round(float(par["distancia"]), 1)
+        motivo = ("%s: ponto oficial P-%d a %s m, único em %d m, com posição publicada pelo órgão, "
+                  "mesmo tipo e mesmo município." % (DESEMPATE_ROTULO, par["oficial"],
+                                                     ("%.1f" % distancia).replace(".", ","),
+                                                     DESEMPATE_ISOLAMENTO_M))
+        if aplicar:
+            resolvida = conn.execute("""
+                UPDATE CORRESPONDENCIA_PONTO SET status='oficial_vence', resolvido_por=?,
+                       resolvido_em=?, motivo=?
+                WHERE id=? AND resolvido_em IS NULL RETURNING id
+            """, (DESEMPATE_ROTULO, agora, motivo, par["correspondencia_id"])).fetchone()
+            if resolvida is None:
+                # Uma decisão humana chegou entre a leitura e a escrita.
+                motivos["sem_sugestao_pendente"] += 1
+                continue
+            gov.desabilitar_radar(conn, par["origem"], {"rotulo": DESEMPATE_ROTULO}, motivo)
+        resumo["unidos"] += 1
+        resumo["pares"].append({"contribuicao": "P-%d" % par["origem"], "oficial": "P-%d" % par["oficial"],
+                                "distancia_metros": distancia})
+    resumo["motivos"] = dict(sorted(motivos.items()))
+    return resumo
+
+
 def cruzar_lote(conn, dados, ctx, ip=None):
     """Recruza envios do Bundita com paginação por ID e corte estável."""
     gov.garantir_esquema(conn)

@@ -128,6 +128,19 @@ def _velocidades(faixas):
     return vals
 
 
+def _tipo_medidor(valor):
+    """Tipo do instrumento no vocabulário do projeto.
+
+    "Estático" é o medidor que opera parado, em tripé ou viatura, sem local
+    de instalação. O responsável decidiu em 24/12/2026 tratá-lo como o
+    portátil: continua na base e no detalhe, fora da contagem de pontos.
+    """
+    texto = str(valor or "").strip().lower()
+    if "estático" in texto or "estatico" in texto:
+        return "portatil"
+    return nz.normalizar_tipo_radar(valor)
+
+
 class ColetorINMETRO(ColetorBase):
 
     FONTE = {
@@ -420,7 +433,7 @@ class ColetorINMETRO(ColetorBase):
             "km": local_estruturado[1] if local_estruturado else None,
             "tipo_pista": None,
             "situacao": None,            # fonte nao publica situacao operacional
-            "tipo_radar": nz.normalizar_tipo_radar(raw.get("TipoMedidor")),
+            "tipo_radar": _tipo_medidor(raw.get("TipoMedidor")),
             "fabricante": None,
             "modelo": None,
             "velocidade_leves": None,

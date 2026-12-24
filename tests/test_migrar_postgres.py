@@ -357,6 +357,36 @@ class MigrarPostgresTest(unittest.TestCase):
                 conferir(self, conn, ids, quantidade, medir)
                 self.assertEqual(linhas_publicas(conn), esperadas)
 
+    def test_desempate_do_maparadar_no_postgres(self):
+        from psycopg.conninfo import conninfo_to_dict
+        from core import config, cruzamentos, postgres_runtime
+        from tests.test_desempate_maparadar import montar_par
+
+        pasta = TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        with patch.multiple(config, DATA_DIR=pasta.name, RAW_DIR=pasta.name + "/raw",
+                            STAGING_DIR=pasta.name + "/staging"), \
+                closing(db.connect_sqlite(":memory:")) as origem:
+            governanca.garantir_esquema(origem)
+            oficial, marcador = montar_par(origem)
+            importar(origem, self.pg, self.esquema)
+        opcoes = {**conninfo_to_dict(os.environ["RADAR_TESTE_POSTGRES"]), "esquema": self.esquema}
+        with closing(postgres_runtime.conectar(db.connect_postgres, opcoes=opcoes)) as conn:
+            simulado = cruzamentos.desempatar(conn, [marcador], aplicar=False)
+            self.assertEqual((simulado["avaliados"], simulado["unidos"], simulado["motivos"]), (1, 1, {}))
+            self.assertEqual(simulado["pares"], [{"contribuicao": f"P-{marcador}", "oficial": f"P-{oficial}",
+                                                  "distancia_metros": 14.0}])
+            self.assertIsNone(conn.execute("SELECT resolvido_em FROM CORRESPONDENCIA_PONTO").fetchone()[0])
+            self.assertEqual(cruzamentos.desempatar(conn, [marcador])["unidos"], 1)
+            conn.commit()
+            self.assertEqual(tuple(conn.execute(
+                "SELECT status,resolvido_por FROM CORRESPONDENCIA_PONTO").fetchone()),
+                ("oficial_vence", "Desempate automático"))
+            self.assertEqual(conn.execute("SELECT verificacao_status FROM PONTO_FISCALIZACAO WHERE id=?",
+                                          (marcador,)).fetchone()[0], "desabilitado")
+            repetido = cruzamentos.desempatar(conn, [marcador])
+            self.assertEqual((repetido["avaliados"], repetido["unidos"]), (0, 0))
+
     def test_detalhe_de_ponto_equipamentos_em_lote_no_postgres(self):
         from psycopg.conninfo import conninfo_to_dict
         from core import postgres_runtime

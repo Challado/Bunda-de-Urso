@@ -191,7 +191,9 @@ class TestOperacao(unittest.TestCase):
     def test_maparadar_publica_sem_vistoria_e_sem_sobrescrever_oficial(self):
         self.coletar()
         oficial = self.con.execute("SELECT id FROM PONTO_FISCALIZACAO WHERE procedencia='oficial' ORDER BY id").fetchone()[0]
-        ponto = {"id_maparadar": 42, "tipo_codigo": 1, "latitude": -24.9555,
+        # A 60 m do oficial: dentro do raio de sugestão e fora do desempate
+        # automático, que só resolve pares isolados a até 30 m.
+        ponto = {"id_maparadar": 42, "tipo_codigo": 1, "latitude": -24.95604,
                  "longitude": -53.4552, "via_publicada": "BR-277", "velocidade_publicada_kmh": 20}
         bruto = json.dumps([ponto]).encode()
         primeiro = fontes_auxiliares._ingerir("PR", [ponto, dict(ponto, id_maparadar=43, tipo_codigo=3)], bruto)
@@ -217,7 +219,7 @@ class TestOperacao(unittest.TestCase):
                                   (hashlib.sha256(bruto).hexdigest(),)), 1)
         self.assertEqual(db.scalar(self.con, "SELECT COUNT(*) FROM LIMITE_VELOCIDADE WHERE ponto_id=?",
                                   (colaborativo[0],)), 0)
-        novo = dict(ponto, latitude=-24.9557)
+        novo = dict(ponto, latitude=-24.9562)   # segue fora do raio de desempate
         segundo = fontes_auxiliares._ingerir("PR", [novo], json.dumps([novo]).encode())
         self.assertEqual(segundo["atualizados"], 1)
         self.assertEqual(db.scalar(self.con, "SELECT COUNT(*) FROM PONTO_FISCALIZACAO WHERE procedencia='colaborativo'"), 2)

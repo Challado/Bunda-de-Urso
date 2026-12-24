@@ -14,6 +14,7 @@ FERRAMENTAS = frozenset((
     "georreferenciar_oficiais", "georreferenciar_psie", "gerar_correcoes_municipio", "gerar_municipios_site", "limpar_calibracao",
     "listar_duplicidades", "preencher_municipio", "radar_admin", "inicializar_banco", "migrar_postgres",
     "reprocessar_fontes_corrigidas", "recuperar_posicoes_legadas", "validar_georesolver", "reconciliar_equipamentos",
+    "desempatar_maparadar",
 ))
 
 

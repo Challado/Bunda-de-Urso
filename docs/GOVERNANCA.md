@@ -165,6 +165,9 @@ Em `core.consultas` a consulta (`/api/v1/radares`, `/api/v1/radares/busca`) pass
    e o colaborativo está verificado e ativo.
    Se o vínculo for resolvido como `oficial_vence`, o colaborativo é removido
    (tombstone) e o oficial volta a aparecer.
+   O [desempate automático do MapaRadar](CRUZAMENTOS.md#desempate-automático-do-maparadar)
+   resolve `oficial_vence` sozinho em pares isolados e desabilita o
+   colaborativo em vez de removê-lo, para que a decisão possa ser desfeita.
 
 Os pontos agora expõem `procedencia` e `verificacao_status` no JSON; a ordem canônica
 TXT/EDIFACT/DIF permanece intacta (as colunas de governança são aditivas, fora das 32

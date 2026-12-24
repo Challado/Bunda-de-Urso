@@ -50,6 +50,25 @@ test('limites da API e mudanca de tamanho recalculam layout sem perder radares',
   await expect.poll(async()=>{const m=await medidas(page);return m.natural?m.pagina>m.tela:m.pagina<=m.tela+3;}).toBe(true);
 });
 
+test('consulta pede a maior pagina informada pela instalacao',async({page})=>{
+  const limiteDe=async()=>{
+    const pedido=page.waitForRequest(r=>new URL(r.url()).searchParams.get('rota')==='/api/v1/radares');
+    await page.locator('#btConsultar').click();
+    return new URL((await pedido).url()).searchParams.get('limite');
+  };
+  await preparar(page,3,{mapa_min_percentual:50,mapa_min_altura_px:180,limite_consulta:200});
+  await expect.poll(limiteDe).toBe('200');
+  await expect(page.locator('#resultado tbody tr')).toHaveCount(3);
+});
+
+test('sem o limite da instalacao a consulta usa a pagina padrao',async({page})=>{
+  await preparar(page,3,null);
+  const pedido=page.waitForRequest(r=>new URL(r.url()).searchParams.get('rota')==='/api/v1/radares');
+  await page.locator('#btConsultar').click();
+  expect(new URL((await pedido).url()).searchParams.has('limite')).toBe(false);
+  await expect(page.locator('#resultado tbody tr')).toHaveCount(3);
+});
+
 test('configuracao indisponivel conserva limites locais e consulta funcional',async({page})=>{
   await preparar(page,60,null);
   if((await medidas(page)).natural)await expect(page.locator('#painelResultados')).not.toHaveClass(/recolhivel/);
