@@ -7,6 +7,8 @@ CGI simulado, sem rede (spec 13.1).
 """
 import datetime
 import json
+import os
+import tempfile
 import time
 from unittest.mock import patch
 from urllib.parse import parse_qsl
@@ -404,6 +406,22 @@ class TestEndpoints(unittest.TestCase):
         self.assertGreaterEqual(len(rows), 1)
         for r in rows:
             self.assertEqual(len(r), 32)
+
+    # -- /health/live -------------------------------------------------------
+    def test_health_live_informa_a_revisao_gravada_pelo_instalador(self):
+        from core import caminhos
+        status, _h, doc = self._req("/health/live", "")
+        self.assertEqual(status, 200)
+        self.assertEqual(doc, {"status": "live", "versao_api": config.API_VERSION, "revisao": None})
+        revisao = "31e3eeed4a5d34ac2c2035f20d6a8e0ae2c40a30"
+        with tempfile.TemporaryDirectory() as raiz, patch.object(caminhos, "ROOT", raiz):
+            for conteudo, esperado in ((revisao + "\n", revisao), ("main\n", None),
+                                       ("<b>" + revisao, None), ("", None)):
+                with open(os.path.join(raiz, "VERSAO"), "w", encoding="ascii") as arquivo:
+                    arquivo.write(conteudo)
+                _status, _h, doc = self._req("/api/v1/health/live", "")
+                self.assertEqual(doc["revisao"], esperado)
+                self.assertEqual(doc["status"], "live")
 
     # -- /ajuda ------------------------------------------------------------
     def test_ajuda_lista_todos_endpoints(self):

@@ -1,5 +1,17 @@
 # Histórico de alterações
 
+## Informe a revisão instalada e alivie a partida de cada consulta
+
+- `/health/live` passa a informar `versao_api` e `revisao`, o commit que o
+  instalador grava no arquivo `VERSAO`. Fora de uma instalação o campo vem
+  nulo. Antes não havia como saber pela API qual código estava no servidor.
+- O painel de status é importado só nas rotas de status. As demais deixam
+  de carregar a agenda e os clientes HTTP dos coletores a cada processo CGI.
+  Em laboratório, a importação da API caiu de 85 para cerca de 57 ms e as
+  rotas sem banco de cerca de 100 para 80 ms.
+- Um teste novo confere em subprocesso que a API não importa os coletores
+  nem o painel fora dessas rotas.
+
 ## Registre a falha de descoberta e leia as novas publicações do RS e de Joinville
 
 - Quando `resolver_url` falha, o tick grava a tentativa com estado `erro`,

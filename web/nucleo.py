@@ -20,7 +20,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import config
 from core import db as dbmod
 from core import consultas
-from core import painel_status
 from core import geo
 from core import governanca
 from core import orcamento, politica_acesso
@@ -38,6 +37,19 @@ STATUS_REASON = {
     429: "Too Many Requests", 503: "Service Unavailable",
     500: "Internal Server Error", 504: "Gateway Timeout",
 }
+
+
+def _revisao_instalada():
+    """Commit do código em uso, gravado pelo instalador no arquivo VERSAO.
+
+    Um checkout de desenvolvimento não tem o arquivo e responde nulo.
+    """
+    try:
+        with open(os.path.join(config.caminhos.ROOT, "VERSAO"), encoding="ascii") as arquivo:
+            revisao = arquivo.read(64).strip()
+    except (OSError, ValueError):
+        return None
+    return revisao if re.fullmatch(r"[0-9a-f]{40}", revisao) else None
 
 
 def _agora():
@@ -200,7 +212,7 @@ ENDPOINTS_DESC = {
                              "publicados por fonte."),
     "/api/v1/ajuda": "Esta ajuda, em todos os formatos.",
     "/api/v1/status": "Estado do snapshot local e cobertura.",
-    "/health/live": "Sinal de vida do processo.",
+    "/health/live": "Sinal de vida do processo, com a versão da API e a revisão instalada.",
     "/health/ready": "Prontidao (banco local utilizavel).",
 }
 
@@ -1363,7 +1375,8 @@ def _atender(environ, stdin_bytes, params, formato, delimitador):
     if _eh_ingestao(caminho, metodo, environ, stdin_bytes):
         return _ingestao_radares(environ, stdin_bytes)
     if caminho in ("/health/live", "/api/v1/health/live"):
-        return 200, {"Content-Type": "application/json; charset=utf-8"}, {"status": "live"}
+        return 200, {"Content-Type": "application/json; charset=utf-8"}, \
+            {"status": "live", "versao_api": config.API_VERSION, "revisao": _revisao_instalada()}
 
     try:
         try:
@@ -1472,6 +1485,9 @@ def _consultar(caminho, rota, metodo, environ, stdin_bytes, params, formato, del
         if rota in ("/api/v1/status/estados", "/api/v1/status/leituras", "/api/v1/status/coletores") or caminho.startswith("/api/v1/status/estados/"):
             if metodo != "GET":
                 return _erro(405, "metodo_nao_permitido", "Use GET para consultar o status.")
+            # O painel carrega a agenda e os clientes HTTP dos coletores. As
+            # demais rotas não pagam essa importação a cada processo CGI.
+            from core import painel_status
             if rota in ("/api/v1/status/leituras", "/api/v1/status/coletores"):
                 resultado = painel_status.coletores(conn, diagnostico=rota == "/api/v1/status/coletores")
             else:

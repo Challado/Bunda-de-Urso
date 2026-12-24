@@ -112,7 +112,7 @@ o contrato desses parâmetros da API.
 | `/api/v1/status/leituras` | Status público das fontes oficiais, com datas, contagens e links de publicação. |
 | `/api/v1/status/coletores` | Diagnóstico de leitores com credencial de moderador. |
 | `/api/v1/atualizacoes/status` | Relatório consolidado com credencial de moderador. |
-| `/health/live` e `/health/ready` | Sinais de vida e prontidão. |
+| `/health/live` e `/health/ready` | Sinais de vida e prontidão. `live` informa `versao_api` e `revisao`, o commit gravado pelo instalador; `revisao` vem nulo fora de uma instalação. |
 
 O equipamento em JSON inclui `situacao_metrologica_atual`, calculada pelas
 verificações publicadas, e mantém as situações operacionais nas instalações.
