@@ -295,7 +295,7 @@ def coletores(conn, agenda=None, *, diagnostico=True):
     if not diagnostico:
         leitores = [r for r in leitores if (r["fonte"], r["recurso"]) not in nacionais]
     resultado = {"gerado_em": atualizacoes.agora(), "total": len(leitores),
-                 "resumo": dict(Counter(r["estado"] for r in leitores)),
+                 "resumo": dict(Counter(_situacao_no_resumo(r) for r in leitores)),
                  "fontes_auxiliares": auxiliares,
                  "estados": [{"uf": uf, "nome": NOMES[uf]} for uf, _ in UFS]}
     if diagnostico:
@@ -316,6 +316,19 @@ def coletores(conn, agenda=None, *, diagnostico=True):
     return atualizacoes.limpar(resultado)
 
 
+def _situacao_no_resumo(leitor):
+    """Grupo do leitor na contagem; a lista conserva todos, com o último estado.
+
+    Um recurso desativado ou fora da agenda automática não está falhando: o
+    último erro ou a ausência de leitura é histórico, não uma pendência.
+    """
+    if not leitor["ativo"]:
+        return "desativado"
+    if not leitor["agendado"]:
+        return "fora_da_agenda"
+    return leitor["estado"]
+
+
 def _url_publicada(valor):
     if not valor:
         return None
@@ -332,7 +345,7 @@ def _leitor_publico(leitor, urls):
     copia["localidades"] = [{k: local.get(k) for k in ("uf", "nome_uf", "municipio_ibge", "municipio")}
                            for local in leitor["localidades"]]
     copia["url_institucional"], copia["url_recurso"] = urls
-    copia["atencao"] = bool(leitor["erro_relatorio_coleta"])
+    copia["atencao"] = bool(leitor["erro_relatorio_coleta"]) or leitor["leitura_atrasada"] is True
     ultima = leitor["ultima_tentativa"]
     campos_ultima = ("iniciada_em", "terminada_em", "http_status", "tentativas", "linhas_recebidas",
                      "linhas_validas", "linhas_rejeitadas", "registros_criados", "registros_alterados")

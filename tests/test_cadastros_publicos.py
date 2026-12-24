@@ -36,6 +36,28 @@ def carregar(chave):
 
 
 class CadastrosPublicosTest(unittest.TestCase):
+    def test_joinville_aceita_o_nome_do_cadastro_bienal_com_e_sem_dos(self):
+        cls = FONTES["joinville_cadastro_sc"]
+        base = "https://www.joinville.sc.gov.br/wp-content/uploads/"
+        sufixo = "-Estudos-Tecnicos-Equipamentos-de-Fiscalizacao-Eletronica-Radares-e-Lombadas.pdf"
+        antigo = base + "2026/08/Atualizacao-Bienal-dos-Locais-de-Fiscalizacao-com-Radares-e-da-Sinalizacao" + sufixo
+        novo = base + "2026/12/Atualizacao-Bienal-Locais-de-Fiscalizacao-com-Radares-e-da-Sinalizacao" + sufixo
+        semaforico = (base + "2026/12/Atualizacao-Bienal-dos-Locais-de-Fiscalizacao-com-Radares-"
+                      "Semaforicos-e-da-Sinalizacao" + sufixo)
+
+        def pagina(*links):
+            html = "".join('<a href="%s">estudo</a>' % link for link in links)
+            return patch.object(http, "baixar", return_value=(html.encode(), {}, cls.PAGINA))
+
+        with pagina(semaforico, novo):          # nome publicado em 12/2026
+            self.assertEqual(cls.resolver_url(), novo)
+        with pagina(antigo, semaforico):
+            self.assertEqual(cls.resolver_url(), antigo)
+        with pagina(antigo, novo):              # a edição mais recente prevalece
+            self.assertEqual(cls.resolver_url(), novo)
+        with pagina(semaforico), self.assertRaises(ValueError):
+            cls.resolver_url()
+
     def test_publicacoes_reais_com_ids_unicos_e_sem_geocodificacao_inventada(self):
         for chave, total in CONTAGENS.items():
             with self.subTest(chave=chave):

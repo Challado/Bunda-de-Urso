@@ -97,6 +97,14 @@ de ate oito: entre cinco minutos e oito horas, conforme a fonte e as tentativas.
 A periodicidade semanal/anual continua igual depois de sucesso. Isso impede
 que uma falha de publicacao anual adie a proxima tentativa por anos.
 
+A falha ao descobrir o endereco do arquivo (`resolver_url`) tambem e uma
+tentativa: grava `EXECUCAO_COLETA` com estado `erro`, o tipo da excecao em
+`erro_codigo`, o codigo HTTP quando houver e o relatorio `coleta-<id>.json`.
+Ela entra na mesma espera exponencial e aparece no painel como erro. Antes,
+so havia o evento `resolver_url.erro` no diario: a fonte continuava vencida
+a cada tick, a pagina era consultada de minuto em minuto e o painel mostrava
+a ultima leitura boa.
+
 O bootstrap exige Python 3 basico para abrir o diario antes de preparar o Python
 3.13 do aplicativo. Sem Python 3, recusa antes de alterar o servidor. Se a
 configuracao/caminhos nao podem ser lidos com seguranca, publica um diario

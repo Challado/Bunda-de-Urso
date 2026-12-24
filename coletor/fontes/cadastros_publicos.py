@@ -357,12 +357,16 @@ class ColetorJoinvilleCadastro(CadastroPublicado):
     locals().update(cadastro("Detrans Joinville - Cadastro bienal de radares", "SC",
         "https://www.joinville.sc.gov.br/publicacoes/estudos-tecnicos-equipamentos-de-fiscalizacao-eletronica-radares-e-lombadas/",
         "Joinville", "pdf"))
+    _ARQUIVO_BIENAL = re.compile(
+        r"Atualizacao-Bienal-(?:dos-)?Locais-de-Fiscalizacao-com-Radares-e-da-Sinalizacao", re.I)
 
     @classmethod
     def resolver_url(cls):
         pagina = http.baixar(cls.PAGINA)[0].decode("utf-8", "replace")
         links = re.findall(r'href=[\"\']([^\"\']+\.pdf)[\"\']', pagina, re.I)
-        links = sorted((x for x in links if "Atualizacao-Bienal-dos-Locais-de-Fiscalizacao-com-Radares-e-da-Sinalizacao" in x), reverse=True)
+        # A prefeitura já publicou o arquivo com e sem o "dos" (12/2026). O
+        # cadastro dos radares semafóricos tem outro leiaute e fica de fora.
+        links = sorted((x for x in links if cls._ARQUIVO_BIENAL.search(x)), reverse=True)
         if not links:
             raise ValueError("Joinville sem cadastro bienal de locais de radar")
         return urljoin(cls.PAGINA, links[0])

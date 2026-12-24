@@ -1,5 +1,26 @@
 # Histórico de alterações
 
+## Registre a falha de descoberta e leia as novas publicações do RS e de Joinville
+
+- Quando `resolver_url` falha, o tick grava a tentativa com estado `erro`,
+  código, detalhe e HTTP. A fonte entra na espera progressiva e o painel
+  mostra o erro. Antes, a página da fonte era consultada a cada minuto e o
+  painel exibia a última leitura boa. Dos 57 leitores ativos, 51 descobrem
+  a origem dessa forma.
+- Joinville publicou em 12/2026 o cadastro bienal sem o "dos" no nome do
+  arquivo. O filtro aceita as duas grafias e continua ignorando o cadastro
+  dos radares semafóricos.
+- O CPRv BM trocou as planilhas do Google por tabelas na própria página. O
+  leitor do DAER-RS lê os dois formatos, preserva unidade e período e informa
+  a causa quando a descoberta falha. A página de 24/12/2026 entrou como fixture.
+- O resumo de `/api/v1/status/leituras` conta leitores desativados em
+  `desativado` e os sem agenda automática em `fora_da_agenda`. Todos seguem
+  na lista com o último estado. `atencao` passa a incluir leitura atrasada.
+- Testes novos cobrem a tentativa gravada, a espera, a retomada após sucesso,
+  os dois nomes de Joinville, a contagem por batalhão e o resumo do painel.
+  `test_resolver_planilhas_tolerante_a_falha` e os demais testes do DAER-RS
+  seguem iguais.
+
 ## Retire a revisão de identidade e reduza o custo das consultas
 
 - A 0032 remove os 23 gatilhos que serializavam alterações em linhas

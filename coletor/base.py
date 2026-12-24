@@ -225,6 +225,24 @@ class ColetorBase(object):
             "contadores": contadores,
         }, fonte=diario.get("recurso_id", self.RECURSO["nome"]), historico="coleta-" + str(exec_id))
 
+    def registrar_falha_de_origem(self, exc, detalhe=None):
+        """Grava a tentativa em que a origem não pôde ser descoberta.
+
+        Sem esta execução a agenda continuaria vendo a última leitura boa:
+        a fonte ficaria vencida em todo tick, sem espera progressiva, e o
+        painel mostraria a leitura antiga como se nada tivesse falhado.
+        """
+        config.ensure_dirs()
+        dbmod.init_db(self.conn)
+        _, recurso_id = self.garantir_referencias()
+        exec_id = self.iniciar_execucao(recurso_id)
+        self._diario_coleta.update(etapa="descoberta_da_origem")
+        self.encerrar_execucao(
+            exec_id, "erro", erro_codigo=type(exc).__name__,
+            http_status=exc.http_status if isinstance(exc, http.ErroFonte) else None,
+            erro_detalhe=str(exc)[:500], erro_completo=str(exc), traceback=detalhe)
+        return exec_id
+
     # -- registro bruto ----------------------------------------------------
     def registrar_registro(self, artefato_id, ordem, identificador, payload, *, novo=False):
         texto = payload if isinstance(payload, str) else json.dumps(

@@ -143,6 +143,64 @@ class TestDAERRS(unittest.TestCase):
             with self.assertRaises(http.ErroFonte):
                 ColetorDAERRS.resolver_url()
 
+    def test_resolver_url_preserva_a_causa_da_falha(self):
+        falha = http.ErroFonte("HTTP 503", http_status=503)
+        with mock.patch.object(http, "baixar", side_effect=falha):
+            with self.assertRaises(http.ErroFonte) as erro:
+                ColetorDAERRS.resolver_url()
+        self.assertEqual(erro.exception.http_status, 503)
+
+    def test_pagina_do_cprv_com_tabelas_e_lida_sem_planilhas(self):
+        """12/2026: os locais vêm na própria página, um bloco por batalhão."""
+        pagina = Path(fx("daer_rs_cprv_radar_movel_2026-12.html")).read_bytes()
+        _, ext, mime, regs = ColetorDAERRS().carregar(fx("daer_rs_cprv_radar_movel_2026-12.html"))
+        self.assertEqual((ext, mime), (".html", "text/html"))
+        por_unidade = {}
+        for r in regs:
+            por_unidade[r["unidade"]] = por_unidade.get(r["unidade"], 0) + 1
+        # 78 + 90 + 39 linhas publicadas; quatro locais do 1º BPRv estão repetidos.
+        self.assertEqual(por_unidade, {"CPRv - 1º BPRv BM": 74, "CPRv - 2º BPRv BM": 90,
+                                       "CPRv - 3º BPRv BM": 39})
+        self.assertEqual({r["periodo"] for r in regs}, {"Período: De 1º a 31 de dezembro de 2026"})
+        self.assertEqual(regs[0], {
+            "rodovia": "RSC 472", "km_inicial": "164", "km_final": "180", "perimetro": "Rural",
+            "velocidade": "80 Km/h", "fracao": "GPRv Santa Rosa",
+            "periodo": "Período: De 1º a 31 de dezembro de 2026", "unidade": "CPRv - 1º BPRv BM"})
+        c = ColetorDAERRS()
+        self.assertEqual(len({c.identificador(r) for r in regs}), 203)
+        d = c.normalizar(0, regs[0])
+        self.assertEqual((d["tipo_registro"], d["via_codigo"], d["km_inicio"], d["km_fim"]),
+                         ("trecho_elegivel", "RSC-472", 164.0, 180.0))
+        self.assertIsNone(d["radar_instalado_confirmado"])
+        # A descoberta devolve a página do CPRv quando ela não aponta planilhas.
+        entrada = '<a href="https://crbm.bm.rs.gov.br/radar-movel">x</a>'
+        with mock.patch.object(http, "baixar", side_effect=[_resp(entrada), _resp(pagina)]) as m:
+            self.assertEqual(ColetorDAERRS.resolver_url(), ["https://crbm.bm.rs.gov.br/radar-movel"])
+        self.assertEqual(m.call_count, 2)
+
+    def test_pagina_sem_planilha_nem_tabela_e_erro(self):
+        entrada = '<a href="https://crbm.bm.rs.gov.br/radar-movel">x</a>'
+        vazia = "<html><body><table><tr><th>Outro</th></tr><tr><td>1</td></tr></table></body></html>"
+        with mock.patch.object(http, "baixar", side_effect=[_resp(entrada), _resp(vazia)]):
+            with self.assertRaises(http.ErroFonte):
+                ColetorDAERRS.resolver_url()
+        self.assertEqual(ColetorDAERRS._parse_html(vazia), [])
+
+    def test_sincronizar_pagina_com_tabelas_grava_os_trechos(self):
+        common.ambiente_temporario()
+        pagina = Path(fx("daer_rs_cprv_radar_movel_2026-12.html")).read_bytes()
+        url = ["https://crbm.bm.rs.gov.br/radar-movel"]
+        c = ColetorDAERRS(db_path=config.DB_PATH)
+        try:
+            with mock.patch.object(http, "baixar", return_value=_resp(pagina)) as baixar:
+                res = c.sincronizar(url)
+            baixar.assert_called_once_with(url[0])
+            self.assertEqual((res["linhas_recebidas"], res["criados"], res["rejeitados"]), (203, 203, 0))
+            self.assertEqual(dbmod.scalar(c.conn, "SELECT COUNT(*) FROM TRECHO_ELEGIVEL"), 203)
+            self.assertEqual(dbmod.scalar(c.conn, "SELECT COUNT(*) FROM PONTO_FISCALIZACAO"), 0)
+        finally:
+            c.conn.close()
+
     def test_carregar_lista_de_urls_usa_http_baixar(self):
         with open(fx("daer_rs_trechos_fixture.csv"), "rb") as f:
             csv_bytes = f.read()

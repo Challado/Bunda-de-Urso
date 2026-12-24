@@ -330,6 +330,40 @@ class TestLeitoresStatus(BaseDedup):
         self.assertFalse(d[1]['ativo'])
         self.assertIsNone(d[1]['leitura_atrasada'])
 
+    def test_resumo_separa_desativados_e_fora_da_agenda_sem_esconder_leitores(self):
+        fonte = self.fonte(ColetorANTT.FONTE['nome'])
+        agendado = self.recurso(fonte, ColetorANTT.RECURSO['nome'])
+        desativado = self.recurso(fonte, 'Mapa antigo (KML)')
+        avulso = self.recurso(fonte, 'Camada sob demanda')
+        self.con.execute('UPDATE RECURSO_FONTE SET ativo=0 WHERE id=?', (desativado,))
+        self.execucao(agendado, 'erro')
+        self.execucao(desativado, 'erro')
+        agenda = {'antt': dict(conector=ColetorANTT, ativo=True, intervalo_s=3600)}
+        for diagnostico in (True, False):
+            with self.subTest(diagnostico=diagnostico):
+                d = status.coletores(self.con, agenda=agenda, diagnostico=diagnostico)
+                self.assertEqual(d['resumo'], {'erro': 1, 'desativado': 1, 'fora_da_agenda': 1})
+                self.assertEqual(d['total'], 3)
+                por_id = {r['id']: r for r in d['coletores']}
+                # O histórico do recurso desativado continua visível na lista.
+                self.assertEqual((por_id[desativado]['estado'], por_id[desativado]['ativo']), ('erro', False))
+                self.assertIsNotNone(por_id[desativado]['ultima_tentativa'])
+                self.assertEqual((por_id[avulso]['estado'], por_id[avulso]['agendado']), ('nunca_coletado', False))
+                self.assertEqual(por_id[agendado]['estado'], 'erro')
+
+    def test_leitura_atrasada_pede_atencao_no_status_publico(self):
+        fonte = self.fonte(ColetorANTT.FONTE['nome'])
+        recurso = self.recurso(fonte, ColetorANTT.RECURSO['nome'])
+        self.execucao(recurso, 'sem_mudanca', '2020-01-01T00:00:00+00:00')
+        agenda = {'antt': dict(conector=ColetorANTT, ativo=True, intervalo_s=3600)}
+        [leitor] = status.coletores(self.con, agenda=agenda, diagnostico=False)['coletores']
+        self.assertTrue(leitor['leitura_atrasada'])
+        self.assertTrue(leitor['atencao'])
+        self.execucao(recurso, 'sem_mudanca', status.atualizacoes.agora())
+        [leitor] = status.coletores(self.con, agenda=agenda, diagnostico=False)['coletores']
+        self.assertFalse(leitor['leitura_atrasada'])
+        self.assertFalse(leitor['atencao'])
+
     def test_credenciais_ocultas_em_urls_e_erros(self):
         r=self.recurso(self.fonte('Fonte'))
         self.con.execute('UPDATE RECURSO_FONTE SET url_recurso=? WHERE id=?',('https://login:segredo@exemplo/dados?token=secreto',r))

@@ -235,11 +235,22 @@ def executar(db_path=None, agora=None, forcar=None, arquivos=None,
                             origem = resolver()
                         except Exception as exc:            # noqa: BLE001
                             import traceback
-                            atualizacoes.evento("resolver_url.erro", fonte=chave, erro=str(exc), traceback=traceback.format_exc())
-                            resultados.append({
+                            detalhe = traceback.format_exc()
+                            atualizacoes.evento("resolver_url.erro", fonte=chave, erro=str(exc), traceback=detalhe)
+                            resultado = {
                                 "fonte": chave, "acao": "erro",
                                 "tipo": type(exc).__name__,
-                                "detalhe": "resolver_url: " + str(exc)[:160]})
+                                "detalhe": "resolver_url: " + str(exc)[:160]}
+                            # A falha de descoberta é uma tentativa como as outras:
+                            # entra no histórico, na espera progressiva e no painel.
+                            try:
+                                conn.rollback()
+                                resultado["execucao_id"] = item["conector"](conn=conn).registrar_falha_de_origem(exc, detalhe)
+                            except Exception as falha:      # noqa: BLE001
+                                conn.rollback()
+                                atualizacoes.evento("resolver_url.registro_erro", fonte=chave, erro=str(falha))
+                                resultado["registro_erro"] = str(falha)[:160]
+                            resultados.append(resultado)
                             continue
                 if origem is None:
                     resultados.append({

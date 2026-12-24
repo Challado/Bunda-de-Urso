@@ -1,0 +1,2733 @@
+<!doctype html>
+<html xml:lang="pt-BR" lang="pt-BR">
+
+
+<head>
+  <meta charset="utf-8">
+<title>Comando de Polícia Rodoviária da BM</title>
+<base href="/">
+
+<!-- Meta Tags -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Site oficial do Comando de Polícia Rodoviária da Brigada Militar do Rio Grande do Sul (CPRv BM) - serviços, notícias, localização dos grupos e informações institucionais.">
+<meta name="theme-color" content="#555347">
+
+<!-- CSS via CDN -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/awesomplete/1.1.5/awesomplete.min.css">
+<link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.4.1/css/bootstrap.min.css"
+  integrity="sha384-Vkoo8x4CGsO3+Hhxv8T/Q5PaXtkKtu6ug5TOeNV6gBiFeWPGFN9MuhOf23Q9Ifjh" crossorigin="anonymous">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:400,500,500i,700,700i,900,900i&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css"
+  referrerpolicy="no-referrer">
+<link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+
+<!-- CSS locais -->
+<link href="css/style.css?v=1795844957" rel="stylesheet">
+<link href="css/crbm.css?v=1795844957" rel="stylesheet">
+<link href="css/redesign.css?v=1795844957" rel="stylesheet">
+<link rel="stylesheet" href="css/owl.carousel.css">
+<link rel="stylesheet" href="css/owl.theme.default.css">
+<link type="text/css" href="css/propeller.min.css" rel="stylesheet">
+<link type="text/css" href="css/photobox.css" rel="stylesheet">
+<link type="text/css" href="css/typography.css" rel="stylesheet">
+<link rel="stylesheet" type="text/css" href="pmd-components/components/datetimepicker/css/bootstrap-datetimepicker.css" />
+<link rel="stylesheet" type="text/css" href="pmd-components/components/datetimepicker/css/pmd-datetimepicker.css" />
+<link rel="stylesheet" type="text/css" href="pmd-components/components/select2/css/select2.min.css" />
+<link rel="stylesheet" type="text/css" href="pmd-components/components/select2/css/select2-bootstrap.css" />
+<link rel="stylesheet" type="text/css" href="pmd-components/components/select2/css/pmd-select2.css" />
+
+<!-- JS via CDN -->
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/awesomplete/1.1.5/awesomplete.min.js"></script>
+<script src="https://stackpath.bootstrapcdn.com/bootstrap/4.4.1/js/bootstrap.min.js"
+  integrity="sha384-wfSDF2E50Y2D1uUdj0O3uMBJnjuUD4Ih7YwaYd1iqfktj0Uod8GCExl3Og8ifwB6" crossorigin="anonymous"></script>
+
+<!-- JS locais -->
+<script src="js/owl.carousel.min.js"></script>
+<script src="js/jquery.photobox.js"></script>
+<script src="js/propeller.js"></script>
+<script src="pmd-components/components/datetimepicker/js/moment-with-locales.js"></script>
+<script src="pmd-components/components/datetimepicker/js/bootstrap-datetimepicker.js"></script>
+<script src="js/textfield.js"></script>
+<script src="js/rafaelmln_acessibilidade.js"></script>
+<script src="pmd-components/components/select2/js/pmd-select2.js"></script>
+<script src="pmd-components/components/select2/js/select2.full.js"></script>
+
+<!-- Favicon -->
+<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
+<link rel="apple-touch-icon" sizes="57x57" href="favicon/apple-icon-57x57.png">
+<link rel="apple-touch-icon" sizes="60x60" href="favicon/apple-icon-60x60.png">
+<link rel="apple-touch-icon" sizes="72x72" href="favicon/apple-icon-72x72.png">
+<link rel="apple-touch-icon" sizes="76x76" href="favicon/apple-icon-76x76.png">
+<link rel="apple-touch-icon" sizes="114x114" href="favicon/apple-icon-114x114.png">
+<link rel="apple-touch-icon" sizes="120x120" href="favicon/apple-icon-120x120.png">
+<link rel="apple-touch-icon" sizes="144x144" href="favicon/apple-icon-144x144.png">
+<link rel="apple-touch-icon" sizes="152x152" href="favicon/apple-icon-152x152.png">
+<link rel="apple-touch-icon" sizes="180x180" href="favicon/apple-icon-180x180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon/android-icon-192x192.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="96x96" href="favicon/favicon-96x96.png">
+<link rel="icon" type="image/png" sizes="16x16" href="favicon/favicon-16x16.png">
+<meta name="msapplication-TileColor" content="#ffffff">
+<meta name="msapplication-TileImage" content="favicon/ms-icon-144x144.png">
+
+  <style>
+  
+  
+    @media (max-width: 990px) {
+    #planilha-rodovias {
+        transform: scale(0.85);
+        transform-origin: top left;
+        width: 117.65%;
+        height: 510px;
+    }
+    }
+  
+
+  
+    .cookieConsentContainer {
+      z-index: 999;
+      width: 350px;
+      min-height: 20px;
+      box-sizing: border-box;
+      padding: 30px 30px 30px 30px;
+      background: #232323;
+      overflow: hidden;
+      position: fixed;
+      bottom: 30px;
+      right: 30px;
+      display: none
+    }
+
+    .cookieConsentContainer .cookieTitle a {
+      font-family: OpenSans, arial, sans-serif;
+      color: #fff;
+      font-size: 22px;
+      line-height: 20px;
+      display: block
+    }
+
+    .cookieConsentContainer .cookieDesc p {
+      margin: 0;
+      padding: 0;
+      font-family: OpenSans, arial, sans-serif;
+      color: #fff;
+      font-size: 13px;
+      line-height: 20px;
+      display: block;
+      margin-top: 10px
+    }
+
+    .cookieConsentContainer .cookieDesc a {
+      font-family: OpenSans, arial, sans-serif;
+      color: #fff;
+      text-decoration: underline
+    }
+
+    .cookieConsentContainer .cookieButton a {
+      display: inline-block;
+      font-family: OpenSans, arial, sans-serif;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      margin-top: 14px;
+      background: #000;
+      box-sizing: border-box;
+      padding: 15px 24px;
+      text-align: center;
+      transition: background .3s
+    }
+
+    .cookieConsentContainer .cookieButton a:hover {
+      cursor: pointer;
+      background: #3e9b67
+    }
+
+    @media (max-width:980px) {
+      .cookieConsentContainer {
+        bottom: 0 !important;
+        left: 0 !important;
+        width: 100% !important
+      }
+    }
+  </style>
+
+</head>
+
+<body>
+
+<script src="https://estado.rs.gov.br/matriz_common/js/barraGoverno.js?2.1.5.149.8+2"></script>
+
+  <!--Header Upper-->
+  <section class="header-uper">
+    <div class="container clearfix">
+      
+    <div class="logo">
+          <a href="/" aria-label="Página inicial - Comando de Polícia Rodoviária da Brigada Militar">
+            <img alt="Comando de Polícia Rodoviária da Brigada Militar" src="images/logo.png" style="width: 350px;">
+          </a>
+      </div>
+
+      <div class="right-side responsivo">
+        <div style="float: right; margin: 6px 0 8px 0;">
+          <ul class="redessociais">
+            <li>
+              <a href="https://twitter.com/crbm198rs" target="_blank" rel="noopener noreferrer" aria-label="Twitter do CPRv (abre em nova aba)"><i class="fab fa-twitter" aria-hidden="true"></i></a>
+            </li>
+            <li>
+              <a href="https://www.facebook.com/crbm198rs/" target="_blank" rel="noopener noreferrer" aria-label="Facebook do CPRv (abre em nova aba)"><i class="fab fa-facebook" aria-hidden="true"></i></a>
+            </li>
+            <li>
+              <a href="https://www.instagram.com/crbm198rs/" target="_blank" rel="noopener noreferrer" aria-label="Instagram do CPRv (abre em nova aba)"><i class="fab fa-instagram" aria-hidden="true"></i></a>
+            </li>
+            <li>
+              <a href="https://www.youtube.com/user/comunicacaosocialbm" target="_blank" rel="noopener noreferrer" aria-label="YouTube da Comunicação Social BM (abre em nova aba)"><i
+                  class="fab fa-youtube" aria-hidden="true"></i></a>
+            </li>
+
+
+          </ul>
+        </div>
+
+
+      </div>
+    </div>
+  </section>
+
+  <!--Header Upper-->
+  <div class="content" style="background: #555347; border-bottom: 4px solid #DEC208;">
+    <div class="container" style="padding:0">
+
+      <nav class="navbar navbar-expand-lg navbar-light bg-light">
+        <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbarSupportedContent"
+          aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
+          <span class="navbar-toggler-icon"><img src="images/menu.png" alt="icon"></span>
+        </button>
+
+        <a href="rodovias/" class="btn btn-warning btn-sm d-lg-none ml-2 mr-2" style="padding: 4px 10px; height: 34px; font-size: 13px; color: #fff; border-radius: 8px;">
+          <i class="fas fa-map-marker-alt"></i> Localize-se
+        </a>
+
+
+
+        <div class="collapse navbar-collapse" id="navbarSupportedContent">
+          <ul class="navbar-nav mr-auto">
+
+            <li class="nav-item dropdown">
+              <a class="nav-link dropdown-toggle" href="institucional/" id="navbarDropdown" role="button"
+                data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                INSTITUCIONAL
+              </a>
+              <div class="dropdown-menu" aria-labelledby="navbarDropdown-menu">
+                <a class="dropdown-item" href="comando/">COMANDO</a>
+                <div class="dropdown-divider"></div>
+                <a class="dropdown-item" href="localizacao-grupos/">LOCALIZAÇÃO DOS <br />GRUPOS DE POLÍCIA RODOVIÁRIA</a>
+
+              </div>
+            </li>
+
+              <li class="nav-item dropdown">
+              <a class="nav-link dropdown-toggle" href="servicos-online/" id="navbarDropdown-2" role="button"
+                data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                SERVIÇOS
+              </a>
+              <div class="dropdown-menu" aria-labelledby="navbarDropdown-2">
+                <a class="dropdown-item" href="solicite-sua-certidao-novo/">SOLICITE SUA CERTIDÃO</a>
+                <div class="dropdown-divider"></div>
+
+                <a class="dropdown-item" href="https://sid.daer.rs.gov.br/sid/controle/usuarios/login" target="_blank">CONSULTA AET</a>
+              </div>
+            </li>
+
+              
+            </li>
+
+            <li class="nav-item">
+              <a class="nav-link" href="noticias/">NOTÍCIAS</a>
+            </li>
+
+         
+            <li class="nav-item">
+              <a class="nav-link" href="escolinha/">ESCOLINHA DE TRÂNSITO</a>
+            </li>
+
+            <li class="nav-item">
+              <a class="nav-link" href="radar-movel/">FISCALIZAÇÃO RADAR MÓVEL</a>
+            </li>
+
+         
+            
+            <li class="nav-item responsivo2 divisoria" style="margin-bottom: 8px; ">
+              <ul class="redessociais">
+                <li>
+                  <a href="https://twitter.com/crbm198rs" target="_blank" style="margin-left: 18px;"><i
+                      class="fab fa-x-twitter" style="color: #fff;"></i></a>
+                </li>
+                <li>
+                  <a href="https://www.facebook.com/crbm198rs/" target="_blank"><i class="fab fa-facebook"
+                      style="color: #fff;"></i></a>
+                </li>
+                <li>
+                  <a href="https://www.instagram.com/brigada_militaroficial/" target="_blank"><i
+                      class="fab fa-instagram" style="color: #fff;"></i></a>
+                </li>
+                <li>
+                  <a href="https://www.youtube.com/user/comunicacaosocialbm" target="_blank"><i class="fab fa-youtube"
+                      style="color: #fff;"></i></a>
+                </li>
+
+
+              </ul>
+            </li>
+
+
+          </ul>
+        </div>
+      </nav>
+    </div>
+  </div>
+
+
+
+
+  <style>
+  .btn-bprvbm { color: #000; border: none; font-weight: bold; cursor: pointer; }
+  .btn-bprvbm.bprvbm-1 { background-color: #ffe066; }
+  .btn-bprvbm.bprvbm-1:hover, .btn-bprvbm.bprvbm-1.ativo { background-color: #e6cb57; }
+  .btn-bprvbm.bprvbm-2 { background-color: #f4a300; }
+  .btn-bprvbm.bprvbm-2:hover, .btn-bprvbm.bprvbm-2.ativo { background-color: #d99000; }
+  .btn-bprvbm.bprvbm-3 { background-color: #b37800; color:#fff; }
+  .btn-bprvbm.bprvbm-3:hover, .btn-bprvbm.bprvbm-3.ativo { background-color: #996600; }
+  .btn-bprvbm.bprvbm-4 { background-color: #cccccc; }
+  .btn-bprvbm.bprvbm-4:hover { background-color: #b3b3b3; }
+  .btn-bprvbm.ativo { box-shadow: 0 0 0 3px rgba(0,0,0,.18); }
+
+  .radar-doc { border: 1px solid #c9c7bc; border-radius: 6px; overflow: hidden; background: #fff; margin-top: 8px; }
+  .rd-head { display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: #eaf1fb; border-bottom: 1px solid #c9c7bc; }
+  .rd-head img { height: 78px; width: auto; flex-shrink: 0; }
+  .rd-head-txt { flex: 1; text-align: center; font-size: 14px; font-weight: 700; color: #1a1a1a; line-height: 1.55; }
+  .rd-titulo { text-align: center; font-size: 15px; font-weight: 700; color: #1a1a1a; padding: 14px 20px 6px; }
+  .rd-intro { text-align: justify; font-size: 13.5px; color: #222; padding: 4px 24px 14px; line-height: 1.6; margin: 0; }
+  .rd-periodo { text-align: center; font-weight: 700; font-size: 14px; color: #3d3b30; background: #ffe38a; border-top: 1px solid #c9c7bc; border-bottom: 1px solid #c9c7bc; padding: 8px; }
+  .radar-tabela { width: 100%; border-collapse: collapse; }
+  .radar-tabela th { background: #f2f1ea; color: #333; font-size: 12.5px; padding: 9px 8px; text-align: left; border: 1px solid #d9d7cc; }
+  .radar-tabela td { padding: 8px; border: 1px solid #e4e2d8; font-size: 13.5px; color: #333; }
+  .radar-tabela .num { text-align: center; color: #777; width: 46px; }
+  .radar-tabela .col-atualizado { white-space: nowrap; font-size: 12px; color: #777; }
+  .btn-imprimir { display: inline-flex; align-items: center; gap: 8px; background: #DEC208; color: #3d3b30; font-weight: 600; font-size: 13px; padding: 9px 16px; border-radius: 8px; border: none; cursor: pointer; }
+  .radar-doc[hidden] { display: none; }
+  /* Cada BPRv vem fechado; clica para abrir (16/12/2026, pedido do usuário) */
+  .rd-toggle { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 18px; background: #fff; border: 0; cursor: pointer; text-align: left; font-family: inherit; }
+  .rd-toggle:hover { background: #fbfaf4; }
+  .rd-toggle:focus-visible { outline: 3px solid #DEC208; outline-offset: -3px; }
+  .rd-toggle .rd-cor { width: 10px; align-self: stretch; border-radius: 4px; flex-shrink: 0; }
+  .rd-toggle .rd-nome { font-size: 17px; font-weight: 700; color: #1a1a1a; }
+  .rd-toggle .rd-info { font-size: 13px; color: #666; margin-top: 2px; }
+  .rd-estudo-link { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: #c0392b !important; background: #fdecea; border: 1px solid #f5c6c0; border-radius: 8px; padding: 7px 12px; text-decoration: none !important; white-space: nowrap; }
+  .rd-estudo-link i { font-size: 20px; }
+  .rd-imprimir-um { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: #3d3b30; background: #fff; border: 1px solid #cfcdc2; border-radius: 8px; padding: 7px 12px; cursor: pointer; white-space: nowrap; font-family: inherit; }
+  .rd-imprimir-um:hover { border-color: #DEC208; background: #fffbe0; }
+  .rd-estudo-link:hover { background: #c0392b; color: #fff !important; border-color: #c0392b; }
+  .rd-toggle .rd-acao { margin-left: auto; font-size: 13px; font-weight: 700; color: #3d3b30; background: #DEC208; border-radius: 8px; padding: 7px 12px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+  .rd-toggle .rd-acao i { transition: transform .2s; }
+  .radar-doc.aberto .rd-toggle { border-bottom: 1px solid #c9c7bc; }
+  .radar-doc.aberto .rd-acao i { transform: rotate(180deg); }
+  .rd-corpo { display: none; }
+  .radar-doc.aberto .rd-corpo { display: block; }
+  @media (max-width: 600px) {
+    .rd-toggle { flex-wrap: wrap; }
+    .rd-toggle .rd-acao { margin-left: 24px; }
+  }
+  .radar-mapa-baixo { margin-top: 40px; padding-top: 24px; border-top: 1px dashed #cfcdc2; text-align: center; }
+  .radar-mapa-baixo .leg { color:#555347; font-weight:600; margin-bottom:12px; }
+  @media print {
+    body * { visibility: hidden !important; }
+    #radarDocWrap, #radarDocWrap * { visibility: visible !important; }
+    #radarDocWrap { position: absolute; left: 0; top: 0; width: 100%; }
+    #radarDocWrap .radar-doc { border: none; }
+    .rd-toggle { display: none !important; }
+    body.imprimir-um .radar-doc:not(.imprimir-este) { display: none !important; }
+    .rd-corpo { display: block !important; }
+    #whatsapp-float, #instagram-float { display: none !important; }
+    @page { margin: 12mm; }
+  }
+</style>
+
+<div class="content" style="padding: 40px 0 60px 0">
+  <div class="container">
+    <div class="row">
+      <div class="col-md-12 col-sm-12 galeria">
+        <div class="col-md-12 linha" style="margin-bottom: 25px;">
+          <div class="caminho">
+            VOCÊ ESTÁ AQUI: <a href="https://cprvbm.rs.gov.br">Inicial </a>> Institucional > Fiscalização Radar Móvel
+          </div>
+          <div class="titulo-topo2">Locais de Fiscalização com Radar Móvel e Equipamentos Aferidos</div>
+        </div>
+
+        <div class="col-md-12" style="margin-bottom: 16px; padding: 0;">
+          <div class="texto" style="text-align: justify; color: #000 !important;">
+            Lista atualizada dos locais passíveis de fiscalização de velocidade por meio de equipamento portátil nas áreas dos Batalhões Rodoviários sob comando do CPRv BM, bem como a relação dos equipamentos aferidos utilizados, nos termos da Resolução nº 798 do CONTRAN, de 02 de setembro de 2020.          </div>
+        </div>
+
+        <!-- BOTÕES (no topo) -->
+        <p class="text-center mt-3" style="font-weight: bold; color: #000; margin-bottom:10px;">
+          Clique num BPRv BM para ver os locais de fiscalização e o Estudo Técnico dele, ou acesse a lista de equipamentos aferidos.
+        </p>
+        <div class="text-center">
+          <button type="button" class="btn btn-bprvbm bprvbm-1 m-2 btn-doc" data-bprv="1">1º BPRv BM</button>
+          <button type="button" class="btn btn-bprvbm bprvbm-2 m-2 btn-doc" data-bprv="2">2º BPRv BM</button>
+          <button type="button" class="btn btn-bprvbm bprvbm-3 m-2 btn-doc" data-bprv="3">3º BPRv BM</button>
+          <button type="button" class="btn btn-bprvbm bprvbm-4 m-2 btn-equip">Lista de Equipamentos</button>
+        </div>
+
+                <div class="text-center" style="margin-top:10px;">
+          <label style="font-size:13px;color:#555;margin-right:6px;"><i class="far fa-calendar-alt"></i> Meses anteriores:</label>
+          <select id="selEdicao" style="padding:8px 12px;border:1px solid #cfcdc2;border-radius:8px;font-size:14px;background:#fff;color:#333;cursor:pointer;">
+            <option value="">— ver um mês publicado —</option>
+                          <option value="1|2026-12">1º BPRv — Dezembro de 2026</option>
+                          <option value="2|2026-12">2º BPRv — Dezembro de 2026</option>
+                          <option value="3|2026-12">3º BPRv — Dezembro de 2026</option>
+                      </select>
+        </div>
+        
+        <div style="display:flex; align-items:center; justify-content:flex-end; margin: 18px 0 6px;">
+          <button type="button" class="btn-imprimir" onclick="document.body.classList.remove('imprimir-um'); window.print()"><i class="fas fa-print"></i> Imprimir / PDF</button>
+        </div>
+
+        <!-- DOCUMENTO (troca sem recarregar) -->
+        <div id="radarDocWrap">
+                                  <div class="radar-doc" id="doc-1" data-doc="1" style="margin-bottom:14px;">
+              <div role="button" tabindex="0" class="rd-toggle" aria-expanded="false" aria-controls="corpo-1">
+                <span class="rd-cor" style="background: #ffe066;"></span>
+                <span>
+                  <span class="rd-nome">1º BPRv BM</span>
+                  <span class="rd-info" style="display:block;">78 locais de fiscalização · Período: De 1º a 31 de dezembro de 2026</span>
+                </span>
+                                <button type="button" class="rd-imprimir-um" title="Imprimir ou salvar em PDF só o 1º BPRv BM" style="margin-left:auto;"><i class="fas fa-print" aria-hidden="true"></i> Imprimir</button>
+                <span class="rd-acao" style="margin-left:0;"><span class="rd-acao-txt">Abrir</span> <i class="fas fa-chevron-down" aria-hidden="true"></i></span>
+              </div>
+              <div class="rd-corpo" id="corpo-1">
+              <div class="rd-head">
+                <img src="images/brasao-bm.png" alt="Brigada Militar">
+                <div class="rd-head-txt">
+                  ESTADO DO RIO GRANDE DO SUL<br>
+                  SECRETARIA DA SEGURANÇA PÚBLICA<br>
+                  BRIGADA MILITAR<br>
+                  CPRv - 1º BPRv BM
+                </div>
+                <img src="images/brasao-cprv.png" alt="CPRv">
+              </div>
+
+              <div class="rd-titulo">LOCAIS COM FISCALIZAÇÃO DE VELOCIDADE POR RADAR PORTÁTIL NA ÁREA DO 1º BPRv BM</div>
+              <p class="rd-intro">O Comando de Polícia Rodoviária da Brigada Militar torna pública a lista atualizada dos locais passíveis de fiscalização de velocidade, por meio de medidores de velocidade do tipo portátil, na área do 1º BPRv BM, nos termos da Resolução Contran nº 798/2020.</p>
+
+              <div class="rd-periodo">Período: De 1º a 31 de dezembro de 2026</div>
+                              <div style="overflow-x:auto;">
+                  <table class="radar-tabela">
+                    <thead>
+                      <tr>
+                        <th class="num">Nº ord</th>
+                        <th>Fração fiscalizadora</th>
+                        <th>Rodovia</th>
+                        <th>Km inicial</th>
+                        <th>Km final</th>
+                        <th>Perímetro</th>
+                        <th>Velocidade regulamentada</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                                              <tr>
+                          <td class="num">1</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>RSC 472</td>
+                          <td>164</td>
+                          <td>180</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">2</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>RSC 472</td>
+                          <td>181</td>
+                          <td>197</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">3</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ESR 305</td>
+                          <td>2</td>
+                          <td>12</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">4</td>
+                          <td>GPRv Passo Fundo</td>
+                          <td>RSC 153</td>
+                          <td>138</td>
+                          <td>148</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">5</td>
+                          <td>GPRv Tapera</td>
+                          <td>VRS 824</td>
+                          <td>30</td>
+                          <td>20</td>
+                          <td>Rural</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">6</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ESR 305</td>
+                          <td>13</td>
+                          <td>33</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">7</td>
+                          <td>GPRv Tapera</td>
+                          <td>VRS 824</td>
+                          <td>20</td>
+                          <td>30</td>
+                          <td>Rural</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">8</td>
+                          <td>GPRv Passo Fundo</td>
+                          <td>RSC 153</td>
+                          <td>151</td>
+                          <td>159</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">9</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 307</td>
+                          <td>1</td>
+                          <td>27</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">10</td>
+                          <td>GPRv Coxilha</td>
+                          <td>ERS 135</td>
+                          <td>8</td>
+                          <td>18</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">11</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 307</td>
+                          <td>28</td>
+                          <td>48</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">12</td>
+                          <td>GPRv Nonoai</td>
+                          <td>ERS 324</td>
+                          <td>63</td>
+                          <td>76</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">13</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 307</td>
+                          <td>49</td>
+                          <td>57</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">14</td>
+                          <td>GPRv Casca</td>
+                          <td>ERS 324</td>
+                          <td>218</td>
+                          <td>268</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">15</td>
+                          <td>GPRv Nonoai</td>
+                          <td>ERS 324</td>
+                          <td>59</td>
+                          <td>69</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">16</td>
+                          <td>GPRv Casca</td>
+                          <td>ERS 324</td>
+                          <td>268</td>
+                          <td>218</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">17</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 342</td>
+                          <td>1</td>
+                          <td>23</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">18</td>
+                          <td>GPRv Nonoai</td>
+                          <td>ERS 406</td>
+                          <td>7</td>
+                          <td>16</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">19</td>
+                          <td>GPRv Casca</td>
+                          <td>ERS 129</td>
+                          <td>118</td>
+                          <td>163</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">20</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 342</td>
+                          <td>24</td>
+                          <td>41</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">21</td>
+                          <td>GPRv Nonoai</td>
+                          <td>ERS 406</td>
+                          <td>17</td>
+                          <td>27</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">22</td>
+                          <td>GPRv Casca</td>
+                          <td>ERS 129</td>
+                          <td>163</td>
+                          <td>118</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">23</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 342</td>
+                          <td>42</td>
+                          <td>72</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">24</td>
+                          <td>GPRv Nonoai</td>
+                          <td>ERS 480</td>
+                          <td>11</td>
+                          <td>21</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">25</td>
+                          <td>GPRv Erechim</td>
+                          <td>ERS 135</td>
+                          <td>67</td>
+                          <td>77</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">26</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 540</td>
+                          <td>2</td>
+                          <td>22</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">27</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 344</td>
+                          <td>47</td>
+                          <td>57</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">28</td>
+                          <td>GPRv Erechim</td>
+                          <td>ERS 135</td>
+                          <td>60</td>
+                          <td>70</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">29</td>
+                          <td>GPRv Palmeira das Missões</td>
+                          <td>ERS 569</td>
+                          <td>1</td>
+                          <td>10</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">30</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 344</td>
+                          <td>2</td>
+                          <td>20</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">31</td>
+                          <td>GPRv Palmeira das Missões</td>
+                          <td>ERS 569</td>
+                          <td>10</td>
+                          <td>20</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">32</td>
+                          <td>GPRv Erechim</td>
+                          <td>ERS 135</td>
+                          <td>52</td>
+                          <td>63</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">33</td>
+                          <td>GPRv Palmeira das Missões</td>
+                          <td>ERS 569</td>
+                          <td>16</td>
+                          <td>2</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">34</td>
+                          <td>GPRv Erechim</td>
+                          <td>ERS 211</td>
+                          <td>56</td>
+                          <td>63</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">35</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 344</td>
+                          <td>21</td>
+                          <td>38</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">36</td>
+                          <td>GPRv Palmeira das Missões</td>
+                          <td>ERS 569</td>
+                          <td>35</td>
+                          <td>25</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">37</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 344</td>
+                          <td>58</td>
+                          <td>79</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">38</td>
+                          <td>GPRv Palmeira das Missões</td>
+                          <td>ERS 404</td>
+                          <td>21</td>
+                          <td>9</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">39</td>
+                          <td>GPRv Erechim</td>
+                          <td>ERS 211</td>
+                          <td>53</td>
+                          <td>63</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">40</td>
+                          <td>GPRv Palmeira das Missões</td>
+                          <td>ERS 404</td>
+                          <td>6</td>
+                          <td>16</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">41</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 165</td>
+                          <td>59</td>
+                          <td>69</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">42</td>
+                          <td>GPRv Erechim</td>
+                          <td>ERS 211</td>
+                          <td>47</td>
+                          <td>57</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">43</td>
+                          <td>GPRv Santo Ângelo</td>
+                          <td>ERS 344</td>
+                          <td>80</td>
+                          <td>91</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">44</td>
+                          <td>GPRv Santo Ângelo</td>
+                          <td>ERS 344</td>
+                          <td>91</td>
+                          <td>80</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">45</td>
+                          <td>GPRv Erechim</td>
+                          <td>ERS 331</td>
+                          <td>0</td>
+                          <td>10</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">46</td>
+                          <td>GPRv Santo Ângelo</td>
+                          <td>ERS 168</td>
+                          <td>86</td>
+                          <td>108</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">47</td>
+                          <td>GPRv Cruz Alta</td>
+                          <td>ERS 155</td>
+                          <td>1</td>
+                          <td>10</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">48</td>
+                          <td>GPRv Santo Ângelo</td>
+                          <td>ERS 168</td>
+                          <td>108</td>
+                          <td>86</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">49</td>
+                          <td>GPRv Santo Ângelo</td>
+                          <td>ERS 168</td>
+                          <td>112</td>
+                          <td>116</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">50</td>
+                          <td>GPRv Cruz Alta</td>
+                          <td>ERS 342</td>
+                          <td>140</td>
+                          <td>153</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">51</td>
+                          <td>GPRv Santo Ângelo</td>
+                          <td>ERS 218</td>
+                          <td>11</td>
+                          <td>29</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">52</td>
+                          <td>GPRv Cruz Alta</td>
+                          <td>ERS 342</td>
+                          <td>153</td>
+                          <td>140</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">53</td>
+                          <td>GPRv Cruz Alta</td>
+                          <td>ERS 342</td>
+                          <td>126</td>
+                          <td>139</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">54</td>
+                          <td>GPRv Santo Ângelo</td>
+                          <td>ERS 218</td>
+                          <td>29</td>
+                          <td>11</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">55</td>
+                          <td>GPRv Santo Ângelo</td>
+                          <td>ERS 342</td>
+                          <td>112</td>
+                          <td>94</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">56</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 223</td>
+                          <td>1</td>
+                          <td>3</td>
+                          <td>Rural</td>
+                          <td>100 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">57</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 223</td>
+                          <td>26</td>
+                          <td>24</td>
+                          <td>Rural</td>
+                          <td>100 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">58</td>
+                          <td>GPRv Santo Augusto</td>
+                          <td>ERS 155</td>
+                          <td>40</td>
+                          <td>60</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">59</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 223</td>
+                          <td>25</td>
+                          <td>27</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">60</td>
+                          <td>GPRv Santo Augusto</td>
+                          <td>ERS 155</td>
+                          <td>67</td>
+                          <td>80</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">61</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 223</td>
+                          <td>29</td>
+                          <td>31</td>
+                          <td>Rural</td>
+                          <td>100 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">62</td>
+                          <td>GPRv Santo Augusto</td>
+                          <td>ERS 210</td>
+                          <td>16</td>
+                          <td>29</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">63</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 223</td>
+                          <td>42</td>
+                          <td>40</td>
+                          <td>Rural</td>
+                          <td>100 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">64</td>
+                          <td>GPRv Santo Augusto</td>
+                          <td>ERS 210</td>
+                          <td>1</td>
+                          <td>15</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">65</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 223</td>
+                          <td>32</td>
+                          <td>34</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">66</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 223</td>
+                          <td>34</td>
+                          <td>32</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">67</td>
+                          <td>GPRv Santo Augusto</td>
+                          <td>ERS 472</td>
+                          <td>36</td>
+                          <td>42</td>
+                          <td>Rural</td>
+                          <td>80Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">68</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 223</td>
+                          <td>36</td>
+                          <td>34</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">69</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 223</td>
+                          <td>42</td>
+                          <td>44</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">70</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 223</td>
+                          <td>54</td>
+                          <td>56</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">71</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 332</td>
+                          <td>146</td>
+                          <td>141</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">72</td>
+                          <td>GPRv Tapera</td>
+                          <td>ERS 332</td>
+                          <td>142</td>
+                          <td>146</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">73</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 344</td>
+                          <td>47</td>
+                          <td>57</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">74</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 344</td>
+                          <td>2</td>
+                          <td>20</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">75</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 344</td>
+                          <td>21</td>
+                          <td>38</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">76</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>ERS 344</td>
+                          <td>58</td>
+                          <td>79</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">77</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>RSC 472</td>
+                          <td>156</td>
+                          <td>161</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">78</td>
+                          <td>GPRv Santa Rosa</td>
+                          <td>RSC 472</td>
+                          <td>136</td>
+                          <td>163</td>
+                          <td>Rural</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                          </tbody>
+                  </table>
+                </div>
+              
+              </div>
+            </div>
+                                  <div class="radar-doc" id="doc-2" data-doc="2" style="margin-bottom:14px;">
+              <div role="button" tabindex="0" class="rd-toggle" aria-expanded="false" aria-controls="corpo-2">
+                <span class="rd-cor" style="background: #f4a300;"></span>
+                <span>
+                  <span class="rd-nome">2º BPRv BM</span>
+                  <span class="rd-info" style="display:block;">90 locais de fiscalização · Período: De 1º a 31 de dezembro de 2026</span>
+                </span>
+                                <button type="button" class="rd-imprimir-um" title="Imprimir ou salvar em PDF só o 2º BPRv BM" style="margin-left:auto;"><i class="fas fa-print" aria-hidden="true"></i> Imprimir</button>
+                <span class="rd-acao" style="margin-left:0;"><span class="rd-acao-txt">Abrir</span> <i class="fas fa-chevron-down" aria-hidden="true"></i></span>
+              </div>
+              <div class="rd-corpo" id="corpo-2">
+              <div class="rd-head">
+                <img src="images/brasao-bm.png" alt="Brigada Militar">
+                <div class="rd-head-txt">
+                  ESTADO DO RIO GRANDE DO SUL<br>
+                  SECRETARIA DA SEGURANÇA PÚBLICA<br>
+                  BRIGADA MILITAR<br>
+                  CPRv - 2º BPRv BM
+                </div>
+                <img src="images/brasao-cprv.png" alt="CPRv">
+              </div>
+
+              <div class="rd-titulo">LOCAIS COM FISCALIZAÇÃO DE VELOCIDADE POR RADAR PORTÁTIL NA ÁREA DO 2º BPRv BM</div>
+              <p class="rd-intro">O Comando de Polícia Rodoviária da Brigada Militar torna pública a lista atualizada dos locais passíveis de fiscalização de velocidade, por meio de medidores de velocidade do tipo portátil, na área do 2º BPRv BM, nos termos da Resolução Contran nº 798/2020.</p>
+
+              <div class="rd-periodo">Período: De 1º a 31 de dezembro de 2026</div>
+                              <div style="overflow-x:auto;">
+                  <table class="radar-tabela">
+                    <thead>
+                      <tr>
+                        <th class="num">Nº ord</th>
+                        <th>Fração fiscalizadora</th>
+                        <th>Rodovia</th>
+                        <th>Km inicial</th>
+                        <th>Km final</th>
+                        <th>Perímetro</th>
+                        <th>Velocidade regulamentada</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                                              <tr>
+                          <td class="num">1</td>
+                          <td>GPRv Cachoeira do Sul</td>
+                          <td>RSC 287</td>
+                          <td>147</td>
+                          <td>148</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">2</td>
+                          <td>GPRv Cachoeira do Sul</td>
+                          <td>ERS 400</td>
+                          <td>2</td>
+                          <td>3</td>
+                          <td>URBANO</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">3</td>
+                          <td>GPRv Cachoeira do Sul</td>
+                          <td>RSC 287</td>
+                          <td>132</td>
+                          <td>133</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">4</td>
+                          <td>GPRv Cachoeira do Sul</td>
+                          <td>ERS 400</td>
+                          <td>23</td>
+                          <td>24</td>
+                          <td>Rural com característica urbana.</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">5</td>
+                          <td>GPRv Cachoeira do Sul</td>
+                          <td>ERS 400</td>
+                          <td>43</td>
+                          <td>44</td>
+                          <td>Rural com característica urbana.</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">6</td>
+                          <td>GPRv Novo Cabrais</td>
+                          <td>RSC 287</td>
+                          <td>162</td>
+                          <td>163</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">7</td>
+                          <td>GPRv Novo Cabrais</td>
+                          <td>RSC 287</td>
+                          <td>164</td>
+                          <td>165</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">8</td>
+                          <td>GPRv Novo Cabrais</td>
+                          <td>RSC 287</td>
+                          <td>170</td>
+                          <td>171</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">9</td>
+                          <td>GPRv Novo Cabrais</td>
+                          <td>RCS 287</td>
+                          <td>173</td>
+                          <td>172</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">10</td>
+                          <td>GPRv Novo Cabrais</td>
+                          <td>RSC 287</td>
+                          <td>192</td>
+                          <td>193</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">11</td>
+                          <td>GPRv Novo Cabrais</td>
+                          <td>RSC 287</td>
+                          <td>194</td>
+                          <td>193</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">12</td>
+                          <td>GPRv Santa Cruz do Sul</td>
+                          <td>RSC 287</td>
+                          <td>80</td>
+                          <td>82</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">13</td>
+                          <td>GPRv Santa Cruz do Sul</td>
+                          <td>RSC 287</td>
+                          <td>82</td>
+                          <td>84</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">14</td>
+                          <td>GPRv Santa Cruz do Sul</td>
+                          <td>RSC 287</td>
+                          <td>84</td>
+                          <td>86</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">15</td>
+                          <td>GPRv Santa Cruz do Sul</td>
+                          <td>RSC 287</td>
+                          <td>105</td>
+                          <td>107</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">16</td>
+                          <td>GPRv Santa Cruz do Sul</td>
+                          <td>RSC 287</td>
+                          <td>107</td>
+                          <td>108</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">17</td>
+                          <td>GPRv Santa Cruz do Sul</td>
+                          <td>RSC 287</td>
+                          <td>110</td>
+                          <td>112</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">18</td>
+                          <td>GPRv Santa Cruz do Sul</td>
+                          <td>RSC 287</td>
+                          <td>118</td>
+                          <td>120</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">19</td>
+                          <td>GPRv Taquari</td>
+                          <td>RSC 287</td>
+                          <td>35</td>
+                          <td>36</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">20</td>
+                          <td>GPRv Taquari</td>
+                          <td>RSC 287</td>
+                          <td>37</td>
+                          <td>39</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">21</td>
+                          <td>GPRv Taquari</td>
+                          <td>RSC 287</td>
+                          <td>39</td>
+                          <td>40</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">22</td>
+                          <td>GPRv Taquari</td>
+                          <td>RSC 287</td>
+                          <td>42</td>
+                          <td>43</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">23</td>
+                          <td>GPRv Taquari</td>
+                          <td>RSC 287</td>
+                          <td>45</td>
+                          <td>47</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">24</td>
+                          <td>GPRv Taquari</td>
+                          <td>RSC 287</td>
+                          <td>50</td>
+                          <td>51</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">25</td>
+                          <td>GPRv Taquari</td>
+                          <td>RSC 287</td>
+                          <td>52</td>
+                          <td>54</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">26</td>
+                          <td>GPRv Taquari</td>
+                          <td>RSC 287</td>
+                          <td>60</td>
+                          <td>61</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">27</td>
+                          <td>GPRv Taquari</td>
+                          <td>RSC 287</td>
+                          <td>65</td>
+                          <td>67</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">28</td>
+                          <td>GPRv Taquari</td>
+                          <td>RSC 287</td>
+                          <td>70</td>
+                          <td>73</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">29</td>
+                          <td>GPRv Cruzeiro do Sul</td>
+                          <td>RSC 453</td>
+                          <td>5</td>
+                          <td>26</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">30</td>
+                          <td>GPRv Cruzeiro do Sul</td>
+                          <td>ERS 130</td>
+                          <td>66</td>
+                          <td>66</td>
+                          <td>Rural com característica urbana.</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">31</td>
+                          <td>GPRv Cruzeiro do Sul</td>
+                          <td>ERS 130</td>
+                          <td>73</td>
+                          <td>74</td>
+                          <td>URBANO</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">32</td>
+                          <td>GPRv Teutônia</td>
+                          <td>ERS 128</td>
+                          <td>25</td>
+                          <td>28</td>
+                          <td>URBANO</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">33</td>
+                          <td>GPRv Teutônia</td>
+                          <td>RSC 453</td>
+                          <td>47</td>
+                          <td>53</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">34</td>
+                          <td>GPRv Teutônia</td>
+                          <td>ERS 128</td>
+                          <td>4</td>
+                          <td>6</td>
+                          <td>Rural com característica urbana.</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">35</td>
+                          <td>GPRv Teutônia</td>
+                          <td>ERS 128</td>
+                          <td>14</td>
+                          <td>16</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">36</td>
+                          <td>GPRv Encantado</td>
+                          <td>ERS 129</td>
+                          <td>76</td>
+                          <td>76</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">37</td>
+                          <td>GPRv Encantado</td>
+                          <td>ERS 129</td>
+                          <td>78</td>
+                          <td>78</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">38</td>
+                          <td>GPRv Encantado</td>
+                          <td>ERS 130</td>
+                          <td>77</td>
+                          <td>77</td>
+                          <td>URBANO</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">39</td>
+                          <td>GPRv Encantado</td>
+                          <td>ERS 130</td>
+                          <td>82</td>
+                          <td>82</td>
+                          <td>URBANO</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">40</td>
+                          <td>GPRv Encantado</td>
+                          <td>ERS 130</td>
+                          <td>84</td>
+                          <td>84</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">41</td>
+                          <td>GPRv Santa Maria</td>
+                          <td>RSC 287</td>
+                          <td>197</td>
+                          <td>201</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">42</td>
+                          <td>GPRv Santa Maria</td>
+                          <td>RSC 287</td>
+                          <td>202</td>
+                          <td>220</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">43</td>
+                          <td>GPRv Santa Maria</td>
+                          <td>ERS 509</td>
+                          <td>0</td>
+                          <td>5</td>
+                          <td>URBANO</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">44</td>
+                          <td>GPRv Santiago</td>
+                          <td>ERS 168</td>
+                          <td>1</td>
+                          <td>3</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">45</td>
+                          <td>GPRv Santiago</td>
+                          <td>ERS 168</td>
+                          <td>31</td>
+                          <td>33</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">46</td>
+                          <td>GPRv Santiago</td>
+                          <td>ERS 168</td>
+                          <td>45</td>
+                          <td>47</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">47</td>
+                          <td>GPRv Santiago</td>
+                          <td>ERS 168</td>
+                          <td>51</td>
+                          <td>54</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">48</td>
+                          <td>GPRv Santiago</td>
+                          <td>RSC 377</td>
+                          <td>213</td>
+                          <td>215</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">49</td>
+                          <td>GPRv Santiago</td>
+                          <td>RSC 377</td>
+                          <td>236</td>
+                          <td>239</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">50</td>
+                          <td>GPRv Santiago</td>
+                          <td>RSC 377</td>
+                          <td>249</td>
+                          <td>251</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">51</td>
+                          <td>GPRv Santiago</td>
+                          <td>RSC 377</td>
+                          <td>272</td>
+                          <td>274</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">52</td>
+                          <td>GPRv Santiago</td>
+                          <td>RSC 377</td>
+                          <td>294</td>
+                          <td>296</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">53</td>
+                          <td>GPRv Santiago</td>
+                          <td>ERS 241</td>
+                          <td>4</td>
+                          <td>6</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">54</td>
+                          <td>GPRv Santiago</td>
+                          <td>ERS 241</td>
+                          <td>19</td>
+                          <td>22</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">55</td>
+                          <td>GPRv Santiago</td>
+                          <td>ERS 241</td>
+                          <td>43</td>
+                          <td>46</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">56</td>
+                          <td>GPRv Santiago</td>
+                          <td>ERS 640</td>
+                          <td>6</td>
+                          <td>9</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">57</td>
+                          <td>GPRv Alegrete</td>
+                          <td>RSC 377</td>
+                          <td>378</td>
+                          <td>382</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">58</td>
+                          <td>GPRv Alegrete</td>
+                          <td>RSC 377</td>
+                          <td>384</td>
+                          <td>388</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">59</td>
+                          <td>GPRv Alegrete</td>
+                          <td>VRS 806</td>
+                          <td>8</td>
+                          <td>12</td>
+                          <td>Rural com caracteristica urbana</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">60</td>
+                          <td>GPRv Alegrete</td>
+                          <td>RSC 377</td>
+                          <td>370</td>
+                          <td>374</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">61</td>
+                          <td>GPRv Alegrete</td>
+                          <td>RSC 377</td>
+                          <td>332</td>
+                          <td>336</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">62</td>
+                          <td>GPRv Alegrete</td>
+                          <td>RSC 377</td>
+                          <td>363</td>
+                          <td>367</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">63</td>
+                          <td>GPRv Alegrete</td>
+                          <td>RSC 377</td>
+                          <td>502</td>
+                          <td>506</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">64</td>
+                          <td>GPRv Alegrete</td>
+                          <td>ERS 640</td>
+                          <td>26</td>
+                          <td>30</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">65</td>
+                          <td>GPRv Rio Grande</td>
+                          <td>ERS 734</td>
+                          <td>1</td>
+                          <td>2</td>
+                          <td>URBANO</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">66</td>
+                          <td>GPRv Rio Grande</td>
+                          <td>ERS 734</td>
+                          <td>4</td>
+                          <td>8</td>
+                          <td>URBANO</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">67</td>
+                          <td>GPRv Rio Grande</td>
+                          <td>ERS 734</td>
+                          <td>11</td>
+                          <td>12</td>
+                          <td>URBANO</td>
+                          <td>60 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">68</td>
+                          <td>GPRv Bagé</td>
+                          <td>ERS 702</td>
+                          <td>0</td>
+                          <td>2</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">69</td>
+                          <td>GPRv Bagé</td>
+                          <td>ERS 702</td>
+                          <td>6</td>
+                          <td>7</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">70</td>
+                          <td>GPRv Bagé</td>
+                          <td>ERS 702</td>
+                          <td>9</td>
+                          <td>10</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">71</td>
+                          <td>GPRv Bagé</td>
+                          <td>ERS 702</td>
+                          <td>14</td>
+                          <td>15</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">72</td>
+                          <td>GPRv Bagé</td>
+                          <td>ERS 702</td>
+                          <td>25</td>
+                          <td>26</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">73</td>
+                          <td>GPRv Bagé</td>
+                          <td>ERS 702</td>
+                          <td>31</td>
+                          <td>32</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">74</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 265</td>
+                          <td>165</td>
+                          <td>163</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">75</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 265</td>
+                          <td>164</td>
+                          <td>166</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">76</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 265</td>
+                          <td>160</td>
+                          <td>162</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">77</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 265</td>
+                          <td>162</td>
+                          <td>160</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">78</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 265</td>
+                          <td>170</td>
+                          <td>168</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">79</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 265</td>
+                          <td>178</td>
+                          <td>178</td>
+                          <td>Rural com característica urbana</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">80</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 265</td>
+                          <td>176</td>
+                          <td>176</td>
+                          <td>Rural com característica urbana</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">81</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 265</td>
+                          <td>174</td>
+                          <td>172</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">82</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 265</td>
+                          <td>170</td>
+                          <td>172</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">83</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 717</td>
+                          <td>7</td>
+                          <td>9</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">84</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 717</td>
+                          <td>11</td>
+                          <td>13</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">85</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 717</td>
+                          <td>12</td>
+                          <td>14</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">86</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 350</td>
+                          <td>5</td>
+                          <td>6</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">87</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 350</td>
+                          <td>10</td>
+                          <td>9</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">88</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 350</td>
+                          <td>16</td>
+                          <td>17</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">89</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 350</td>
+                          <td>26</td>
+                          <td>25</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">90</td>
+                          <td>GPRv São Lourenço do Sul</td>
+                          <td>ERS 350</td>
+                          <td>25</td>
+                          <td>26</td>
+                          <td>RURAL</td>
+                          <td>80 Km/h</td>
+                        </tr>
+                                          </tbody>
+                  </table>
+                </div>
+              
+              </div>
+            </div>
+                                  <div class="radar-doc" id="doc-3" data-doc="3" style="margin-bottom:14px;">
+              <div role="button" tabindex="0" class="rd-toggle" aria-expanded="false" aria-controls="corpo-3">
+                <span class="rd-cor" style="background: #b37800;"></span>
+                <span>
+                  <span class="rd-nome">3º BPRv BM</span>
+                  <span class="rd-info" style="display:block;">39 locais de fiscalização · Período: De 1º a 31 de dezembro de 2026</span>
+                </span>
+                <a class="rd-estudo-link" href="anexos/estudo_20261216_182910_69037968.pdf" target="_blank" rel="noopener" title="Abrir o Estudo Técnico do 3º BPRv BM (PDF)" style="margin-left:auto;"><i class="fas fa-file-pdf" aria-hidden="true"></i> Estudo Técnico</a>                <button type="button" class="rd-imprimir-um" title="Imprimir ou salvar em PDF só o 3º BPRv BM"><i class="fas fa-print" aria-hidden="true"></i> Imprimir</button>
+                <span class="rd-acao" style="margin-left:0;"><span class="rd-acao-txt">Abrir</span> <i class="fas fa-chevron-down" aria-hidden="true"></i></span>
+              </div>
+              <div class="rd-corpo" id="corpo-3">
+              <div class="rd-head">
+                <img src="images/brasao-bm.png" alt="Brigada Militar">
+                <div class="rd-head-txt">
+                  ESTADO DO RIO GRANDE DO SUL<br>
+                  SECRETARIA DA SEGURANÇA PÚBLICA<br>
+                  BRIGADA MILITAR<br>
+                  CPRv - 3º BPRv BM
+                </div>
+                <img src="images/brasao-cprv.png" alt="CPRv">
+              </div>
+
+              <div class="rd-titulo">LOCAIS COM FISCALIZAÇÃO DE VELOCIDADE POR RADAR PORTÁTIL NA ÁREA DO 3º BPRv BM</div>
+              <p class="rd-intro">O Comando de Polícia Rodoviária da Brigada Militar torna pública a lista atualizada dos locais passíveis de fiscalização de velocidade, por meio de medidores de velocidade do tipo portátil, na área do 3º BPRv BM, nos termos da Resolução Contran nº 798/2020.</p>
+
+              <div class="rd-periodo">Período: De 1º a 31 de dezembro de 2026</div>
+                              <div style="overflow-x:auto;">
+                  <table class="radar-tabela">
+                    <thead>
+                      <tr>
+                        <th class="num">Nº ord</th>
+                        <th>Fração fiscalizadora</th>
+                        <th>Rodovia</th>
+                        <th>Km inicial</th>
+                        <th>Km final</th>
+                        <th>Perímetro</th>
+                        <th>Velocidade regulamentada</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                                              <tr>
+                          <td class="num">1</td>
+                          <td>GPRv Garibaldi</td>
+                          <td>RSC-453</td>
+                          <td>101</td>
+                          <td>103</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>60 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">2</td>
+                          <td>GPRv Farroupilha</td>
+                          <td>ERS-122</td>
+                          <td>60</td>
+                          <td>61</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>60 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">3</td>
+                          <td>GPRv Farroupilha</td>
+                          <td>RSC-453</td>
+                          <td>00</td>
+                          <td>01</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>70 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">4</td>
+                          <td>GPRv Nova Bassano</td>
+                          <td>ERS-324</td>
+                          <td>287</td>
+                          <td>292</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">5</td>
+                          <td>GPRv Bom Princípio</td>
+                          <td>ERS-122</td>
+                          <td>25</td>
+                          <td>26</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>60 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">6</td>
+                          <td>GPRv Bom Princípio</td>
+                          <td>ERS-122</td>
+                          <td>27</td>
+                          <td>28</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>70 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">7</td>
+                          <td>GPRv Sapiranga</td>
+                          <td>ERS-239</td>
+                          <td>14</td>
+                          <td>16</td>
+                          <td>urbano</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">8</td>
+                          <td>GPRv Sapiranga</td>
+                          <td>ERS-239</td>
+                          <td>22</td>
+                          <td>28</td>
+                          <td>urbano</td>
+                          <td>60 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">9</td>
+                          <td>GPRv Gramado</td>
+                          <td>ERS-235</td>
+                          <td>37</td>
+                          <td>38</td>
+                          <td>Urbano</td>
+                          <td>60 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">10</td>
+                          <td>GPRv Gramado</td>
+                          <td>ERS-235</td>
+                          <td>39</td>
+                          <td>40</td>
+                          <td>Urbano</td>
+                          <td>60 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">11</td>
+                          <td>GPRv Gramado</td>
+                          <td>ERS-115</td>
+                          <td>33</td>
+                          <td>34</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>60 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">12</td>
+                          <td>GPRv Gramado</td>
+                          <td>ERS-235</td>
+                          <td>50</td>
+                          <td>53</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">13</td>
+                          <td>GPRv Portão</td>
+                          <td>ERS-240</td>
+                          <td>04</td>
+                          <td>06</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">14</td>
+                          <td>GPRv Portão</td>
+                          <td>ERS-240</td>
+                          <td>10</td>
+                          <td>12</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">15</td>
+                          <td>GPRv Portão</td>
+                          <td>ERS-122</td>
+                          <td>00</td>
+                          <td>01</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>60 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">16</td>
+                          <td>GRv Portão</td>
+                          <td>ERS-122</td>
+                          <td>02</td>
+                          <td>04</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">17</td>
+                          <td>GPRv Taquara</td>
+                          <td>ERS-239</td>
+                          <td>49</td>
+                          <td>62</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">18</td>
+                          <td>GPRv Montenegro</td>
+                          <td>RSC-287</td>
+                          <td>00</td>
+                          <td>21</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">19</td>
+                          <td>GPRv Montenegro</td>
+                          <td>ERS-124</td>
+                          <td>25</td>
+                          <td>44</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">20</td>
+                          <td>GPRv Tainhas</td>
+                          <td>RSC-453</td>
+                          <td>232</td>
+                          <td>251</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">21</td>
+                          <td>GPRv Osório</td>
+                          <td>ERS-474</td>
+                          <td>10</td>
+                          <td>20</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">22</td>
+                          <td>GPRv Xangri-Lá</td>
+                          <td>ERS-389</td>
+                          <td>43</td>
+                          <td>48</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">23</td>
+                          <td>GPRv Xangri-Lá</td>
+                          <td>ERS-389</td>
+                          <td>22</td>
+                          <td>26</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">24</td>
+                          <td>GPRv Xangri-Lá</td>
+                          <td>ERS-407</td>
+                          <td>00</td>
+                          <td>05</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">25</td>
+                          <td>GPRv Xangri-Lá</td>
+                          <td>ERS-389</td>
+                          <td>41</td>
+                          <td>45</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">26</td>
+                          <td>GPRv Viamão</td>
+                          <td>ERS-040</td>
+                          <td>21</td>
+                          <td>26</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>60 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">27</td>
+                          <td>GPRv Viamão</td>
+                          <td>ERS-118</td>
+                          <td>32</td>
+                          <td>37</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">28</td>
+                          <td>GPRv Tramandaí</td>
+                          <td>ERS-030</td>
+                          <td>85</td>
+                          <td>90</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">29</td>
+                          <td>GPRv Tramandaí</td>
+                          <td>ERS-389</td>
+                          <td>00</td>
+                          <td>05</td>
+                          <td>Rural C/C Urbana</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">30</td>
+                          <td>GPRv Tramandaí</td>
+                          <td>ERS-389</td>
+                          <td>08</td>
+                          <td>13</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">31</td>
+                          <td>GPRv Tramandaí</td>
+                          <td>RSC-101</td>
+                          <td>97</td>
+                          <td>103</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">32</td>
+                          <td>GPPRv Torres</td>
+                          <td>ERS-389</td>
+                          <td>77</td>
+                          <td>82</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">33</td>
+                          <td>GPPRv Torres</td>
+                          <td>ERS-389</td>
+                          <td>61</td>
+                          <td>66</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">34</td>
+                          <td>GPPRv Torres</td>
+                          <td>ERS-389</td>
+                          <td>58</td>
+                          <td>63</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">35</td>
+                          <td>GPPRv Torres</td>
+                          <td>ERS-486</td>
+                          <td>42</td>
+                          <td>47</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">36</td>
+                          <td>GPRv Gravataí</td>
+                          <td>ERS-118</td>
+                          <td>16</td>
+                          <td>18</td>
+                          <td>Urbano</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">37</td>
+                          <td>GPRv Capivari do Sul</td>
+                          <td>ERS-040</td>
+                          <td>50</td>
+                          <td>56</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">38</td>
+                          <td>GPRv Capivari do Sul</td>
+                          <td>RSC-101</td>
+                          <td>116</td>
+                          <td>123</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                              <tr>
+                          <td class="num">39</td>
+                          <td>GPRv Capivari do Sul</td>
+                          <td>ERS-040</td>
+                          <td>50</td>
+                          <td>75</td>
+                          <td>Rural</td>
+                          <td>80 km/h</td>
+                        </tr>
+                                          </tbody>
+                  </table>
+                </div>
+              
+              </div>
+            </div>
+          
+          <!-- Painel de uma edição mensal (mês anterior), carrega ao selecionar -->
+          <div class="radar-doc" data-doc="edicao" id="painelEdicao" hidden>
+            <div id="edicaoConteudo">
+              <p style="text-align:center;color:#777;padding:20px;"><i class="fas fa-spinner fa-spin"></i> Carregando…</p>
+            </div>
+          </div>
+
+          <!-- Painel da Lista de Equipamentos (abre inline, carrega ao clicar) -->
+          <div class="radar-doc" data-doc="equip" id="painelEquip" hidden>
+            <div class="rd-titulo">LISTA DE EQUIPAMENTOS AFERIDOS</div>
+            <div id="equipConteudo" style="padding:10px;">
+              <p style="text-align:center;color:#777;padding:20px;"><i class="fas fa-spinner fa-spin"></i> Carregando…</p>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var FRAG_EQUIP = "\/frag-equipamentos.php";
+  var FRAG_EDIC = "\/frag-radar-edicao.php";
+  var $id = function (i) { return document.getElementById(i); };
+  var equipCarregado = false;
+
+  // Os cliques são tratados no document, e cada elemento é buscado na hora: o aviso de cookies do rodapé
+  // refaz o <body> (innerHTML +=) e apagaria os eventos presos aos botões (16/12/2026).
+
+  // Cada BPRv vem fechado: o título abre e fecha; o botão de cima abre e rola até ele.
+  function abrirDoc(doc, abrir) {
+    doc.classList.toggle('aberto', abrir);
+    var t = doc.querySelector('.rd-toggle');
+    t.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+    t.querySelector('.rd-acao-txt').textContent = abrir ? 'Fechar' : 'Abrir';
+  }
+
+  function abrirEquip() {
+    var painelEquip = $id('painelEquip'), btnEquip = document.querySelector('.btn-equip');
+    var abrir = painelEquip.hidden;
+    painelEquip.hidden = !abrir;
+    btnEquip.classList.toggle('ativo', abrir);
+    if (!abrir) return;
+    if (!equipCarregado) {
+      equipCarregado = true;
+      fetch(FRAG_EQUIP, { headers: { 'X-Requested-With': 'fetch' } })
+        .then(function (r) { return r.text(); })
+        .then(function (html) { $id('equipConteudo').innerHTML = html; })
+        .catch(function () {
+          equipCarregado = false;
+          $id('equipConteudo').innerHTML = '<p style="text-align:center;color:#b23;padding:20px;">Não foi possível carregar a lista de equipamentos.</p>';
+        });
+    }
+    painelEquip.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  document.addEventListener('click', function (ev) {
+    if (ev.target.closest('.rd-estudo-link')) return; // o PDF abre sem abrir nem fechar o BPRv
+    var imp = ev.target.closest('.rd-imprimir-um');
+    if (imp) { // imprime só este BPRv
+      var este = imp.closest('.radar-doc');
+      este.classList.add('imprimir-este');
+      document.body.classList.add('imprimir-um');
+      var limpar = function () {
+        document.body.classList.remove('imprimir-um');
+        este.classList.remove('imprimir-este');
+        window.removeEventListener('afterprint', limpar);
+      };
+      window.addEventListener('afterprint', limpar);
+      window.print();
+      return;
+    }
+    var t = ev.target.closest('.rd-toggle');
+    if (t) {
+      var doc = t.closest('.radar-doc');
+      abrirDoc(doc, !doc.classList.contains('aberto'));
+      return;
+    }
+    var b = ev.target.closest('.btn-doc');
+    if (b) {
+      var alvo = $id('doc-' + b.getAttribute('data-bprv'));
+      if (alvo) { abrirDoc(alvo, true); alvo.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+      return;
+    }
+    if (ev.target.closest('.btn-equip')) abrirEquip();
+  });
+
+  document.addEventListener('keydown', function (ev) {
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList && ev.target.classList.contains('rd-toggle')) {
+      ev.preventDefault();
+      var doc = ev.target.closest('.radar-doc');
+      abrirDoc(doc, !doc.classList.contains('aberto'));
+    }
+  });
+
+  // Meses anteriores: carrega a edição escolhida e mostra o painel.
+  document.addEventListener('change', function (ev) {
+    if (!ev.target || ev.target.id !== 'selEdicao') return;
+    var v = ev.target.value, painelEdicao = $id('painelEdicao'), edicaoConteudo = $id('edicaoConteudo');
+    if (!v) { painelEdicao.hidden = true; return; }
+    var parts = v.split('|');
+    painelEdicao.hidden = false;
+    edicaoConteudo.innerHTML = '<p style="text-align:center;color:#777;padding:20px;">Carregando…</p>';
+    fetch(FRAG_EDIC + '?bprv=' + encodeURIComponent(parts[0]) + '&comp=' + encodeURIComponent(parts[1]), { headers: { 'X-Requested-With': 'fetch' } })
+      .then(function (r) { return r.text(); })
+      .then(function (html) { $id('edicaoConteudo').innerHTML = html; $id('painelEdicao').scrollIntoView({ behavior: 'smooth', block: 'start' }); })
+      .catch(function () {
+        $id('edicaoConteudo').innerHTML = '<p style="text-align:center;color:#b23;padding:20px;">Não foi possível carregar esta edição.</p>';
+      });
+  });
+})();
+</script>
+
+
+
+
+
+  <div class="content" style="background-color:#555347; padding: 40px 0 60px 0; border-top: 4px solid #dec208;">
+    <div class="container">
+      <div class="row ">
+        <div class="col-md-3 col-sm-12">
+          <ul class="menurodape">
+            <li class="principal"><a href="institucional/">INSTITUCIONAL</a></li>
+            <li><a href="comando/">Comando</a></li>
+            <li><a href="localizacao-grupos/">Localização dos Grupos de Polícia Rodoviária</a></li>
+            <li><a href="pelotoes-especiais/">Pelotões Especiais</a></li>
+            <li><a href="cancoes/">Canções do CPRv</a></li>
+          </ul>
+        </div>
+        <div class="col-md-3 col-sm-12">
+          <ul class="menurodape">
+            <li class="principal"><a href="">PÚBLICO INTERNO CPRv BM</a></li>
+            <li><a href="https://sistemas.cprvbm.rs.gov.br" target="_blank" rel="noopener">Sistemas</a></li>
+          </ul>
+        </div>
+
+        <div class="col-md-3 col-sm-12">
+          <ul class="menurodape">
+            <li class="principal"><a href="">PÚBLICO INTERNO BRIGADA MILITAR</a></li>
+            <li><a href="https://sso.bm.rs.gov.br/login" target="_blank">Intranet</a></li>
+
+            <li><a href="https://www.brigadamilitar.rs.gov.br/outlook" target="_blank">Outlook</a></li>
+
+
+            <li><a href="https://www.brigadamilitar.rs.gov.br/ensino"
+                target="_blank">Departamento de ensino</a></li>
+
+        
+          </ul>
+        </div>
+        <div class="col-md-3 col-sm-12">
+          <ul class="menurodape">
+            <li class="principal"><a href="">SAÚDE DO PM</a></li>
+            <li><a href="https://www.brigadamilitar.rs.gov.br/hospitais-da-bm" target="_blank">Hospitais da Brigada
+                Militar</a></li>
+            <li><a href="https://www.brigadamilitar.rs.gov.br/fisioterapia" target="_blank">Fisioterapia</a></li>
+            <li><a href="https://www.brigadamilitar.rs.gov.br/saude-mental" target="_blank">Saúde Mental</a></li>
+            <li><a href="https://www.brigadamilitar.rs.gov.br/acidente-em-sv" target="_blank">Acidente em Serviço</a>
+            </li>
+            <li><a href="https://www.brigadamilitar.rs.gov.br/especialidades" target="_blank">Especialidades Médicas</a>
+            </li>
+          </ul>
+        </div>
+        
+
+      </div>
+    </div>
+  </div>
+
+  
+
+  <div class="content" style=" padding: 20px 0 20px 0;">
+    <div class="container">
+      <div class="row">
+        <div class="col-md-4 col-sm-12">
+          <ul class="menurodape">
+            <li class="nome">BRIGADA MILITAR - COMANDO DE POLÍCIA RODOVIÁRIA</li>
+            <li class="endereco">
+              Av. Coronel Aparício Borges, 2263<br />
+              Partenon,
+              Porto Alegre -
+              <a href="https://www.google.com/maps/place/Brigada+Militar+Comando+Rodovi%C3%A1rio/@-30.0676785,-51.187144,15z/data=!4m2!3m1!1s0x0:0xf9ff791b0e463a55?" target="_blank" rel="noopener">
+                <i class="fas fa-map-marker-alt"
+                  style="margin-right: 2px; font-size: 14px; font-weight: 900; color: #555347;"></i>
+                <span style=" font-size: 14px; font-weight: 900; color: #555347;">MAPA</span>
+              </a> <br />
+              90680-570            </li>
+          </ul>
+        </div>
+        <div class="col-md-8 col-sm-12">
+          <a href="https://estado.rs.gov.br/" target="_blank"><img alt="brasao-rs" src="images/brasao_RS.png"
+              class="logoes"> </a>
+              
+             
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+
+        </div>
+      </div>
+    </div>
+  </div>
+  
+   <style>
+     .barra-credito { background-color:#4c4b40; padding: 10px 0; color: #cfcdc2; font-size: 13px; }
+     .barra-credito .container-cred { max-width: 1140px; margin: 0 auto; padding: 0 15px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+     .barra-credito .cred-txt { opacity:.85; }
+     .link-admin { display:inline-flex; align-items:center; gap:7px; color:#e7e5da !important; text-decoration:none;
+       font-size:12.5px; font-weight:600; padding:6px 14px; border:1px solid rgba(255,255,255,.2); border-radius:30px;
+       transition: background .2s, border-color .2s, color .2s; }
+     .link-admin i { font-size:11px; color:#DEC208; transition: color .2s; }
+     .link-admin:hover { background:#DEC208; border-color:#DEC208; color:#3d3b30 !important; text-decoration:none; }
+     .link-admin:hover i { color:#3d3b30; }
+     @media (max-width: 600px) { .barra-credito .container-cred { justify-content:center; text-align:center; } }
+   </style>
+   <link rel="stylesheet" href="css/cprv-credito.css">
+   <div class="content barra-credito">
+     <div class="container-cred">
+              <div class="cprv-credito cprv-escuro" style="padding:0"><span class="cprv-credito-selo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>SSAS</span><span>Desenvolvido pela <b>Subseção de Análise e Desenvolvimento de Sistemas</b> do CPRvBM</span></div>
+       <a href="admin/" class="link-admin" title="Área administrativa"><i class="fas fa-lock"></i> Área administrativa</a>
+     </div>
+   </div>
+  <a id="button"></a>
+
+  <script>var purecookieTitle = "Cookies", purecookieDesc = "Utilizamos cookies necessários para o pleno funcionamento do nosso site, para aprimorar e personalizar sua experiência durante a navegação, bem como outros cookies adicionais. Ao clicar em Aceito, você terá acesso a todas as funcionalidades da página e nos ajudará a desenvolver um site cada vez melhor.", purecookieLink = '<a href="https://www.gov.br/anpd/pt-br/documentos-e-publicacoes/guia-orientativo-cookies-e-protecao-de-dados-pessoais.pdf" target="_blank">O que é isso?</a>', purecookieButton = "Aceito"; function pureFadeIn(e, o) { var i = document.getElementById(e); i.style.opacity = 0, i.style.display = o || "block", function e() { var o = parseFloat(i.style.opacity); (o += .02) > 1 || (i.style.opacity = o, requestAnimationFrame(e)) }() } function pureFadeOut(e) { var o = document.getElementById(e); o.style.opacity = 1, function e() { (o.style.opacity -= .02) < 0 ? o.style.display = "none" : requestAnimationFrame(e) }() } function setCookie(e, o, i) { var t = ""; if (i) { var n = new Date; n.setTime(n.getTime() + 24 * i * 60 * 60 * 1e3), t = "; expires=" + n.toUTCString() } document.cookie = e + "=" + (o || "") + t + "; path=/" } function getCookie(e) { for (var o = e + "=", i = document.cookie.split(";"), t = 0; t < i.length; t++) { for (var n = i[t]; " " == n.charAt(0);)n = n.substring(1, n.length); if (0 == n.indexOf(o)) return n.substring(o.length, n.length) } return null } function eraseCookie(e) { document.cookie = e + "=; Max-Age=-99999999;" } function cookieConsent() { getCookie("purecookieDismiss") || (document.body.innerHTML += '<div class="cookieConsentContainer" id="cookieConsentContainer"><div class="cookieTitle"><a>' + purecookieTitle + '</a></div><div class="cookieDesc"><p>' + purecookieDesc + " " + purecookieLink + '</p></div><div class="cookieButton"><a onClick="purecookieDismiss();">' + purecookieButton + "</a></div></div>", pureFadeIn("cookieConsentContainer")) } function purecookieDismiss() { setCookie("purecookieDismiss", "1", 7), pureFadeOut("cookieConsentContainer") } window.onload = function () { cookieConsent() };</script>
+
+  <script>
+
+
+    $('.owl-carousel').owlCarousel({
+      loop: true,
+      margin: 10,
+      responsiveClass: true,
+      responsive: {
+        0: {
+          items: 1,
+          nav: true,
+          dots: false,
+
+        },
+        600: {
+          items: 3,
+          nav: false
+        },
+        1000: {
+          items: 3,
+          nav: false,
+
+        }
+      }
+    })
+  </script>
+  <script>
+    $(document).click(function (e) {
+      var target = e.target;
+      $('.menu-responsivo').each(function () {
+        var $this = $(this);
+        var dropdown = $this.prev('.dropdown');
+        if (dropdown[0] == target) $(this).toggle();
+        else $(this).hide();
+      });
+
+
+    });
+  </script>
+  
+
+
+
+<div id="wpp-botoes">
+  <a class="wpp-cart" href="https://wa.me/5551986873760?text=Estou%20entrando%20em%20contato%20atrav%C3%A9s%20do%20site%20do%20CPRv%20BM%20(cart%C3%B3rio%20e%20documentos)" target="_blank" rel="noopener"
+     aria-label="WhatsApp do cartório e documentos">
+    <span class="ic"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#fff" d="M16 3C8.8 3 3 8.7 3 15.8c0 2.5.7 4.9 2 7L3 29l6.4-2c2 1.1 4.3 1.7 6.6 1.7 7.2 0 13-5.7 13-12.8S23.2 3 16 3zm0 23.4c-2.1 0-4.1-.6-5.9-1.7l-.4-.3-3.8 1.2 1.2-3.7-.3-.4c-1.2-1.8-1.9-3.9-1.9-6.1C4.9 9.8 9.9 5 16 5s11.1 4.8 11.1 10.8S22.1 26.4 16 26.4zm6.1-8c-.3-.2-2-1-2.3-1.1-.3-.1-.5-.2-.8.2-.2.3-.9 1.1-1.1 1.3-.2.2-.4.3-.7.1-.3-.2-1.4-.5-2.7-1.7-1-.9-1.7-2-1.9-2.3-.2-.3 0-.5.2-.7l.5-.6c.2-.2.2-.3.3-.6.1-.2 0-.4 0-.6l-1.1-2.6c-.3-.7-.6-.6-.8-.6h-.7c-.2 0-.6.1-.9.4-.3.3-1.2 1.1-1.2 2.7s1.2 3.2 1.4 3.4c.2.2 2.4 3.6 5.8 5 2.9 1.1 3.4.9 4.1.8.6-.1 2-.8 2.3-1.6.3-.8.3-1.5.2-1.6-.1-.1-.3-.2-.6-.3z"/></svg></span>
+    <span><b>Cartório e documentos</b><small>(51) 98687-3760<br>Seg a sex, 13h às 19h</small></span>
+  </a>
+  <a class="wpp-emerg" href="https://wa.me/5551986874056?text=Estou%20entrando%20em%20contato%20atrav%C3%A9s%20do%20site%20do%20CPRv%20BM" target="_blank" rel="noopener"
+     aria-label="WhatsApp da emergência, COPOM, 24 horas" id="whatsapp-float">
+    <span class="ic"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#fff" d="M16 3C8.8 3 3 8.7 3 15.8c0 2.5.7 4.9 2 7L3 29l6.4-2c2 1.1 4.3 1.7 6.6 1.7 7.2 0 13-5.7 13-12.8S23.2 3 16 3zm0 23.4c-2.1 0-4.1-.6-5.9-1.7l-.4-.3-3.8 1.2 1.2-3.7-.3-.4c-1.2-1.8-1.9-3.9-1.9-6.1C4.9 9.8 9.9 5 16 5s11.1 4.8 11.1 10.8S22.1 26.4 16 26.4zm6.1-8c-.3-.2-2-1-2.3-1.1-.3-.1-.5-.2-.8.2-.2.3-.9 1.1-1.1 1.3-.2.2-.4.3-.7.1-.3-.2-1.4-.5-2.7-1.7-1-.9-1.7-2-1.9-2.3-.2-.3 0-.5.2-.7l.5-.6c.2-.2.2-.3.3-.6.1-.2 0-.4 0-.6l-1.1-2.6c-.3-.7-.6-.6-.8-.6h-.7c-.2 0-.6.1-.9.4-.3.3-1.2 1.1-1.2 2.7s1.2 3.2 1.4 3.4c.2.2 2.4 3.6 5.8 5 2.9 1.1 3.4.9 4.1.8.6-.1 2-.8 2.3-1.6.3-.8.3-1.5.2-1.6-.1-.1-.3-.2-.6-.3z"/></svg></span>
+    <span><b>Emergência - COPOM</b><small>(51) 98687-4056<br>Atendimento 24 horas</small></span>
+  </a>
+</div>
+<style>
+#wpp-botoes{position:fixed;right:20px;bottom:20px;z-index:9999;display:flex;flex-direction:column;gap:10px;align-items:stretch;font-family:Arial,Helvetica,sans-serif}
+#wpp-botoes a{display:flex;align-items:center;gap:10px;background:#fff;border-radius:40px;padding:6px 16px 6px 6px;box-shadow:0 2px 8px rgba(0,0,0,.3);
+  text-decoration:none;min-width:250px;transition:transform .15s}
+#wpp-botoes a:hover{transform:scale(1.03)}
+#wpp-botoes .ic{width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+#wpp-botoes .ic svg{width:28px;height:28px}
+#wpp-botoes b{display:block;font-size:14px;color:#1d1d1d;line-height:1.2}
+#wpp-botoes small{display:block;font-size:12px;color:#555;line-height:1.3}
+#wpp-botoes .wpp-emerg{border:2px solid #d32f2f}#wpp-botoes .wpp-emerg .ic{background:#d32f2f}
+#wpp-botoes .wpp-cart{border:2px solid #25d366}#wpp-botoes .wpp-cart .ic{background:#1fa855}
+@media (max-width:480px){#wpp-botoes{right:10px;bottom:10px;gap:8px}#wpp-botoes a{min-width:0;padding:4px 12px 4px 4px}#wpp-botoes .ic{width:40px;height:40px}
+  #wpp-botoes b{font-size:13px}#wpp-botoes small{font-size:11.5px}}
+</style>
+
+<!-- Botão flutuante do Instagram -->
+<a href="https://www.instagram.com/crbm198rs/" target="_blank" rel="noopener"
+   id="instagram-float" aria-label="Siga o CPRv no Instagram">
+  <i class="fab fa-instagram" aria-hidden="true"></i>
+</a>
+<style>
+#instagram-float {
+  position: fixed;
+  bottom: 172px;
+  right: 20px;
+  z-index: 9999;
+  width: 60px;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 30px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 107%, #fdf497 0%, #fdf497 5%, #fd5949 45%, #d6249f 60%, #285AEB 90%);
+  box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+  transition: transform .15s;
+}
+#instagram-float:hover { transform: scale(1.06); }
+</style>
+
+
+
+</body>

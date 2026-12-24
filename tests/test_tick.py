@@ -9,8 +9,10 @@ import os
 import unittest
 from unittest.mock import patch
 
-from coletor import tick
+from coletor import http, tick
 from coletor.fontes.antt import ColetorANTT
+from core import db as dbmod
+from core import painel_status
 from tests import common
 
 TZ = datetime.timezone.utc
@@ -32,6 +34,17 @@ class ColetorSemOrigem(ColetorANTT):
     @classmethod
     def resolver_url(cls):
         return None
+
+
+class ColetorOrigemQuebrada(ColetorANTT):
+    """A página da fonte mudou: a descoberta do link falha a cada consulta."""
+
+    consultas = 0
+
+    @classmethod
+    def resolver_url(cls):
+        cls.consultas += 1
+        raise http.ErroFonte("link do cadastro não encontrado", http_status=503)
 
 
 def _ts(dt):
@@ -125,6 +138,65 @@ class TestTick(unittest.TestCase):
         res2 = self._run(arquivos={"antt": ruim},
                          agora=self._agora(minutes=1))
         self.assertEqual(res2[0]["acao"], "nao_vencido")
+
+    def test_falha_na_descoberta_grava_tentativa_e_respeita_espera(self):
+        self._primeira()
+        ColetorOrigemQuebrada.consultas = 0
+        agenda = {"antt": dict(AGENDA["antt"], conector=ColetorOrigemQuebrada)}
+        res = self._run(agenda=agenda, agora=self._agora(hours=2))
+        self.assertEqual(res[0]["acao"], "erro")
+        self.assertIn("link do cadastro", res[0]["detalhe"])
+        conn = dbmod.connect(self.db)
+        try:
+            ultima = dbmod.query_one(conn, """SELECT id, status, erro_codigo, erro_detalhe, http_status,
+                terminada_em FROM EXECUCAO_COLETA ORDER BY id DESC LIMIT 1""")
+            self.assertEqual(ultima["id"], res[0]["execucao_id"])
+            self.assertEqual((ultima["status"], ultima["erro_codigo"], ultima["http_status"]),
+                             ("erro", "ErroFonte", 503))
+            self.assertIn("link do cadastro", ultima["erro_detalhe"])
+            self.assertIsNotNone(ultima["terminada_em"])
+            self.assertEqual(dbmod.scalar(conn, "SELECT COUNT(*) FROM EXECUCAO_COLETA"), 2)
+            painel = painel_status.coletores(conn, agenda=agenda, diagnostico=False)
+        finally:
+            conn.close()
+        leitor = next(r for r in painel["coletores"] if r["recurso"] == ColetorANTT.RECURSO["nome"])
+        self.assertEqual(leitor["estado"], "erro")
+        self.assertEqual(painel["resumo"].get("erro"), 1)
+        # As execuções recebem o horário real; as passadas simuladas contam a partir dele.
+        # Dentro da espera, a origem não é consultada de novo.
+        for minutos in (1, 30, 59):
+            res = self._run(agenda=agenda, agora=self._agora(minutes=minutos))
+            self.assertEqual(res[0]["acao"], "nao_vencido")
+        self.assertEqual(ColetorOrigemQuebrada.consultas, 1)
+        # Vencida a espera, tenta de novo e a espera seguinte dobra.
+        res = self._run(agenda=agenda, agora=self._agora(hours=1, minutes=1))
+        self.assertEqual(res[0]["acao"], "erro")
+        self.assertEqual(ColetorOrigemQuebrada.consultas, 2)
+        res = self._run(agenda=agenda, agora=self._agora(hours=1, minutes=30))
+        self.assertEqual(res[0]["acao"], "nao_vencido")
+        self.assertEqual(ColetorOrigemQuebrada.consultas, 2)
+        # Uma leitura boa encerra a sequência de erros e devolve o intervalo normal.
+        res = self._run(arquivos={"antt": common.ANTT_FIXTURE}, agora=self._agora(hours=3))
+        self.assertEqual(res[0]["acao"], "executado")
+        res = self._run(agenda=agenda, agora=self._agora(minutes=30))
+        self.assertEqual(res[0]["acao"], "nao_vencido")
+        self.assertAlmostEqual(res[0]["faltam_s"], 1800, delta=5)
+
+    def test_falha_inesperada_na_descoberta_tambem_e_registrada(self):
+        agenda = {"antt": dict(AGENDA["antt"], conector=ColetorANTT)}
+        with patch.object(ColetorANTT, "resolver_url", side_effect=ValueError("página sem o link")) as resolver:
+            res = self._run(agenda=agenda)
+            res2 = self._run(agenda=agenda, agora=self._agora(minutes=1))
+        self.assertEqual((res[0]["acao"], res[0]["tipo"]), ("erro", "ValueError"))
+        self.assertEqual(res2[0]["acao"], "nao_vencido")
+        resolver.assert_called_once()
+        conn = dbmod.connect(self.db)
+        try:
+            [execucao] = dbmod.query_all(conn, "SELECT status, erro_codigo, http_status FROM EXECUCAO_COLETA")
+        finally:
+            conn.close()
+        self.assertEqual((execucao["status"], execucao["erro_codigo"], execucao["http_status"]),
+                         ("erro", "ValueError", None))
 
     # -- unidade -----------------------------------------------------------
     def test_espera_backoff_exponencial(self):

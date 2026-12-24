@@ -21,6 +21,13 @@ Evidencia coletada em 10/10/2026 (curl -sSL -A "RadarBrasil/1.0"):
       Perimetro, Velocidade regulamentada
   e o periodo de vigencia ("Periodo: De 1o a 31 de outubro de 2026.").
 
+Evidencia coletada em 24/12/2026: a pagina do CPRv BM deixou de apontar para
+o Google Sheets. Os locais passaram a vir na PROPRIA pagina, em um bloco
+``<div class="radar-doc">`` por batalhao (cabecalho "CPRv - 1o BPRv BM",
+``<div class="rd-periodo">Periodo: ...</div>``) com uma
+``<table class="radar-tabela">`` de mesmas colunas. O conector le os dois
+formatos: planilhas quando a pagina as referencia, tabelas HTML quando nao.
+
 FILTRO: cada linha e um TRECHO/LOCAL elegivel para fiscalizacao com medidor
 PORTATIL (rodovia + km inicial/final). NUNCA e radar fixo instalado nem
 operacao pontual confirmada -> TRECHO_ELEGIVEL com
@@ -30,6 +37,7 @@ A URL das planilhas e DESCOBERTA na pagina oficial (nunca chumbada). Aceita
 arquivo LOCAL (CSV de fixture) e lista de URLs para testes offline.
 """
 import csv
+import html as html_mod
 import io
 import os
 import re
@@ -91,20 +99,27 @@ class ColetorDAERRS(ColetorBase):
 
     @classmethod
     def resolver_url(cls):
-        """URLs CSV das planilhas oficiais (DAER -> CRBM/CPRv BM -> Sheets).
+        """Origens oficiais da leitura (DAER -> CRBM/CPRv BM).
 
         O tick entrega o retorno de ``resolver_url()`` direto ao
-        ``sincronizar``/``carregar``, que aceita uma LISTA de URLs.  Devolver
-        aqui a pagina de entrada faria o ``carregar`` tratar o HTML como CSV
-        (0 linhas).  Por isso ja resolvemos as planilhas; se nenhuma for
-        descoberta, levantamos ``ErroFonte`` para o tick registrar erro em vez
-        de um "0 registros" silencioso.
+        ``sincronizar``/``carregar``, que aceita uma LISTA de URLs: as
+        planilhas em CSV ou, quando a publicacao vem em tabelas, a pagina do
+        CPRv BM.  Devolver a pagina de entrada do DAER faria o ``carregar``
+        ler 0 linhas.  Se nada for descoberto, levantamos ``ErroFonte`` com a
+        causa para o tick registrar erro em vez de um "0 registros" silencioso.
         """
-        urls = cls.resolver_planilhas()
+        try:
+            urls = cls._descobrir_origens()
+        except http.ErroFonte:
+            raise
+        except Exception as exc:                           # noqa: BLE001
+            raise http.ErroFonte(
+                "falha ao descobrir os locais de radares moveis do CRBM/CPRv BM "
+                "(%s): %s" % (cls.PAGINA, exc)) from exc
         if not urls:
             raise http.ErroFonte(
-                "nao foi possivel descobrir as planilhas de radares moveis "
-                "do CRBM/CPRv BM (%s)" % cls.PAGINA)
+                "nao foi possivel descobrir as planilhas ou as tabelas de "
+                "radares moveis do CRBM/CPRv BM (%s)" % cls.PAGINA)
         return urls
 
     # -- descoberta (offline-testavel) ------------------------------------
@@ -125,18 +140,24 @@ class ColetorDAERRS(ColetorBase):
         return [_url_csv(i) for i in _extrair_ids_planilha(html or "")]
 
     @classmethod
-    def resolver_planilhas(cls):
-        """Segue DAER -> CRBM/CPRv e devolve as URLs CSV das planilhas."""
-        try:
-            html = http.baixar(cls.PAGINA)[0].decode("utf-8", "replace")
-        except Exception:                                  # noqa: BLE001
-            return []
+    def _descobrir_origens(cls):
+        """Segue DAER -> CRBM/CPRv. Devolve as URLs CSV das planilhas ou,
+        se a pagina publicar os locais em tabelas, a propria pagina."""
+        html = http.baixar(cls.PAGINA)[0].decode("utf-8", "replace")
         destino = cls.descobrir_pagina_cprv(html) or cls.PAGINA_CRBM
+        html2 = http.baixar(destino)[0].decode("utf-8", "replace")
+        planilhas = cls.descobrir_planilhas(html2)
+        if planilhas:
+            return planilhas
+        return [destino] if cls._parse_html(html2) else []
+
+    @classmethod
+    def resolver_planilhas(cls):
+        """Origens descobertas; lista vazia quando a descoberta falha."""
         try:
-            html2 = http.baixar(destino)[0].decode("utf-8", "replace")
+            return cls._descobrir_origens()
         except Exception:                                  # noqa: BLE001
             return []
-        return cls.descobrir_planilhas(html2)
 
     # -- leitura ----------------------------------------------------------
     @staticmethod
@@ -145,22 +166,27 @@ class ColetorDAERRS(ColetorBase):
             return f.read()
 
     def carregar(self, origem):
-        """origem: caminho local (CSV), lista de URLs CSV, ou None (descoberta).
+        """origem: caminho local (CSV ou HTML), lista de URLs, ou None (descoberta).
 
-        Retorna (conteudo, ".csv", "text/csv", registros).
+        Retorna (conteudo, extensao, mime, registros). Cada parte e lida pelo
+        seu formato: planilha CSV ou pagina HTML com as tabelas dos batalhoes.
         """
         if origem and isinstance(origem, (list, tuple)):
-            urls = list(origem)
-            partes = [http.baixar(u)[0] for u in urls]
-            conteudo = b"\n".join(partes)
+            partes = [http.baixar(u)[0] for u in origem]
         elif origem and os.path.exists(str(origem)):
-            conteudo = self._ler_local(origem)
+            partes = [self._ler_local(origem)]
         else:
             urls = [origem] if origem else self.resolver_planilhas()
             partes = [http.baixar(u)[0] for u in urls] if urls else []
-            conteudo = b"\n".join(partes)
-        registros = self._parse_csv(conteudo)
-        return conteudo, ".csv", "text/csv", registros
+        conteudo = b"\n".join(partes)
+        paginas = [parte for parte in partes if _e_html(parte)]
+        if not paginas:
+            return conteudo, ".csv", "text/csv", self._parse_csv(conteudo)
+        # As planilhas continuam lidas em conjunto, como sempre foram.
+        registros = self._parse_csv(b"\n".join(p for p in partes if not _e_html(p)))
+        for pagina in paginas:
+            registros.extend(self._parse_html(pagina))
+        return conteudo, ".html", "text/html", _dedup(registros)
 
     # -- parsing ----------------------------------------------------------
     @classmethod
@@ -195,6 +221,48 @@ class ColetorDAERRS(ColetorBase):
                 continue
             if cab_idx is not None:
                 d = _registro(cab_idx, cabecalho, linha)
+                if d is not None:
+                    if periodo:
+                        d["periodo"] = periodo
+                    if unidade:
+                        d["unidade"] = unidade
+                    registros.append(d)
+        return _dedup(registros)
+
+    @classmethod
+    def _parse_html(cls, conteudo):
+        """Tabelas "No ord ... Velocidade regulamentada" publicadas na pagina.
+
+        A unidade e o periodo vem do texto que antecede cada tabela, no bloco
+        do batalhao. Tabelas sem as colunas de rodovia e km sao ignoradas.
+        """
+        texto = conteudo.decode("utf-8", "replace") \
+            if isinstance(conteudo, bytes) else (conteudo or "")
+        registros = []
+        fim_anterior = 0
+        for tabela in re.finditer(r"(?is)<table\b[^>]*>(.*?)</table>", texto):
+            antes = _texto(texto[fim_anterior:tabela.start()])
+            fim_anterior = tabela.end()
+            cab_idx = cabecalho = None
+            linhas = []
+            for linha in re.findall(r"(?is)<tr\b[^>]*>(.*?)</tr>", tabela.group(1)):
+                celulas = [_texto(c).strip() for c in
+                           re.findall(r"(?is)<t[hd]\b[^>]*>(.*?)</t[hd]>", linha)]
+                juntas = _norm(" ".join(celulas))
+                if cab_idx is None:
+                    if "RODOVIA" in juntas and "KM INICIAL" in juntas:
+                        cab_idx = [_norm(c) for c in celulas]
+                        cabecalho = celulas
+                    continue
+                linhas.append(celulas)
+            if cab_idx is None:
+                continue
+            unidades = re.findall(r"(?im)^\s*((?:CRBM|CPRV)\s*-\s*\d[^\n]*)$", antes)
+            periodos = re.findall(r"(?im)^\s*(Per[ií]odo\s*:[^\n]*)$", antes)
+            unidade = re.sub(r"\s+", " ", unidades[-1]).strip() if unidades else None
+            periodo = re.sub(r"\s+", " ", periodos[-1]).strip() if periodos else None
+            for celulas in linhas:
+                d = _registro(cab_idx, cabecalho, celulas)
                 if d is not None:
                     if periodo:
                         d["periodo"] = periodo
@@ -290,6 +358,19 @@ _CANONICO = (
     ("velocidade", ("VELOCIDADE REGULAMENTADA", "VELOCIDADE")),
     ("fracao", ("FRACAO FISCALIZADORA", "FISCALIZADORA")),
 )
+
+
+def _e_html(conteudo):
+    inicio = conteudo[:2048] if isinstance(conteudo, bytes) else (conteudo or "")[:2048].encode("utf-8")
+    return inicio.removeprefix(b"\xef\xbb\xbf").lstrip()[:1] == b"<"
+
+
+def _texto(trecho):
+    """Texto visivel de um trecho HTML, com uma linha por bloco."""
+    t = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", trecho or "")
+    t = re.sub(r"(?i)<br\s*/?>|</(?:div|p|span|td|th|tr|h[1-6]|li|button)>", "\n", t)
+    t = html_mod.unescape(re.sub(r"(?s)<[^>]+>", " ", t))
+    return "\n".join(re.sub(r"[ \t\r\f\v\xa0]+", " ", linha).strip() for linha in t.split("\n"))
 
 
 def _registro(cab_norm, cabecalho, linha):

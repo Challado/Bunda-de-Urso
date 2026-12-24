@@ -497,6 +497,11 @@ antes de o serviço conhecer o formato.
 A página de status usa `GET /api/v1/status/leituras` para mostrar as leituras de
 fontes oficiais sem login. A opção “Diagnóstico da equipe” consulta erros
 detalhados e os endereços usados pelo servidor com uma sessão de moderador.
+O campo `resumo` conta os leitores ativos e agendados pelo estado da última
+leitura. Os desativados contam em `desativado` e os que não têm agenda
+automática em `fora_da_agenda`; todos permanecem em `coletores`, com `ativo`,
+`agendado`, `estado` e `ultima_tentativa`. `atencao` indica erro no relatório
+da coleta ou leitura atrasada.
 
 A consulta `GET /api/v1/status/coletores` inclui `fonte_id`, `localidades` por leitor
 e a relação `estados` das 27 UFs para navegação territorial. Cada local informa

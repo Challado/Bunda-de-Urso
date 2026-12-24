@@ -50,6 +50,11 @@ os leitores do grupo clicado e respeitam o texto da busca. Pendentes
 incluem, por exemplo, leitores ainda sem coleta, leituras atrasadas e
 leituras com rejeições. **Só com erro** seleciona as falhas no Brasil.
 **Limpar filtros** restaura a lista e as caixas que estavam abertas.
+Leitores desativados e fora da agenda automática continuam na lista, com o
+último estado e a última tentativa. No campo `resumo` de
+`/api/v1/status/leituras` eles contam em `desativado` e `fora_da_agenda`;
+os demais contam pelo estado da última leitura. `atencao` também vem
+verdadeiro quando a leitura está atrasada.
 [Leituras das fontes](https://servidor3.lucas.inf.br/openclaw/radar/status.html#leituras)
 
 **Fonte alternativa em uso** fica em **Pendentes**. Quando a planilha
