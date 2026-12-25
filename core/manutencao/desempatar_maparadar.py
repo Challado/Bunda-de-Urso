@@ -44,7 +44,6 @@ def main(argv=None):
     if not args.pares:
         del resumo["pares"]
     print(json.dumps(dict(resumo, raio_metros=cruzamentos.DESEMPATE_RAIO_M,
-                          isolamento_metros=cruzamentos.DESEMPATE_ISOLAMENTO_M,
                           modo='aplicado' if args.aplicar else 'simulacao',
                           backup=str(backup) if backup else None), ensure_ascii=False))
     return 0

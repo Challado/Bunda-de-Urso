@@ -33,16 +33,32 @@ exigindo justificativa. Recruzar não desfaz nem reabre decisões anteriores.
 
 ## Desempate automático do MapaRadar
 
-Regra aprovada pelo responsável em 24/12/2026. Uma sugestão entre um ponto
-que só tem o MapaRadar como fonte e um ponto oficial é resolvida sozinha, a
-favor do oficial, quando tudo isto vale:
+Regra aprovada pelo responsável em 24/12/2026 e ampliada em 25/12/2026.
+Uma sugestão entre um ponto que só tem o MapaRadar como fonte e um ponto
+oficial é resolvida sozinha, a favor do oficial, quando tudo isto vale:
 
-1. O oficial está a até 30 m.
-2. É o único oficial em 150 m, e não há outra contribuição ativa a até
-   150 m dele. Registros oficiais unificados contam como um só.
-3. A posição do oficial tem qualidade `oficial`: foi publicada pelo órgão,
+1. O oficial está a até 30 m. Outros oficiais por perto não impedem.
+2. A posição do oficial tem qualidade `oficial`: foi publicada pelo órgão,
    não inferida nem estimada.
-4. Os dois pontos têm o mesmo município e ao menos um tipo de radar em comum.
+3. Os dois pontos têm o mesmo município e ao menos um tipo de radar em comum.
+4. Cada ponto oficial esconde um marcador só. Registros oficiais unificados
+   contam como um. Oficial que já teve uma correspondência decidida, por
+   pessoa ou pela regra, não esconde outro.
+5. Não há contribuição de outra origem, como a do formulário, a até 30 m do
+   oficial.
+
+Os pares que passam nos critérios 1 a 3 e 5 são percorridos do mais próximo
+para o mais distante. Cada marcador fica com o primeiro oficial ainda livre.
+Onde há mais marcadores do que cadastros oficiais, os que sobram continuam
+no mapa, como sugestão. Marcador que não passa nos critérios não ocupa o
+oficial.
+
+A primeira versão exigia um único oficial em 150 m. Na base de produção de
+25/12/2026 isso deixava de fora 2.681 marcadores a até 30 m de um oficial,
+quase sempre porque o mesmo local aparece em mais de um cadastro: vários
+registros do mesmo órgão, ou dois órgãos listando o mesmo radar. A regra
+só esconde o marcador; não diz qual dos cadastros oficiais é o dele nem
+unifica os oficiais entre si.
 
 A sugestão passa a `oficial_vence`, resolvida por `Desempate automático`,
 com o motivo e a distância. O ponto do MapaRadar é **desabilitado**, não
@@ -51,12 +67,13 @@ e seu histórico ficam na base. **Verificar**, no painel de gestão, devolve o
 ponto ao mapa, e a regra não volta a escondê-lo, porque só age sobre
 sugestões ainda sem decisão. Uma decisão humana anterior nunca é reaberta.
 
-Tudo que não passa nos quatro critérios continua como sugestão para revisão.
+Tudo que não passa nos critérios continua como sugestão para revisão.
 Proximidade sozinha segue sem provar identidade.
 
-A regra roda ao fim de cada leitura do MapaRadar, sobre os pontos da UF
-lida; o resultado da leitura informa `desempatados`. Para ver ou aplicar o
-efeito na base inteira de uma vez, como root:
+A regra roda ao fim de cada leitura do MapaRadar; o resultado da leitura
+informa `desempatados`. A avaliação cobre os municípios inteiros dos pontos
+lidos, para o resultado não depender do lote. Para ver ou aplicar o efeito
+na base inteira de uma vez, como root:
 
 ```bash
 python3 /var/www/html/openclaw/radar/api.pse ferramenta desempatar_maparadar
@@ -65,6 +82,11 @@ python3 /var/www/html/openclaw/radar/api.pse ferramenta desempatar_maparadar --a
 
 Sem `--aplicar` o comando só simula e informa quantos pares seriam
 resolvidos e por que os demais ficaram de fora; `--pares` lista cada par.
+O motivo informado para um marcador é o do oficial mais próximo dele:
+`sem_oficial_no_raio`, `sem_sugestao_pendente`,
+`oficial_com_decisao_anterior`, `oficial_com_outra_contribuicao`,
+`posicao_oficial_nao_publicada`, `municipio_diferente`, `tipo_diferente` ou
+`oficial_com_outro_marcador`.
 Com `--aplicar`, grava um backup em `<dados.dir>/backups/desempate/` antes.
 
 ## API

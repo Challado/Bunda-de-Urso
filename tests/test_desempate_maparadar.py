@@ -127,38 +127,78 @@ class TestDesempateMapaRadar(unittest.TestCase):
     def test_alem_de_trinta_metros_continua_sugestao(self):
         self.oficial()
         marcador = self.marcador(45)
-        self.recusa(self.desempatar(marcador), "oficial_alem_do_raio", marcador)
+        self.recusa(self.desempatar(marcador), "sem_oficial_no_raio", marcador)
         self.assertEqual(db.scalar(self.con, "SELECT COUNT(*) FROM CORRESPONDENCIA_PONTO WHERE resolvido_em IS NULL"), 1)
 
-    def test_dois_oficiais_em_cento_e_cinquenta_metros_impedem(self):
-        self.oficial()
+    def test_outro_oficial_por_perto_nao_impede(self):
+        perto = self.oficial()
         self.oficial(120)
+        self.oficial(25)
         marcador = self.marcador(10)
-        self.recusa(self.desempatar(marcador), "mais_de_um_oficial", marcador)
+        resumo = self.desempatar(marcador)
+        self.assertEqual((resumo["unidos"], resumo["motivos"]), (1, {}))
+        self.assertEqual(resumo["pares"][0]["oficial"], "P-%d" % perto)
+        self.assertEqual(self.estado(marcador)[0], "desabilitado")
+
+    def test_cada_oficial_esconde_um_marcador_so(self):
+        oficial = self.oficial()
+        perto, longe = self.marcador(10), self.marcador(20)
+        resumo = self.desempatar(perto, longe)
+        self.assertEqual((resumo["unidos"], resumo["motivos"]), (1, {"oficial_com_outro_marcador": 1}))
+        self.assertEqual(resumo["pares"][0]["contribuicao"], "P-%d" % perto)
+        self.assertEqual((self.estado(perto)[0], self.estado(longe)[0]), ("desabilitado", "verificado"))
+        self.assertEqual(self.publicos(), {"P-%d" % oficial, "P-%d" % longe})
+        # Na execução seguinte o oficial já tem decisão e não esconde o outro.
+        repetido = self.desempatar(longe)
+        self.assertEqual((repetido["unidos"], repetido["motivos"]), (0, {"oficial_com_decisao_anterior": 1}))
+        self.assertEqual(self.estado(longe)[0], "verificado")
+
+    def test_dois_oficiais_escondem_dois_marcadores(self):
+        a, b = self.oficial(), self.oficial(20)
+        m1, m2 = self.marcador(4), self.marcador(12)
+        resumo = self.desempatar(m1, m2)
+        self.assertEqual((resumo["unidos"], resumo["motivos"]), (2, {}))
+        self.assertEqual({(p["contribuicao"], p["oficial"]) for p in resumo["pares"]},
+                         {("P-%d" % m1, "P-%d" % a), ("P-%d" % m2, "P-%d" % b)})
 
     def test_oficiais_unificados_contam_como_um(self):
-        a, b = self.oficial(), self.oficial(120)
-        marcador = self.marcador(10)
+        a, b = self.oficial(), self.oficial(20)
+        m1, m2 = self.marcador(4), self.marcador(12)
         # A visão temporária faz as vezes de uma unificação aplicada entre a e b.
         self.con.execute("CREATE TEMP VIEW IDENTIDADE_PONTO AS SELECT %d AS entidade_id, %d AS canonico_id "
                          "UNION ALL SELECT %d, %d" % (a, a, b, a))
-        resumo = self.desempatar(marcador)
-        self.assertEqual(resumo["unidos"], 1, resumo)
-        self.assertEqual(resumo["pares"][0]["oficial"], "P-%d" % a)
+        resumo = self.desempatar(m1, m2)
+        self.assertEqual((resumo["unidos"], resumo["motivos"]), (1, {"oficial_com_outro_marcador": 1}))
+        self.assertEqual(resumo["pares"][0], {"contribuicao": "P-%d" % m1, "oficial": "P-%d" % a,
+                                              "distancia_metros": 4.0})
 
-    def test_duas_contribuicoes_junto_do_mesmo_oficial_impedem(self):
+    def test_marcador_que_nao_passa_nao_ocupa_o_oficial(self):
+        oficial = self.oficial()
+        movel, fixo = self.marcador(5, tipo=2), self.marcador(15)
+        resumo = self.desempatar(movel, fixo)
+        self.assertEqual((resumo["unidos"], resumo["motivos"]), (1, {"tipo_diferente": 1}))
+        self.assertEqual(resumo["pares"][0], {"contribuicao": "P-%d" % fixo, "oficial": "P-%d" % oficial,
+                                              "distancia_metros": 15.0})
+
+    def test_o_resultado_nao_depende_do_lote(self):
         self.oficial()
-        perto, longe = self.marcador(10), self.marcador(110)
-        resumo = self.desempatar(perto, longe)
-        self.assertEqual(resumo["unidos"], 0, resumo)
-        self.assertEqual(resumo["motivos"], {"oficial_alem_do_raio": 1, "oficial_com_outra_contribuicao": 1})
-        self.assertEqual(self.estado(perto)[0], "verificado")
+        perto, longe = self.marcador(10), self.marcador(20)
+        self.sugerir(perto, longe)
+        # Só o mais distante foi pedido; o município inteiro é avaliado.
+        resumo = cruzamentos.desempatar(self.con, [longe])
+        self.assertEqual((resumo["avaliados"], resumo["unidos"]), (2, 1))
+        self.assertEqual(resumo["pares"][0]["contribuicao"], "P-%d" % perto)
+        self.assertEqual((self.estado(perto)[0], self.estado(longe)[0]), ("desabilitado", "verificado"))
 
-    def test_contribuicao_do_formulario_tambem_conta_como_concorrente(self):
+    def test_contribuicao_do_formulario_junto_do_oficial_impede(self):
         self.oficial()
         marcador = self.marcador(10)
         ColetorSubmissaoPublica(conn=self.con).ingerir_registros(
             [{"latitude": ao_sul(90), "longitude": LON}], publicar=False)
+        self.sugerir(marcador)
+        self.assertEqual(cruzamentos.desempatar(self.con, [marcador], aplicar=False)["unidos"], 1)
+        ColetorSubmissaoPublica(conn=self.con).ingerir_registros(
+            [{"latitude": ao_sul(-20), "longitude": LON}], publicar=False)
         self.recusa(self.desempatar(marcador), "oficial_com_outra_contribuicao", marcador)
 
     def test_posicao_oficial_inferida_impede(self):
@@ -259,9 +299,10 @@ class TestDesempateMapaRadar(unittest.TestCase):
         self.sugerir(perto, longe)
         simulacao = self.ferramenta("--pares")
         self.assertEqual((simulacao["modo"], simulacao["avaliados"], simulacao["unidos"], simulacao["backup"]),
-                         ("simulacao", 1, 1, None))
+                         ("simulacao", 2, 1, None))
         self.assertEqual(simulacao["pares"][0]["contribuicao"], "P-%d" % perto)
-        self.assertEqual((simulacao["raio_metros"], simulacao["isolamento_metros"]), (30, 150))
+        self.assertEqual(simulacao["raio_metros"], 30)
+        self.assertNotIn("isolamento_metros", simulacao)
         self.assertEqual(self.estado(perto)[0], "verificado")
         aplicado = self.ferramenta("--aplicar")
         self.assertEqual((aplicado["modo"], aplicado["unidos"]), ("aplicado", 1))

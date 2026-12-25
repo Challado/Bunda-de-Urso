@@ -1,5 +1,40 @@
 # Histórico de alterações
 
+## Desempate o MapaRadar a até 30 m mesmo com outros oficiais por perto
+
+- Decisão do responsável em 25/12/2026. A regra anterior exigia um único
+  oficial em 150 m. Na base de produção isso deixava de fora 2.681
+  marcadores a até 30 m de um oficial, quase sempre porque o mesmo local
+  aparece em mais de um cadastro: vários registros do mesmo órgão, como na
+  CET de São Paulo, ou dois órgãos listando o mesmo radar, como ANTT e PRF.
+- Nova regra: marcador que só tem o MapaRadar como fonte, a até 30 m de um
+  oficial com posição publicada pelo órgão, mesmo município e tipo em
+  comum. Cada oficial esconde um marcador só, o mais próximo, e oficial
+  que já teve uma correspondência decidida não esconde outro. Contribuição
+  de outra origem a até 30 m do oficial impede. Os critérios de 150 m
+  saíram.
+- O limite de um marcador por oficial não fazia parte do pedido. Foi
+  incluído porque, sem ele, dois marcadores junto de um único cadastro
+  oficial sumiriam os dois. Na cópia da base real ele deixa 133 marcadores
+  como sugestão.
+- A avaliação passa a cobrir os municípios inteiros dos pontos recebidos.
+  O resultado é o mesmo por UF, por município ou na base inteira.
+- Ensaio na cópia do backup real de 25/12/2026, PostgreSQL 16: 2.153
+  marcadores resolvidos; a contagem pública vai de 67.345 para 65.192. A
+  simulação leva 5 s e a aplicação, com backup, 64 s. Repetir não resolve
+  mais nada. Na base de laboratório em SQLite: 580 resolvidos, simulação em
+  3,5 s e aplicação em 6,6 s.
+- A busca das contribuições vizinhas tem a etapa espacial numa CTE própria.
+  Junta com os pontos, o PostgreSQL comparava cada marcador com todas as
+  contribuições do país e o lote de São Paulo levava 19 s; separada, leva 5 s.
+- O resumo da ferramenta deixa de informar `isolamento_metros`. Os motivos
+  `mais_de_um_oficial`, `oficial_alem_do_raio` e `sem_oficial_no_isolamento`
+  deram lugar a `sem_oficial_no_raio`, `oficial_com_outro_marcador` e
+  `oficial_com_decisao_anterior`.
+- `tests/test_desempate_maparadar.py` foi atualizado junto: os testes que
+  conferiam o impedimento por outro oficial ou por outra contribuição em
+  150 m passaram a conferir a regra nova.
+
 ## Tire do reparo a junção que travava o PostgreSQL na base de produção
 
 - Ensaio com o backup real de 25/12/2026 (94.637 pontos, 400.459

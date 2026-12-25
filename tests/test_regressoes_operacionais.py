@@ -192,7 +192,7 @@ class TestOperacao(unittest.TestCase):
         self.coletar()
         oficial = self.con.execute("SELECT id FROM PONTO_FISCALIZACAO WHERE procedencia='oficial' ORDER BY id").fetchone()[0]
         # A 60 m do oficial: dentro do raio de sugestão e fora do desempate
-        # automático, que só resolve pares isolados a até 30 m.
+        # automático, que só resolve pares a até 30 m.
         ponto = {"id_maparadar": 42, "tipo_codigo": 1, "latitude": -24.95604,
                  "longitude": -53.4552, "via_publicada": "BR-277", "velocidade_publicada_kmh": 20}
         bruto = json.dumps([ponto]).encode()
