@@ -1,5 +1,24 @@
 # Histórico de alterações
 
+## Corrija o tipo do equipamento mesmo em ponto com registro de auditoria
+
+- O reparo dos mapeamentos pulava o equipamento sempre que o ponto tinha
+  algum registro de auditoria. Quase todo ponto tem o "criado pela
+  coleta", então a reclassificação do "Estático" do Inmetro não acontecia:
+  na base de laboratório só 105 dos 940 equipamentos mudavam, e em
+  produção a contagem não se moveu.
+- O tipo do equipamento passa a ser completado sem olhar o histórico do
+  ponto. A gravação continua só preenchendo tipo ausente ou desconhecido,
+  e nunca troca um tipo já definido. Os campos do ponto (via, km, pista e
+  situação) seguem protegidos pelo histórico, como antes.
+- No PostgreSQL 16 de laboratório, o comando inteiro levou 32 s: os 940
+  "Estático" viraram portátil, outros 853 equipamentos sem tipo receberam o
+  tipo declarado pela própria fonte, e a contagem caiu de 41.238 para
+  40.316.
+- O teste do "Estático" criava um ponto sem histórico, caso que quase não
+  existe em produção, e por isso passava. Agora o ponto do teste tem o
+  registro "criado pela coleta".
+
 ## Acelere a reconciliação de equipamentos e refaça a contagem publicada
 
 - **Lentidão.** A leitura que marca os equipamentos com decisão de

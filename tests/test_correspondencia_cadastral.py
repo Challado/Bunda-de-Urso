@@ -105,7 +105,11 @@ class TestCorrespondenciaCadastral(apoio.BaseDedup):
         d=self.adaptadores['inmetro'].normalizar(0,raw)
         self.assertEqual(d['tipo_radar'],'portatil')
         d['tipo_radar']='desconhecido'   # como as leituras anteriores gravaram
-        eid=inserir_normalizado(self.con,rid,d,fonte_id=self.fontes['inmetro'])['equipamento_id']
+        ids=inserir_normalizado(self.con,rid,d,fonte_id=self.fontes['inmetro'])
+        eid=ids['equipamento_id']
+        # Em produção quase todo ponto tem o registro "criado pela coleta".
+        db.insert(self.con,'RADAR_ALTERACAO',dict(ponto_id=ids['ponto_id'],quem_rotulo='INMETRO',
+            quando='2026-10-10T17:30:18+00:00',tipo='criado',motivo='Atualização pela coleta'))
         tipo=lambda:self.con.execute("""SELECT t.codigo FROM EQUIPAMENTO e
             JOIN TIPO_RADAR t ON t.id=e.tipo_radar_id WHERE e.id=?""",(eid,)).fetchone()[0]
         self.assertEqual(tipo(),'desconhecido')

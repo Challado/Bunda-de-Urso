@@ -61,10 +61,15 @@ def reparar(conn):
             if d.get('situacao') not in (None, 'desconhecido'):
                 sid = situacoes[d['situacao']]
                 propostas['PONTO_FISCALIZACAO', pid, 'situacao_operacional_id'].add(sid)
+        # O tipo do equipamento não depende do histórico do ponto: a gravação
+        # abaixo só completa tipo ausente ou desconhecido e nunca troca um
+        # tipo já definido. Dentro do laço dos pontos, este trecho era
+        # pulado em todo ponto com registro de auditoria, inclusive o
+        # "criado pela coleta", e quase nenhum equipamento era corrigido.
+        if d.get('tipo_radar') not in (None, 'desconhecido'):
+            tid = tipos[d['tipo_radar']]
             for equip in instrumentos[row['id']]:
-                if d.get('tipo_radar') not in (None, 'desconhecido'):
-                    tid = tipos[d['tipo_radar']]
-                    propostas['EQUIPAMENTO', equip['equipamento_id'], 'tipo_radar_id'].add(tid)
+                propostas['EQUIPAMENTO', equip['equipamento_id'], 'tipo_radar_id'].add(tid)
     desconhecidos = {
         'situacao_operacional_id': situacoes['desconhecido'],
         'tipo_radar_id': tipos['desconhecido'],
