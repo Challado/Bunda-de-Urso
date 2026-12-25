@@ -40,7 +40,9 @@ def main(argv=None):
             resumo["mapeamentos"] = mapeamentos
             db.verificar_integridade(conn)
             if args.aplicar:
-                conn.commit()
+                # O tipo do equipamento decide se o ponto entra na contagem.
+                # No PostgreSQL a cobertura publicada precisa ser refeita.
+                db.confirmar_publicacao(conn, True)
             else:
                 conn.rollback()
         except BaseException:

@@ -1,5 +1,28 @@
 # Histórico de alterações
 
+## Acelere a reconciliação de equipamentos e refaça a contagem publicada
+
+- **Lentidão.** A leitura que marca os equipamentos com decisão de
+  duplicidade percorria todas as decisões para cada equipamento candidato.
+  Na base de laboratório eram 19.931 candidatos contra 9.033 decisões, 180
+  milhões de sondagens num só comando, com o PostgreSQL em 100% de um
+  núcleo por minutos. Os registros decididos passam a ser lidos uma vez e
+  cruzados por junção. A etapa caiu de mais de quatro minutos para 2 s no
+  PostgreSQL 16 e para 1 s no SQLite, com os mesmos grupos, os mesmos 43
+  equipamentos reconciliados e os mesmos pendentes. Na ingestão, que usa a
+  mesma leitura para um candidato por vez, o tempo não piorou.
+- No PostgreSQL, `reconciliar_equipamentos --aplicar` corrigia os tipos dos
+  equipamentos e a contagem publicada continuava com o número anterior até
+  a próxima publicação de algum coletor. O tipo decide se um ponto só de
+  portáteis entra na contagem, então a aplicação passa a refazer a
+  cobertura publicada ao confirmar. A simulação continua sem publicar.
+- Em laboratório, com PostgreSQL 16, a contagem ficou em 56.914 depois de
+  aplicar e só caiu para 56.827 com a atualização manual; com a correção, o
+  número muda ao fim do comando.
+- A entrada anterior dizia que a instalação reclassifica o "Estático" do
+  Inmetro. Isso vale no SQLite. No PostgreSQL o instalador não executa a
+  reconciliação e o operador roda o comando; o texto foi corrigido.
+
 ## Desempate do MapaRadar, "Estático" como portátil e páginas maiores no mapa
 
 Três decisões do responsável de 24/12/2026.
@@ -23,8 +46,9 @@ Três decisões do responsável de 24/12/2026.
   conferia segue conferido.
 - **"Estático" do Inmetro.** O leitor passa a classificá-lo como portátil,
   e não mais como desconhecido: continua na base e no detalhe, fora da
-  contagem de pontos. O reparo que a instalação já executa reclassifica os
-  equipamentos gravados como desconhecido. O teste que afirmava
+  contagem de pontos. A reconciliação dos equipamentos reclassifica os
+  gravados como desconhecido; no PostgreSQL ela é um comando do operador,
+  não uma etapa da instalação. O teste que afirmava
   "desconhecido" para esse tipo foi atualizado.
 - **Página do mapa.** A consulta da home pede páginas do tamanho publicado
   em `limite_consulta`, em vez do padrão de 100, para reduzir as idas ao

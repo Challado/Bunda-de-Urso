@@ -75,15 +75,25 @@ def _instrumentos(q, registro_id=None, modelo_id=None, *, locais=True):
     """Reúna origens, decisões e modelos somente das séries candidatas."""
     from collections import defaultdict
     from .local_cadastral import extrair
+    # Registros com decisão de duplicidade, lidos uma vez. A forma anterior
+    # percorria todas as decisões para cada equipamento candidato: na
+    # reconciliação da base inteira eram dezenas de milhões de sondagens e
+    # minutos de processador num só comando.
+    q.definir("decididos", """
+        SELECT c.registro_a_id AS registro_id FROM CANDIDATO_DUPLICIDADE c
+        JOIN DECISAO_DUPLICIDADE d ON d.candidato_id=c.id
+        UNION
+        SELECT c.registro_b_id FROM CANDIDATO_DUPLICIDADE c
+        JOIN DECISAO_DUPLICIDADE d ON d.candidato_id=c.id""")
     q.incluir("equipamentos", """
         SELECT e.*,t.codigo AS tipo,UPPER(TRIM(e.numero_serie)) AS serie,
-               EXISTS(SELECT 1 FROM CANDIDATO_DUPLICIDADE c JOIN DECISAO_DUPLICIDADE d ON d.candidato_id=c.id
-                      WHERE c.registro_a_id=? OR c.registro_b_id=? OR EXISTS (
-                          SELECT 1 FROM VINCULO_REGISTRO_EQUIPAMENTO v WHERE v.equipamento_id=e.id
-                          AND v.registro_id IN (c.registro_a_id,c.registro_b_id))) AS decidido
+               (EXISTS(SELECT 1 FROM decididos x WHERE x.registro_id=?)
+                OR e.id IN (SELECT v.equipamento_id FROM VINCULO_REGISTRO_EQUIPAMENTO v
+                            JOIN candidatos k ON k.id=v.equipamento_id
+                            JOIN decididos x ON x.registro_id=v.registro_id)) AS decidido
         FROM candidatos e LEFT JOIN TIPO_RADAR t ON t.id=e.tipo_radar_id ORDER BY e.id
     """, "id tipo_radar_id serie numero_serie modelo_id ano_fabricacao observacoes tipo decidido",
-        [registro_id, registro_id])
+        [registro_id])
     q.incluir("modelos", """
         SELECT m.id,m.nome_modelo,o.nome AS fabricante,m.tecnologia_id,
                m.registro_aprovacao_inmetro,m.portaria_aprovacao_modelo

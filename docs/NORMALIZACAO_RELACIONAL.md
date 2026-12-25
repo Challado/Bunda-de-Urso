@@ -197,6 +197,9 @@ python3 web/api.pse ferramenta reconciliar_equipamentos --aplicar
 Os caminhos vêm de `radar.conf`. A simulação desfaz suas escritas; a aplicação
 faz um backup consistente do motor ativo em `dados.dir/backups/identidade/`,
 e executa a reconciliação em transação. Integridade e FKs são verificadas.
+Ao aplicar no PostgreSQL, a cobertura publicada é refeita, porque o tipo do
+equipamento decide se o ponto entra na contagem. O instalador da raiz local executa esta
+etapa só no SQLite; no PostgreSQL ela é sempre manual.
 
 A migração recusa relações antigas contraditórias em vez de descartar um dos
 valores. O backup anterior é preservado. Depois de remover colunas redundantes,
