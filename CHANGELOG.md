@@ -1,5 +1,24 @@
 # Histórico de alterações
 
+## Tire do reparo a junção que travava o PostgreSQL na base de produção
+
+- Ensaio com o backup real de 25/12/2026 (94.637 pontos, 400.459
+  registros, 24.695 decisões), restaurado em PostgreSQL 16. A contagem
+  pública da cópia bate com a produção: 67.345.
+- A leitura do reparo dos mapeamentos excluía os pontos com histórico por
+  um `NOT EXISTS` dentro da junção. Conforme as estatísticas do momento, o
+  PostgreSQL estimava uma linha só e escolhia um laço aninhado sem índice
+  contra os 263.405 registros. Na cópia real o comando ficou mais de nove
+  minutos em 100% de um núcleo e foi interrompido. Com estatísticas
+  ligeiramente diferentes, minutos antes, o mesmo comando levou 27 s.
+- Os pontos com histórico passam a sair numa seção própria da mesma
+  leitura e o descarte é feito no programa. O plano fica com junções por
+  hash e não depende mais dessa estimativa.
+- Na cópia real, `reconciliar_equipamentos` em simulação leva de 32 a 34 s
+  e devolve os mesmos números da produção. A consulta antiga da
+  reconciliação, corrigida na entrada anterior, foi deixada rodando na
+  mesma base para comparação e passou de 16 minutos sem terminar.
+
 ## Corrija o tipo do equipamento mesmo em ponto com registro de auditoria
 
 - O reparo dos mapeamentos pulava o equipamento sempre que o ponto tinha

@@ -23,10 +23,15 @@ def reparar(conn):
         WHERE f.nome LIKE 'ANTT - %' OR f.nome LIKE 'INMETRO / %' OR f.nome='PRF - Radares fixos'
     """)
     q.incluir("registros", "SELECT * FROM origens ORDER BY id", "id payload_original nome")
+    # Os pontos com histórico saem numa seção própria e são descartados
+    # aqui. Com o NOT EXISTS dentro da junção, o PostgreSQL estimava uma
+    # linha só, escolhia laço aninhado sem índice contra todos os registros
+    # e o comando ficava minutos em 100% de um núcleo na base de produção.
     q.incluir("pontos", """
         SELECT v.registro_id, v.ponto_id FROM VINCULO_REGISTRO_PONTO v JOIN origens r ON r.id=v.registro_id
-        WHERE v.decisao_id IS NULL AND NOT EXISTS (SELECT 1 FROM RADAR_ALTERACAO a WHERE a.ponto_id=v.ponto_id)
+        WHERE v.decisao_id IS NULL
     """, "registro_id ponto_id")
+    q.incluir("revisados", "SELECT DISTINCT ponto_id FROM RADAR_ALTERACAO WHERE ponto_id IS NOT NULL", "ponto_id")
     q.incluir("instrumentos", """
         SELECT v.registro_id, v.equipamento_id FROM VINCULO_REGISTRO_EQUIPAMENTO v
         JOIN origens r ON r.id=v.registro_id WHERE v.decisao_id IS NULL
@@ -34,7 +39,8 @@ def reparar(conn):
     for tabela in ("SITUACAO_OPERACIONAL", "TIPO_RADAR"):
         q.incluir(tabela, f"SELECT id,codigo FROM {tabela}", "id codigo")
     dados = q.executar()
-    pontos = agrupar(dados["pontos"], "registro_id")
+    revisados = {r["ponto_id"] for r in dados["revisados"]}
+    pontos = agrupar([r for r in dados["pontos"] if r["ponto_id"] not in revisados], "registro_id")
     instrumentos = agrupar(dados["instrumentos"], "registro_id")
     situacoes = {r["codigo"]: r["id"] for r in dados["SITUACAO_OPERACIONAL"]}
     tipos = {r["codigo"]: r["id"] for r in dados["TIPO_RADAR"]}
